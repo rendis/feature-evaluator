@@ -26,9 +26,9 @@ export interface CreateScheduleRequest {
 const BASE = '/admin/features';
 
 export const schedulesApi = {
-  list: (featureKey: string) =>
+  list: (featureKey: string, signal?: AbortSignal) =>
     api
-      .get<{ data: ScheduledChange[] }>(`${BASE}/${featureKey}/schedules`)
+      .get<{ data: ScheduledChange[] }>(`${BASE}/${featureKey}/schedules`, signal)
       .then((r) => r.data),
   create: (featureKey: string, data: CreateScheduleRequest) =>
     api.post<ScheduledChange>(`${BASE}/${featureKey}/schedules`, data),

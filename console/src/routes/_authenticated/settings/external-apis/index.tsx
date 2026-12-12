@@ -1,6 +1,6 @@
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { DatabaseZap, Pencil, Plus, Trash2 } from 'lucide-react';
+import { DatabaseZap, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -10,6 +10,7 @@ import type { ExternalApi } from '@/api/types';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { EmptyState } from '@/components/shared/empty-state';
 import { ApiErrorState } from '@/components/shared/error-state';
+import { IntegrationCard } from '@/components/shared/integration-card';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PageHeader } from '@/components/shared/page-header';
 import { PermissionButton } from '@/components/shared/permission-button';
@@ -21,9 +22,7 @@ import { externalApiQueries } from '@/queries/external-api-queries';
 export const Route = createFileRoute('/_authenticated/settings/external-apis/')({
   component: ExternalApisPage,
   pendingComponent: () => <LoadingSkeleton rows={5} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function ExternalApisPage() {
@@ -54,57 +53,19 @@ function ExternalApisPage() {
       ) : (
         <div className="grid gap-4">
           {externalApis.map((api) => (
-            <article key={api.key} className="rounded-xl border bg-card p-5 shadow-sm">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <DatabaseZap className="text-primary h-4 w-4" />
-                    <h3 className="font-semibold">{api.name}</h3>
-                    <Badge variant="outline">{api.request.method}</Badge>
-                    <Badge variant={api.active ? 'success' : 'secondary'}>
-                      {api.active ? t('badges.active') : t('badges.inactive')}
-                    </Badge>
-                    {api.hasSecrets ? (
-                      <Badge variant="secondary">{t('badges.hasSecrets')}</Badge>
-                    ) : null}
-                  </div>
-                  <p className="text-muted-foreground font-mono text-xs">{api.key}</p>
-                  <p className="font-mono text-sm">{api.request.urlTemplate}</p>
-                  <div className="text-muted-foreground flex flex-wrap gap-3 text-sm">
-                    <span>{t('list.params', { count: api.params.length })}</span>
-                    <span>{t('list.headers', { count: api.request.headers.length })}</span>
-                    <span>{t('list.version', { version: api.version })}</span>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <PermissionButton
-                    permission="settings.manage"
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      void navigate({
-                        to: '/settings/external-apis/$key',
-                        params: { key: api.key },
-                      })
-                    }
-                  >
-                    <Pencil className="mr-2 h-4 w-4" />
-                    {t('actions.edit')}
-                  </PermissionButton>
-                  <PermissionButton
-                    permission="settings.manage"
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setToDelete(api)}
-                  >
-                    <Trash2 className="mr-2 h-4 w-4" />
-                    {t('actions.delete')}
-                  </PermissionButton>
-                </div>
-              </div>
-            </article>
+            <IntegrationCard
+              key={api.key}
+              itemKey={api.key}
+              name={api.name}
+              icon={DatabaseZap}
+              badges={<ApiBadges api={api} />}
+              onEdit={() =>
+                void navigate({ to: '/settings/external-apis/$key', params: { key: api.key } })
+              }
+              onDelete={() => setToDelete(api)}
+            >
+              <ExternalApiDetails api={api} />
+            </IntegrationCard>
           ))}
         </div>
       )}
@@ -133,5 +94,33 @@ function ExternalApisPage() {
         loading={deleteExternalApi.isPending}
       />
     </div>
+  );
+}
+
+function ApiBadges({ api }: { api: ExternalApi }) {
+  const { t } = useTranslation('external-apis');
+  return (
+    <>
+      <Badge variant="outline">{api.request.method}</Badge>
+      <Badge variant={api.active ? 'success' : 'secondary'}>
+        {api.active ? t('badges.active') : t('badges.inactive')}
+      </Badge>
+      {api.hasSecrets ? <Badge variant="secondary">{t('badges.hasSecrets')}</Badge> : null}
+    </>
+  );
+}
+
+function ExternalApiDetails({ api }: { api: ExternalApi }) {
+  const { t } = useTranslation('external-apis');
+  return (
+    <>
+      {' '}
+      <p className="font-mono text-sm">{api.request.urlTemplate}</p>
+      <div className="text-muted-foreground flex flex-wrap gap-3 text-sm">
+        <span>{t('list.params', { count: api.params.length })}</span>
+        <span>{t('list.headers', { count: api.request.headers.length })}</span>
+        <span>{t('list.version', { version: api.version })}</span>
+      </div>
+    </>
   );
 }

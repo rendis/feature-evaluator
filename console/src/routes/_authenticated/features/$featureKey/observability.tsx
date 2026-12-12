@@ -8,8 +8,8 @@ import { FeatureObservabilityView } from '@/components/features/feature-observab
 import { EmptyState } from '@/components/shared/empty-state';
 import { ApiErrorState } from '@/components/shared/error-state';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
-import { featureQueries } from '@/queries/feature-queries';
 import { usePermissions } from '@/hooks/use-permissions';
+import { featureQueries } from '@/queries/feature-queries';
 
 export const Route = createFileRoute('/_authenticated/features/$featureKey/observability')({
   component: FeatureObservabilityPage,
@@ -17,13 +17,8 @@ export const Route = createFileRoute('/_authenticated/features/$featureKey/obser
   errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
-interface FeatureObservabilityPageProps {
-  featureKey?: string;
-}
-
-export function FeatureObservabilityPage({ featureKey: explicitFeatureKey }: FeatureObservabilityPageProps = {}) {
-  const routeParams = Route.useParams();
-  const featureKey = explicitFeatureKey ?? routeParams.featureKey;
+function FeatureObservabilityPage() {
+  const { featureKey } = Route.useParams();
   const { can } = usePermissions();
 
   if (!can('audit.read')) {

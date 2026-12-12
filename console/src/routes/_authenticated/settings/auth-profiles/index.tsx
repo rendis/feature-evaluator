@@ -1,15 +1,17 @@
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { KeyRound, Pencil, Plus, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { KeyRound, Plus, ShieldCheck, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { AuthProfile } from '@/api/types';
+import type { TFunction } from 'i18next';
 
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { EmptyState } from '@/components/shared/empty-state';
 import { ApiErrorState } from '@/components/shared/error-state';
+import { IntegrationCard } from '@/components/shared/integration-card';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PageHeader } from '@/components/shared/page-header';
 import { PermissionButton } from '@/components/shared/permission-button';
@@ -20,9 +22,7 @@ import { authProfileQueries } from '@/queries/auth-profile-queries';
 export const Route = createFileRoute('/_authenticated/settings/auth-profiles/')({
   component: AuthProfilesPage,
   pendingComponent: () => <LoadingSkeleton rows={5} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function AuthProfilesPage() {
@@ -55,63 +55,25 @@ function AuthProfilesPage() {
         />
       ) : (
         <div className="grid gap-4">
-          {authProfiles.map((profile) => {
-            const ProfileIcon = getProfileIcon(profile);
-            return (
-              <article key={profile.key} className="rounded-xl border bg-card p-5 shadow-sm">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <ProfileIcon className="text-primary h-4 w-4" />
-                      <h3 className="font-semibold">{profile.name}</h3>
-                      <Badge variant={profile.active ? 'success' : 'secondary'}>
-                        {profile.active ? 'Activo' : 'Inactivo'}
-                      </Badge>
-                    </div>
-                    <p className="text-muted-foreground font-mono text-xs">{profile.key}</p>
-                    <p className="text-sm">{describeProfile(profile)}</p>
-                    <div className="text-muted-foreground flex flex-wrap gap-3 text-sm">
-                      <span>{profile.type}</span>
-                      <span>
-                        {profile.cacheTTLSeconds
-                          ? `cache ${profile.cacheTTLSeconds}s`
-                          : 'sin cache'}
-                      </span>
-                      <span>{profile.hasSecret ? 'secreto configurado' : 'sin secreto'}</span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <PermissionButton
-                      permission="settings.manage"
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        void navigate({
-                          to: '/settings/auth-profiles/$key',
-                          params: { key: profile.key },
-                        })
-                      }
-                    >
-                      <Pencil className="mr-2 h-4 w-4" />
-                      {t('actions.edit', { ns: 'common' })}
-                    </PermissionButton>
-                    <PermissionButton
-                      permission="settings.manage"
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setProfileToDelete(profile)}
-                    >
-                      <Trash2 className="mr-2 h-4 w-4" />
-                      {t('actions.delete', { ns: 'common' })}
-                    </PermissionButton>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+          {authProfiles.map((profile) => (
+            <IntegrationCard
+              key={profile.key}
+              itemKey={profile.key}
+              name={profile.name}
+              icon={getProfileIcon(profile)}
+              badges={
+                <Badge variant={profile.active ? 'success' : 'secondary'}>
+                  {t(profile.active ? 'authProfiles.active' : 'authProfiles.inactive')}
+                </Badge>
+              }
+              onEdit={() =>
+                void navigate({ to: '/settings/auth-profiles/$key', params: { key: profile.key } })
+              }
+              onDelete={() => setProfileToDelete(profile)}
+            >
+              <ProfileDetails profile={profile} />
+            </IntegrationCard>
+          ))}
         </div>
       )}
 
@@ -149,14 +111,42 @@ function getProfileIcon(profile: AuthProfile) {
   return Sparkles;
 }
 
-function describeProfile(profile: AuthProfile) {
+function describeProfile(profile: AuthProfile, t: TFunction<'settings'>) {
   if (profile.type === 'api_key') {
-    return `Compara una API key fija recibida por ${
-      profile.config.location === 'query' ? 'query param' : 'header'
-    } (${String(profile.config.name ?? 'sin nombre')}).`;
+    const location = profile.config.location === 'query' ? 'query' : 'header';
+    return t('authProfiles.summary.apiKey', {
+      location: t(`authProfiles.summary.location.${location}`),
+      name: String(profile.config.name || t('authProfiles.summary.unnamed')),
+    });
   }
   if (profile.type === 'oidc_standard') {
-    return `Valida el bearer token con issuer ${String(profile.config.issuer ?? 'configurado')} y audience ${String(profile.config.audience ?? 'configurada')}.`;
+    return t('authProfiles.summary.oidc', {
+      issuer: String(profile.config.issuer || t('authProfiles.summary.configuredIssuer')),
+      audience: String(profile.config.audience || t('authProfiles.summary.configuredAudience')),
+    });
   }
-  return `Valida vía request custom hacia ${String(profile.config.url ?? 'la URL configurada')}.`;
+  return t('authProfiles.summary.customEndpoint', {
+    url: String(profile.config.url || t('authProfiles.summary.configuredUrl')),
+  });
+}
+
+function ProfileDetails({ profile }: { profile: AuthProfile }) {
+  const { t } = useTranslation('settings');
+  return (
+    <>
+      {' '}
+      <p className="text-sm">{describeProfile(profile, t)}</p>
+      <div className="text-muted-foreground flex flex-wrap gap-3 text-sm">
+        <span>{t(`authProfiles.typeOptions.${profile.type}`)}</span>
+        <span>
+          {profile.cacheTTLSeconds
+            ? t('authProfiles.cacheEnabledValue', { ttl: profile.cacheTTLSeconds })
+            : t('authProfiles.cacheDisabledValue')}
+        </span>
+        <span>
+          {t(profile.hasSecret ? 'authProfiles.secretConfigured' : 'authProfiles.secretMissing')}
+        </span>
+      </div>
+    </>
+  );
 }

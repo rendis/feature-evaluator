@@ -7,7 +7,7 @@ export const tagQueries = {
   list: (search?: string) =>
     queryOptions({
       queryKey: [...tagQueries.all(), 'list', search ?? ''],
-      queryFn: () => tagsApi.list(search),
+      queryFn: ({ signal }) => tagsApi.list(search, signal),
       staleTime: 30 * 1000,
     }),
 };

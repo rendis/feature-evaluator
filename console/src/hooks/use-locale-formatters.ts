@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
+import { normalizeAppLocale } from '@/lib/locale';
 import {
   formatDate,
   formatDateTime,
@@ -7,7 +8,6 @@ import {
   formatRelativeTime,
   formatTime,
 } from '@/lib/locale-format';
-import { normalizeAppLocale } from '@/lib/locale';
 
 export function useAppLocale() {
   const { i18n } = useTranslation();
@@ -19,15 +19,23 @@ export function useLocaleFormatters() {
 
   return {
     locale,
-    formatDate: (value: Date | number | string | null | undefined, options?: Intl.DateTimeFormatOptions) =>
-      formatDate(value, locale, options),
-    formatDateTime: (value: Date | number | string | null | undefined, options?: Intl.DateTimeFormatOptions) =>
-      formatDateTime(value, locale, options),
+    formatDate: (
+      value: Date | number | string | null | undefined,
+      options?: Intl.DateTimeFormatOptions,
+    ) => formatDate(value, locale, options),
+    formatDateTime: (
+      value: Date | number | string | null | undefined,
+      options?: Intl.DateTimeFormatOptions,
+    ) => formatDateTime(value, locale, options),
     formatNumber: (value: number, options?: Intl.NumberFormatOptions) =>
       formatNumber(value, locale, options),
+    formatMilliseconds: (value: number) =>
+      value < 1 ? '< 1 ms' : `${formatNumber(value, locale)} ms`,
     formatRelativeTime: (value: Date | number | string | null | undefined, now?: Date) =>
       formatRelativeTime(value, locale, now),
-    formatTime: (value: Date | number | string | null | undefined, options?: Intl.DateTimeFormatOptions) =>
-      formatTime(value, locale, options),
+    formatTime: (
+      value: Date | number | string | null | undefined,
+      options?: Intl.DateTimeFormatOptions,
+    ) => formatTime(value, locale, options),
   };
 }

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { DraftState, SuccessRuleDraft, SuccessRuleType } from './auth-profile-builder-utils';
@@ -67,14 +68,14 @@ export function StepValidation({ draft, onChange }: StepValidationProps) {
   );
 }
 
-function SuccessRuleEditor({
-  value,
-  onChange,
-}: {
+interface SuccessRuleEditorProps {
   value: SuccessRuleDraft;
   onChange: (value: SuccessRuleDraft) => void;
-}) {
+}
+
+function SuccessRuleEditor({ value, onChange }: SuccessRuleEditorProps) {
   const { t } = useTranslation('settings');
+  const id = useId();
 
   return (
     <div className="space-y-3">
@@ -84,12 +85,12 @@ function SuccessRuleEditor({
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2">
-          <Label>{t('authProfiles.successRule.label')}</Label>
+          <Label htmlFor={id}>{t('authProfiles.successRule.label')}</Label>
           <Select
             value={value.type}
             onValueChange={(next) => onChange({ ...value, type: next as SuccessRuleType })}
           >
-            <SelectTrigger>
+            <SelectTrigger id={id}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -108,70 +109,90 @@ function SuccessRuleEditor({
           </Select>
         </div>
 
-        {value.type === 'status' ? (
-          <div className="space-y-2">
-            <Label>{t('authProfiles.successRule.status')}</Label>
-            <Input
-              value={value.status}
-              onChange={(event) => onChange({ ...value, status: event.target.value })}
-              placeholder="200"
-            />
-          </div>
-        ) : null}
-
-        {value.type === 'json_field' ? (
-          <>
-            <div className="space-y-2">
-              <Label>{t('authProfiles.successRule.jsonPath')}</Label>
-              <Input
-                value={value.path}
-                onChange={(event) => onChange({ ...value, path: event.target.value })}
-                placeholder="valid"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>{t('authProfiles.successRule.expectedValue')}</Label>
-              <Input
-                value={value.value}
-                onChange={(event) => onChange({ ...value, value: event.target.value })}
-                placeholder="true"
-              />
-            </div>
-          </>
-        ) : null}
-
-        {value.type === 'response_header' ? (
-          <>
-            <div className="space-y-2">
-              <Label>{t('authProfiles.successRule.responseHeader')}</Label>
-              <Input
-                value={value.header}
-                onChange={(event) => onChange({ ...value, header: event.target.value })}
-                placeholder="x-decision"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>{t('authProfiles.successRule.expectedValue')}</Label>
-              <Input
-                value={value.value}
-                onChange={(event) => onChange({ ...value, value: event.target.value })}
-                placeholder="allow"
-              />
-            </div>
-          </>
-        ) : null}
-
-        {value.type === 'text_contains' ? (
-          <div className="space-y-2">
-            <Label>{t('authProfiles.successRule.expectedText')}</Label>
-            <Input
-              value={value.value}
-              onChange={(event) => onChange({ ...value, value: event.target.value })}
-              placeholder="ok"
-            />
-          </div>
-        ) : null}
+        <SuccessRuleFields value={value} onChange={onChange} />
       </div>
     </div>
+  );
+}
+
+function SuccessRuleFields({ value, onChange }: SuccessRuleEditorProps) {
+  const { t } = useTranslation('settings');
+  const id = useId();
+
+  return (
+    <>
+      {value.type === 'status' ? (
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-status`}>{t('authProfiles.successRule.status')}</Label>
+          <Input
+            id={`${id}-status`}
+            value={value.status}
+            onChange={(event) => onChange({ ...value, status: event.target.value })}
+            placeholder="200"
+          />
+        </div>
+      ) : null}
+      {value.type === 'json_field' ? (
+        <>
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-path`}>{t('authProfiles.successRule.jsonPath')}</Label>
+            <Input
+              id={`${id}-path`}
+              value={value.path}
+              onChange={(event) => onChange({ ...value, path: event.target.value })}
+              placeholder="valid"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-expected-value`}>
+              {t('authProfiles.successRule.expectedValue')}
+            </Label>
+            <Input
+              id={`${id}-expected-value`}
+              value={value.value}
+              onChange={(event) => onChange({ ...value, value: event.target.value })}
+              placeholder="true"
+            />
+          </div>
+        </>
+      ) : null}
+      {value.type === 'response_header' ? (
+        <>
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-header`}>{t('authProfiles.successRule.responseHeader')}</Label>
+            <Input
+              id={`${id}-header`}
+              value={value.header}
+              onChange={(event) => onChange({ ...value, header: event.target.value })}
+              placeholder="x-decision"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor={`${id}-expected-value`}>
+              {t('authProfiles.successRule.expectedValue')}
+            </Label>
+            <Input
+              id={`${id}-expected-value`}
+              value={value.value}
+              onChange={(event) => onChange({ ...value, value: event.target.value })}
+              placeholder="allow"
+            />
+          </div>
+        </>
+      ) : null}
+      {value.type === 'text_contains' ? (
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-expected-text`}>
+            {t('authProfiles.successRule.expectedText')}
+          </Label>
+          <Input
+            id={`${id}-expected-text`}
+            value={value.value}
+            onChange={(event) => onChange({ ...value, value: event.target.value })}
+            placeholder="ok"
+          />
+        </div>
+      ) : null}
+    </>
   );
 }

@@ -7,7 +7,7 @@
     "toggle": "Cambiar estado",
     "update": "Actualizar feature",
     "default_value": "Cambiar valor por defecto",
-    "environment": "Cambiar ambientes"
+    "environment": "Cambiar entornos"
   },
   "status": {
     "pending": "Pendiente",
@@ -16,27 +16,34 @@
     "failed": "Fallido",
     "cancelled": "Cancelado"
   },
+  "failure": {
+    "at": "No se pudo aplicar el cambio ({{date}}).",
+    "message": "No se pudo aplicar el cambio."
+  },
   "form": {
     "title": "Programar cambio",
-    "description": "Programe un cambio futuro para este feature",
+    "description": "Elige el cambio y cuándo debe aplicarse a esta feature.",
     "changeType": "Tipo de cambio",
     "scheduledAt": "Fecha y hora",
-    "scheduledAtHelper": "El cambio se aplicara en la fecha y hora seleccionada (UTC)",
-    "payload": "Configuracion",
+    "scheduledAtHelper": "Usa la hora local de tu dispositivo.",
+    "payload": "Configuración",
     "toggleEnable": "Activar feature",
     "toggleDisable": "Desactivar feature",
     "newDefaultValue": "Nuevo valor por defecto",
-    "environments": "Ambientes",
-    "success": "Cambio programado exitosamente",
-    "error": "Error al programar cambio",
-    "dateRequired": "La fecha es requerida",
-    "dateFuture": "La fecha debe ser futura"
+    "environments": "Entornos",
+    "success": "Cambio programado",
+    "error": "No se pudo programar el cambio",
+    "dateRequired": "Ingresa la fecha y la hora.",
+    "dateFuture": "La fecha debe ser futura",
+    "invalidValue": "Ingresa un valor válido de tipo {{type}}.",
+    "environmentsRequired": "Selecciona uno o más entornos o elige todos.",
+    "environmentsError": "No se pudieron cargar los entornos."
   },
   "cancel": {
     "title": "Cancelar cambio programado",
-    "description": "Esta seguro que desea cancelar este cambio programado?",
+    "description": "¿Quieres cancelar este cambio programado?",
     "success": "Cambio cancelado",
-    "error": "Error al cancelar"
+    "error": "No se pudo cancelar el cambio"
   },
   "countdown": {
     "in": "en",

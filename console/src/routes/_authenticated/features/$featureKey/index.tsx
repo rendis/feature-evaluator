@@ -3,9 +3,10 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import type { Tag } from '@/api/types';
+import type { Feature } from '@/api/types';
 
 import { FeatureDetailHeader } from '@/components/features/feature-detail-header';
+import { stringifyFeatureValue } from '@/components/features/feature-value';
 import { ChangeTimeline } from '@/components/history/change-timeline';
 import { RuleList } from '@/components/rules/rule-list';
 import { PendingSchedules } from '@/components/schedules/pending-schedules';
@@ -16,24 +17,21 @@ import { PermissionButton } from '@/components/shared/permission-button';
 import { TagBadge } from '@/components/shared/tag-badge';
 import { changelogQueries } from '@/queries/changelog-queries';
 import { featureQueries } from '@/queries/feature-queries';
-import { ruleQueries } from '@/queries/rule-queries';
 
 export const Route = createFileRoute('/_authenticated/features/$featureKey/')({
   component: FeatureDetailPage,
   pendingComponent: () => <LoadingSkeleton rows={8} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function FeatureDetailPage() {
   const { featureKey } = Route.useParams();
   const { t } = useTranslation(['features', 'rules']);
   const { data: feature } = useSuspenseQuery(featureQueries.detail(featureKey));
-  const { data: rules = [] } = useSuspenseQuery(ruleQueries.list(featureKey));
+  const rules = feature.rules ?? [];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <FeatureDetailHeader feature={feature} />
 
       <FeatureMetadataSection feature={feature} />
@@ -41,7 +39,7 @@ function FeatureDetailPage() {
       <PendingSchedules featureKey={featureKey} />
 
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">
             {t('title', { ns: 'rules' })}
             <span className="text-muted-foreground ml-2 text-sm font-normal">
@@ -60,16 +58,9 @@ function FeatureDetailPage() {
           <EmptyState
             title={t('empty.title', { ns: 'rules' })}
             description={t('empty.description', { ns: 'rules' })}
-            action={
-              <PermissionButton permission="features.write" size="sm" asChild>
-                <Link to="/features/$featureKey/rules/new" params={{ featureKey }} search={{}}>
-                  {t('empty.cta', { ns: 'rules' })}
-                </Link>
-              </PermissionButton>
-            }
           />
         ) : (
-          <RuleList featureKey={featureKey} rules={rules} />
+          <RuleList featureKey={featureKey} featureUpdatedAt={feature.updatedAt} rules={rules} />
         )}
       </div>
 
@@ -88,7 +79,7 @@ function RecentChangesSection({ featureKey }: { featureKey: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">{t('recent.title')}</h2>
         <Link to="/history" className="text-primary text-sm hover:underline">
           {t('recent.viewAll')}
@@ -99,20 +90,26 @@ function RecentChangesSection({ featureKey }: { featureKey: string }) {
   );
 }
 
-function FeatureMetadataSection({ feature }: { feature: { description: string; tags: Tag[]; defaultValue: unknown; valueType: string } }) {
+function FeatureMetadataSection({ feature }: { feature: Feature }) {
   const { t } = useTranslation('features');
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="fe-panel flex flex-wrap items-start gap-x-10 gap-y-4 p-4 wrap-anywhere">
       {feature.description ? (
         <div>
           <p className="text-muted-foreground text-xs">{t('fields.description')}</p>
           <p className="text-sm">{feature.description}</p>
         </div>
       ) : null}
-      <div>
+      <div className="min-w-0 max-w-full">
         <p className="text-muted-foreground text-xs">{t('fields.defaultValue')}</p>
-        <p className="font-mono text-sm">{String(feature.defaultValue)}</p>
+        <pre className="max-h-52 overflow-auto whitespace-pre-wrap font-mono text-sm">
+          {stringifyFeatureValue(feature.defaultValue, feature.valueType)}
+        </pre>
+      </div>
+      <div>
+        <p className="text-muted-foreground text-xs">{t('fields.accessPolicy')}</p>
+        <p className="text-sm">{t(`accessPolicy.${feature.accessPolicy ?? 'public'}`)}</p>
       </div>
       {feature.tags.length > 0 ? (
         <div>

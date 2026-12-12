@@ -2,13 +2,15 @@ import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { formatPreviewValue, getValueAtPath } from './segment-data-utils';
+
 import type { PaginatedResponse, SegmentRecord } from '@/api/types';
 
-import { formatPreviewValue, getValueAtPath } from './segment-data-utils';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -36,15 +38,15 @@ export function SegmentRecordTable({
   onPageChange,
 }: SegmentRecordTableProps) {
   const { t } = useTranslation('segments');
-  const { formatDateTime } = useLocaleFormatters();
   const [selected, setSelected] = useState<SegmentRecord | null>(null);
-  const columns = [t('data.recordKey'), ...previewFields, t('data.createdAt')];
+  const columnCount = previewFields.length + 2;
   const rows = data?.data ?? [];
   const pagination = data?.pagination;
 
   return (
     <div className="min-w-0 space-y-4">
       <Input
+        aria-label={t('data.filterKey')}
         placeholder={t('data.filterKey')}
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
@@ -53,52 +55,38 @@ export function SegmentRecordTable({
 
       <div className="relative">
         {isLoading && !data ? (
-          <SegmentRecordTableSkeleton columnCount={columns.length} />
+          <SegmentRecordTableSkeleton columnCount={columnCount} />
         ) : (
           <div className="max-w-full overflow-x-auto rounded-md border" aria-busy={isFetching}>
             <table className="w-max min-w-full text-sm">
               <thead>
                 <tr className="border-b bg-muted/50">
-                  <th className="px-4 py-3 text-left font-medium whitespace-nowrap">{t('data.recordKey')}</th>
+                  <th className="px-4 py-3 text-left font-medium whitespace-nowrap">
+                    {t('data.recordKey')}
+                  </th>
                   {previewFields.map((field) => (
-                    <th key={field} className="px-4 py-3 text-left font-medium whitespace-nowrap">{field}</th>
+                    <th key={field} className="px-4 py-3 text-left font-medium whitespace-nowrap">
+                      {field}
+                    </th>
                   ))}
-                  <th className="px-4 py-3 text-left font-medium whitespace-nowrap">{t('data.createdAt')}</th>
+                  <th className="px-4 py-3 text-left font-medium whitespace-nowrap">
+                    {t('data.createdAt')}
+                  </th>
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((record) => (
-                  <tr
-                    key={record.id}
-                    className="cursor-pointer border-b last:border-0 hover:bg-muted/20"
-                    onClick={() => setSelected(record)}
-                  >
-                    <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{record.recordKey}</td>
-                    {previewFields.map((field) => (
-                      <td key={field} className="max-w-[220px] truncate px-4 py-3 text-xs">
-                        {formatPreviewValue(getValueAtPath(record.attributes, field))}
-                      </td>
-                    ))}
-                    <td className="text-muted-foreground px-4 py-3 text-xs whitespace-nowrap">
-                      {formatDateTime(record.createdAt)}
-                    </td>
-                  </tr>
-                ))}
-                {rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={columns.length} className="text-muted-foreground px-4 py-10 text-center text-sm">
-                      {t('empty.description', { ns: 'common' })}
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
+              <SegmentRecordRows
+                records={rows}
+                fields={previewFields}
+                query={query}
+                onSelect={setSelected}
+              />
             </table>
           </div>
         )}
 
         {isFetching && data ? (
           <SegmentRecordTableOverlay
-            columnCount={columns.length}
+            columnCount={columnCount}
             title={t('actions.loading', { ns: 'common' })}
           />
         ) : null}
@@ -112,17 +100,88 @@ export function SegmentRecordTable({
         />
       ) : null}
 
-      <Dialog open={!!selected} onOpenChange={(open) => !open && setSelected(null)}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>{selected?.recordKey}</DialogTitle>
-          </DialogHeader>
-          <pre className="max-h-[70vh] overflow-auto rounded-md border bg-muted/30 p-4 text-xs">
-            {selected ? JSON.stringify(selected.attributes, null, 2) : ''}
-          </pre>
-        </DialogContent>
-      </Dialog>
+      <RecordDetail selected={selected} onClose={() => setSelected(null)} />
     </div>
+  );
+}
+
+function RecordDetail({
+  selected,
+  onClose,
+}: {
+  selected: SegmentRecord | null;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation('segments');
+  return (
+    <Dialog open={!!selected} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle className="break-all">{selected?.recordKey}</DialogTitle>
+          <DialogDescription>{t('data.recordDescription')}</DialogDescription>
+        </DialogHeader>
+        <pre className="min-w-0 max-h-[70vh] overflow-auto rounded-md border bg-muted/30 p-4 text-xs">
+          {selected ? JSON.stringify(selected.attributes, null, 2) : ''}
+        </pre>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SegmentRecordRows({
+  records,
+  fields,
+  query,
+  onSelect,
+}: {
+  records: SegmentRecord[];
+  fields: string[];
+  query: string;
+  onSelect: (record: SegmentRecord) => void;
+}) {
+  const { t } = useTranslation('segments');
+  const { formatDateTime } = useLocaleFormatters();
+  return (
+    <tbody>
+      {records.map((record) => (
+        <tr
+          key={record.id}
+          className="cursor-pointer border-b last:border-0 hover:bg-muted/20"
+          onClick={(event) => {
+            event.currentTarget.querySelector('button')?.focus();
+            onSelect(record);
+          }}
+        >
+          <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
+            <button
+              type="button"
+              aria-label={t('data.details', { key: record.recordKey })}
+              className="underline underline-offset-2"
+            >
+              {record.recordKey}
+            </button>
+          </td>
+          {fields.map((field) => (
+            <td key={field} className="max-w-[220px] truncate px-4 py-3 text-xs">
+              {formatPreviewValue(getValueAtPath(record.attributes, field))}
+            </td>
+          ))}
+          <td className="text-muted-foreground px-4 py-3 text-xs whitespace-nowrap">
+            {formatDateTime(record.createdAt)}
+          </td>
+        </tr>
+      ))}
+      {records.length === 0 ? (
+        <tr>
+          <td
+            colSpan={fields.length + 2}
+            className="text-muted-foreground px-4 py-10 text-center text-sm"
+          >
+            {t(query ? 'data.noResults' : 'data.empty')}
+          </td>
+        </tr>
+      ) : null}
+    </tbody>
   );
 }
 
@@ -176,7 +235,11 @@ function SegmentRecordTableSkeleton({ columnCount }: { columnCount: number }) {
       </div>
       <div className="space-y-0">
         {Array.from({ length: 5 }).map((_, rowIndex) => (
-          <div key={rowIndex} className="grid border-b last:border-b-0" style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(120px, 1fr))` }}>
+          <div
+            key={rowIndex}
+            className="grid border-b last:border-b-0"
+            style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(120px, 1fr))` }}
+          >
             {Array.from({ length: columnCount }).map((__, columnIndex) => (
               <div key={columnIndex} className="px-4 py-3">
                 <Skeleton className="h-4 w-full max-w-[180px]" />
@@ -189,13 +252,7 @@ function SegmentRecordTableSkeleton({ columnCount }: { columnCount: number }) {
   );
 }
 
-function SegmentRecordTableOverlay({
-  columnCount,
-  title,
-}: {
-  columnCount: number;
-  title: string;
-}) {
+function SegmentRecordTableOverlay({ columnCount, title }: { columnCount: number; title: string }) {
   return (
     <div className="absolute inset-0 z-10 overflow-hidden rounded-md border bg-background">
       <div className="flex items-center justify-end gap-2 border-b px-4 py-3 text-sm text-muted-foreground">
@@ -204,7 +261,11 @@ function SegmentRecordTableOverlay({
       </div>
       <div className="space-y-0">
         {Array.from({ length: 5 }).map((_, rowIndex) => (
-          <div key={rowIndex} className="grid border-b last:border-b-0" style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(120px, 1fr))` }}>
+          <div
+            key={rowIndex}
+            className="grid border-b last:border-b-0"
+            style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(120px, 1fr))` }}
+          >
             {Array.from({ length: columnCount }).map((__, columnIndex) => (
               <div key={columnIndex} className="px-4 py-3">
                 <Skeleton className="h-4 w-full max-w-[180px]" />

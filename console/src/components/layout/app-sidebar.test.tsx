@@ -19,27 +19,26 @@ vi.mock('@tanstack/react-router', () => ({
       {children}
     </a>
   ),
-  useRouterState: () => ({ location: { pathname: '/' } }),
+  useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => string }) =>
+    select({ location: { pathname: '/' } }),
 }));
 
 vi.mock('@/hooks/use-mobile', () => ({
   useMobile: () => false,
 }));
 
-vi.mock('@/components/layout/workspace-selector', () => ({
-  WorkspaceSelector: ({ collapsed }: { collapsed: boolean }) => (
-    <div data-collapsed={String(collapsed)} data-testid="workspace-selector" />
-  ),
-}));
-
 const permissionState = vi.hoisted(() => ({
   canManageSecurity: true,
+  canManageMembers: true,
 }));
 
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({
-    can: (permission: string) =>
-      permission !== 'security.manage' || permissionState.canManageSecurity,
+    can: (permission: string) => {
+      if (permission === 'security.manage') return permissionState.canManageSecurity;
+      if (permission === 'members.manage') return permissionState.canManageMembers;
+      return true;
+    },
   }),
 }));
 
@@ -55,6 +54,7 @@ vi.mock('@/stores/sidebar-store', () => ({
 describe('AppSidebar', () => {
   beforeEach(() => {
     permissionState.canManageSecurity = true;
+    permissionState.canManageMembers = true;
   });
 
   it('renders packs in the primary navigation segment', () => {
@@ -66,6 +66,10 @@ describe('AppSidebar', () => {
     const [primaryNav, settingsNav] = Array.from(navSections);
     const packsLink = within(primaryNav).getByRole('link', { name: 'nav.packs' });
 
+    expect(within(primaryNav).getByRole('link', { name: 'nav.dashboard' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     expect(packsLink).toHaveAttribute('href', '/settings/packs');
     expect(within(settingsNav).queryByRole('link', { name: 'nav.packs' })).not.toBeInTheDocument();
   });
@@ -76,5 +80,14 @@ describe('AppSidebar', () => {
     render(<AppSidebar />);
 
     expect(screen.queryByRole('link', { name: 'nav.security' })).not.toBeInTheDocument();
+  });
+
+  it('hides API keys while leaving Members visible without the management permission', () => {
+    permissionState.canManageMembers = false;
+
+    render(<AppSidebar />);
+
+    expect(screen.queryByRole('link', { name: 'nav.apiKeys' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'nav.members' })).toBeInTheDocument();
   });
 });

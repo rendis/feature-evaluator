@@ -7,6 +7,6 @@ export const apiKeyQueries = {
   list: () =>
     queryOptions({
       queryKey: [...apiKeyQueries.all(), 'list'],
-      queryFn: apiKeysApi.list,
+      queryFn: ({ signal }) => apiKeysApi.list(signal),
     }),
 };

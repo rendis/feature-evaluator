@@ -1,12 +1,12 @@
 import * as rq from '@tanstack/react-query';
 import { act } from '@testing-library/react';
 
-import { FeaturesPage } from './index';
+import { Route } from './index';
 
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@/test/test-utils';
 import { featureQueries } from '@/queries/feature-queries';
+import { fireEvent, render, screen } from '@/test/test-utils';
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
@@ -19,7 +19,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/features/new">{children}</a>,
-  createFileRoute: () => () => ({}),
+  createFileRoute: () => (options: unknown) => ({ options }),
 }));
 
 vi.mock('@/components/features/feature-list', () => ({
@@ -63,6 +63,9 @@ vi.mock('@/queries/tag-queries', () => ({
 const mockedUseQuery = vi.mocked(rq.useQuery);
 const mockedUseSuspenseQuery = vi.mocked(rq.useSuspenseQuery);
 const mockedSummaryList = vi.mocked(featureQueries.summaryList);
+
+if (!Route.options.component) throw new Error('Expected a route component');
+const FeaturesPage = Route.options.component;
 
 describe('FeaturesPage', () => {
   it('debounces search before rebuilding the summary query', async () => {

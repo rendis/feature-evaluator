@@ -1,9 +1,9 @@
 import userEvent from '@testing-library/user-event';
+import { act } from 'react';
 
 import { ExternalApiTestPanel } from './external-api-test-panel';
 
 import type { ComponentProps } from 'react';
-import { act } from 'react';
 
 import { render, screen } from '@/test/test-utils';
 
@@ -76,7 +76,7 @@ function buildTestResult(
   };
 }
 
-describe('ExternalApiTestPanel', () => {
+describe('traffic layout and pending state', () => {
   it('stretches the request and response panes to the available height', () => {
     renderPanel();
 
@@ -139,7 +139,9 @@ describe('ExternalApiTestPanel', () => {
       vi.useRealTimers();
     }
   });
+});
 
+describe('evaluation details', () => {
   it('opens the evaluation modal when the test returns evaluation details', async () => {
     const user = userEvent.setup();
 
@@ -208,7 +210,9 @@ describe('ExternalApiTestPanel', () => {
     expect(screen.getByText('200, 204')).toBeInTheDocument();
     expect(screen.getAllByText('Not applicable')).not.toHaveLength(0);
   });
+});
 
+describe('body expression errors', () => {
   it('shows HTTP as not applicable and renders expression errors in body-only mode', async () => {
     const user = userEvent.setup();
 

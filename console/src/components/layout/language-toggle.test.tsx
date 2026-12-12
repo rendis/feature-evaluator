@@ -4,18 +4,8 @@ import { LanguageToggle } from './language-toggle';
 
 import { render, screen } from '@/test/test-utils';
 
-const setLocale = vi.fn();
-
-vi.mock('@/stores/locale-store', () => ({
-  useLocaleStore: () => ({
-    setLocale,
-  }),
-}));
-
 describe('LanguageToggle', () => {
-  beforeEach(() => {
-    setLocale.mockReset();
-  });
+  afterEach(() => localStorage.removeItem('fe-locale'));
 
   it('marks the current language when the menu opens', async () => {
     const user = userEvent.setup();
@@ -36,5 +26,11 @@ describe('LanguageToggle', () => {
       'data-state',
       'unchecked',
     );
+
+    await user.click(screen.getByRole('menuitemradio', { name: 'language.es' }));
+    expect(JSON.parse(localStorage.getItem('fe-locale') ?? 'null')).toEqual({
+      state: { locale: 'es' },
+      version: 0,
+    });
   });
 });

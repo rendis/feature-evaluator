@@ -7,16 +7,16 @@ import type { ExternalApiTestResponse } from '@/api/types';
 
 import { fireEvent, render, screen } from '@/test/test-utils';
 
-describe('ResponseSchemaModal', () => {
-  const baseProps = {
-    inputs: [],
-    paramInputValues: {},
-    onParamInputValuesChange: vi.fn(),
-    testResult: null as ExternalApiTestResponse | null,
-    isTesting: false,
-    onRunTest: vi.fn(),
-  };
+const baseProps = {
+  inputs: [],
+  paramInputValues: {},
+  onParamInputValuesChange: vi.fn(),
+  testResult: null as ExternalApiTestResponse | null,
+  isTesting: false,
+  onRunTest: vi.fn(),
+};
 
+describe('sample and visual editors', () => {
   it('infers and returns schema from a pasted example', async () => {
     const user = userEvent.setup();
     const onApply = vi.fn();
@@ -36,6 +36,10 @@ describe('ResponseSchemaModal', () => {
       target: { value: '{\n  "approved": true,\n  "amount": 5\n}' },
     });
 
+    const format = screen.getByRole('button', { name: 'actions.formatJson' });
+    expect(format).toHaveTextContent('actions.formatJson');
+    format.focus();
+    await user.keyboard('{Enter}');
     await user.click(screen.getByRole('button', { name: 'actions.confirmSchema' }));
 
     expect(onApply).toHaveBeenCalledWith({
@@ -60,6 +64,27 @@ describe('ResponseSchemaModal', () => {
     expect(screen.getByTestId('response-schema-modal-content')).toHaveClass('h-[560px]');
   });
 
+  it('does not render the preview side panel in the visual tab', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ResponseSchemaModal
+        open
+        onOpenChange={vi.fn()}
+        schema={{}}
+        sampleResponseText=""
+        {...baseProps}
+        onApply={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'schemaModal.tabs.visual' }));
+
+    expect(screen.queryByText('sections.bodyPreview')).not.toBeInTheDocument();
+  });
+});
+
+describe('adopting a live response', () => {
   it('uses the last test response as schema when available', async () => {
     const user = userEvent.setup();
     const onApply = vi.fn();
@@ -105,7 +130,9 @@ describe('ResponseSchemaModal', () => {
       sampleResponseText: JSON.stringify(responseBody, null, 2),
     });
   });
+});
 
+describe('running a test and entering variables', () => {
   it('delegates test execution from the modal tab', async () => {
     const user = userEvent.setup();
     const onRunTest = vi.fn();
@@ -138,9 +165,7 @@ describe('ResponseSchemaModal', () => {
         schema={{}}
         sampleResponseText=""
         {...baseProps}
-        inputs={[
-          { name: 'campus_code', type: 'string', required: true, origin: 'manual' },
-        ]}
+        inputs={[{ name: 'campus_code', type: 'string', required: true, origin: 'manual' }]}
         onApply={vi.fn()}
       />,
     );
@@ -149,7 +174,9 @@ describe('ResponseSchemaModal', () => {
 
     expect(screen.getByLabelText(/campus_code/)).toBeInTheDocument();
   });
+});
 
+describe('empty and failed tests', () => {
   it('shows the shared empty test state and disables save when there is no test response', async () => {
     const user = userEvent.setup();
 
@@ -203,26 +230,10 @@ describe('ResponseSchemaModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'schemaModal.tabs.test' }));
 
-    expect(screen.queryByRole('button', { name: 'actions.useResponseAsSchema' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'actions.useResponseAsSchema' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'actions.confirmSchema' })).toBeDisabled();
-  });
-
-  it('does not render the preview side panel in the visual tab', async () => {
-    const user = userEvent.setup();
-
-    render(
-      <ResponseSchemaModal
-        open
-        onOpenChange={vi.fn()}
-        schema={{}}
-        sampleResponseText=""
-        {...baseProps}
-        onApply={vi.fn()}
-      />,
-    );
-
-    await user.click(screen.getByRole('button', { name: 'schemaModal.tabs.visual' }));
-
-    expect(screen.queryByText('sections.bodyPreview')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'actions.confirmSchema' })).toBeDisabled();
   });
 });

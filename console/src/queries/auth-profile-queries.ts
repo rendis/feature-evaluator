@@ -7,12 +7,12 @@ export const authProfileQueries = {
   list: () =>
     queryOptions({
       queryKey: [...authProfileQueries.all(), 'list'],
-      queryFn: authProfilesApi.list,
+      queryFn: ({ signal }) => authProfilesApi.list(signal),
     }),
   detail: (key: string) =>
     queryOptions({
       queryKey: [...authProfileQueries.all(), 'detail', key],
-      queryFn: () => authProfilesApi.get(key),
+      queryFn: ({ signal }) => authProfilesApi.get(key, signal),
       enabled: !!key,
     }),
 };

@@ -1,7 +1,7 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { Plus, ToggleLeft } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, Plus, Search, Tags, ToggleLeft } from 'lucide-react';
+import { useDeferredValue, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { ListFeaturesParams } from '@/api/features';
@@ -10,6 +10,7 @@ import type { Tag } from '@/api/types';
 import { FeatureList } from '@/components/features/feature-list';
 import { EmptyState } from '@/components/shared/empty-state';
 import { ApiErrorState } from '@/components/shared/error-state';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PageHeader } from '@/components/shared/page-header';
 import { PermissionButton } from '@/components/shared/permission-button';
@@ -42,36 +43,39 @@ export const Route = createFileRoute('/_authenticated/features/')({
   errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
-export function FeaturesPage() {
+function FeaturesPage() {
   const { t } = useTranslation('features');
   const [params, setParams] = useState<ListFeaturesParams>({ page: 1, pageSize: 20 });
   const [search, setSearch] = useState('');
-  const debouncedSearch = useDebounce(search, 300);
-  const { data } = useSuspenseQuery(featureQueries.summaryList(params));
-
-  /* eslint-disable react-hooks/set-state-in-effect -- debounced search intentionally drives list query state */
-  useEffect(() => {
-    const normalizedSearch = debouncedSearch.trim() || undefined;
-    setParams((previous) =>
-      previous.search === normalizedSearch
-        ? previous
-        : { ...previous, page: 1, search: normalizedSearch },
-    );
-  }, [debouncedSearch]);
-  /* eslint-enable react-hooks/set-state-in-effect */
+  const debouncedSearch = useDebounce(search.trim(), 300);
+  const filters = useDeferredValue(params);
+  const querySearch = useDeferredValue(debouncedSearch);
+  const filtered =
+    !!querySearch ||
+    (filters.page ?? 1) > 1 ||
+    filters.enabled !== undefined ||
+    !!filters.environment ||
+    !!filters.tags?.length;
+  const reset = () => {
+    setSearch('');
+    setParams({ page: 1, pageSize: 20 });
+  };
+  const { data } = useSuspenseQuery(
+    featureQueries.summaryList({ ...filters, search: querySearch || undefined }),
+  );
 
   const features = data.data;
   const pagination = data.pagination;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5" aria-busy={filters !== params || querySearch !== debouncedSearch}>
       <PageHeader
         title={t('title')}
         description={t('description')}
         actions={
           <PermissionButton permission="features.write" asChild>
             <Link to="/features/new">
-              <Plus className="mr-2 h-4 w-4" />
+              <Plus className="size-4" />
               {t('createFeature')}
             </Link>
           </PermissionButton>
@@ -81,25 +85,30 @@ export function FeaturesPage() {
       <FeaturesFilters
         params={params}
         search={search}
-        onSearchChange={setSearch}
+        onSearchChange={(value) => {
+          setSearch(value);
+          if (params.page !== 1) setParams({ ...params, page: 1 });
+        }}
         onChange={setParams}
       />
 
       {features.length === 0 ? (
         <EmptyState
           icon={<ToggleLeft className="h-10 w-10" />}
-          title={t('empty.title')}
-          description={t('empty.description')}
+          title={filtered ? t('empty.noMatches', { ns: 'common' }) : t('empty.title')}
+          description={filtered ? t('empty.hint', { ns: 'common' }) : t('empty.description')}
           action={
-            <PermissionButton permission="features.write" asChild>
-              <Link to="/features/new">{t('createFeature')}</Link>
-            </PermissionButton>
+            filtered && (
+              <Button variant="outline" onClick={reset}>
+                {t('actions.clearFilters', { ns: 'common' })}
+              </Button>
+            )
           }
         />
       ) : (
         <>
           <FeatureList features={features} />
-          <FeaturesPagination
+          <ListPagination
             page={pagination.page}
             totalPages={pagination.totalPages}
             onPageChange={(page) => setParams((p) => ({ ...p, page }))}
@@ -121,35 +130,38 @@ function FeaturesFilters({ params, search, onSearchChange, onChange }: FeaturesF
   const { t } = useTranslation('features');
 
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-      <Input
-        placeholder={t('search')}
-        value={search}
-        onChange={(e) => onSearchChange(e.target.value)}
-        className="sm:max-w-xs"
-      />
-      <div className="flex gap-2">
-        <Button
-          variant={params.enabled === undefined ? 'default' : 'outline'}
-          size="sm"
-          onClick={() => onChange({ ...params, enabled: undefined, page: 1 })}
-        >
-          {t('filters.all')}
-        </Button>
-        <Button
-          variant={params.enabled === true ? 'default' : 'outline'}
-          size="sm"
-          onClick={() => onChange({ ...params, enabled: true, page: 1 })}
-        >
-          {t('filters.enabled')}
-        </Button>
-        <Button
-          variant={params.enabled === false ? 'default' : 'outline'}
-          size="sm"
-          onClick={() => onChange({ ...params, enabled: false, page: 1 })}
-        >
-          {t('filters.disabled')}
-        </Button>
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative w-full sm:min-w-56 sm:flex-1">
+        <Search className="text-muted-foreground pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2" />
+        <Input
+          aria-label={t('search')}
+          placeholder={t('search')}
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          className="pl-9"
+        />
+      </div>
+      <div
+        role="group"
+        aria-label={t('filters.status')}
+        className="bg-muted flex w-full gap-0.5 rounded-lg p-1 sm:w-auto"
+      >
+        {[
+          { value: undefined, label: 'all' },
+          { value: true, label: 'enabled' },
+          { value: false, label: 'disabled' },
+        ].map(({ value, label }) => (
+          <Button
+            key={label}
+            variant="ghost"
+            aria-pressed={params.enabled === value}
+            size="sm"
+            className="h-8 flex-1 rounded-md px-2.5 text-sm aria-pressed:bg-card aria-pressed:text-primary dark:aria-pressed:bg-accent-soft dark:aria-pressed:text-accent-soft-foreground aria-pressed:shadow-sm"
+            onClick={() => onChange({ ...params, enabled: value, page: 1 })}
+          >
+            {t(`filters.${label}`)}
+          </Button>
+        ))}
       </div>
       <Select
         value={params.environment ?? 'all'}
@@ -157,11 +169,14 @@ function FeaturesFilters({ params, search, onSearchChange, onChange }: FeaturesF
           onChange({ ...params, environment: v === 'all' ? undefined : v, page: 1 })
         }
       >
-        <SelectTrigger className="w-[150px]">
+        <SelectTrigger
+          aria-label={t('filters.environment')}
+          className="w-auto min-w-0 flex-1 sm:w-40 sm:flex-none"
+        >
           <SelectValue placeholder={t('filters.environment')} />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">{t('filters.all')}</SelectItem>
+          <SelectItem value="all">{t('filters.environment')}</SelectItem>
           <SelectItem value="dev">{t('environments.dev')}</SelectItem>
           <SelectItem value="uat">{t('environments.uat')}</SelectItem>
           <SelectItem value="production">{t('environments.production')}</SelectItem>
@@ -189,7 +204,7 @@ function TagFilterSelect({
   const { data: tags = [] } = useQuery(tagQueries.list());
 
   const selectedSet = new Set(selected);
-  const selectedTags = tags.filter((tg: Tag) => selectedSet.has(tg.key));
+  if (tags.length === 0 && selected.length === 0) return null;
 
   const toggleTag = (key: string) => {
     if (selectedSet.has(key)) {
@@ -202,19 +217,14 @@ function TagFilterSelect({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="gap-1">
+        <Button variant="outline" className="gap-2">
+          <Tags />
           {t('filters.tags')}
-          {selectedTags.length > 0 ? (
-            <span className="ml-1 flex gap-1">
-              {selectedTags.map((tg: Tag) => (
-                <TagBadge key={tg.key} tag={tg} size="sm" />
-              ))}
-            </span>
-          ) : null}
+          {selected.length > 0 && <span className="font-mono text-xs">({selected.length})</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-[220px] p-0" align="start">
-        <Command>
+        <Command label={t('tags.searchPlaceholder')}>
           <CommandInput placeholder={t('tags.searchPlaceholder')} />
           <CommandList>
             <CommandEmpty>{t('tags.noResults')}</CommandEmpty>
@@ -226,17 +236,7 @@ function TagFilterSelect({
                       className={`flex h-4 w-4 items-center justify-center rounded-sm border ${selectedSet.has(tg.key) ? 'border-primary bg-primary' : 'border-muted-foreground'}`}
                     >
                       {selectedSet.has(tg.key) ? (
-                        <svg
-                          className="h-3 w-3 text-primary-foreground"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="3"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
+                        <Check className="size-3 text-primary-foreground" />
                       ) : null}
                     </div>
                     <TagBadge tag={tg} size="sm" />
@@ -248,41 +248,5 @@ function TagFilterSelect({
         </Command>
       </PopoverContent>
     </Popover>
-  );
-}
-
-interface FeaturesPaginationProps {
-  page: number;
-  totalPages: number;
-  onPageChange: (page: number) => void;
-}
-
-function FeaturesPagination({ page, totalPages, onPageChange }: FeaturesPaginationProps) {
-  const { t } = useTranslation();
-
-  if (totalPages <= 1) return null;
-
-  return (
-    <div className="flex items-center justify-center gap-4">
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={page <= 1}
-        onClick={() => onPageChange(page - 1)}
-      >
-        {t('pagination.previous')}
-      </Button>
-      <span className="text-muted-foreground text-sm">
-        {t('pagination.page')} {page} {t('pagination.of')} {totalPages}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={page >= totalPages}
-        onClick={() => onPageChange(page + 1)}
-      >
-        {t('pagination.next')}
-      </Button>
-    </div>
   );
 }

@@ -4,16 +4,16 @@ import { workspacesApi } from '@/api/workspaces';
 
 export const workspaceQueries = {
   all: () => ['workspaces'] as const,
-  list: (params: { includeArchived?: boolean } = {}) =>
+  access: () =>
     queryOptions({
-      queryKey: [...workspaceQueries.all(), 'list', params],
-      queryFn: () => workspacesApi.list(params),
+      queryKey: [...workspaceQueries.all(), 'access'],
+      queryFn: ({ signal }) => workspacesApi.access(signal),
       staleTime: 60_000,
     }),
   detail: (key: string) =>
     queryOptions({
       queryKey: [...workspaceQueries.all(), 'detail', key],
-      queryFn: () => workspacesApi.get(key),
+      queryFn: ({ signal }) => workspacesApi.get(key, signal),
       enabled: !!key,
     }),
 };

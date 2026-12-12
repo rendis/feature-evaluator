@@ -45,3 +45,13 @@ export function formatExternalApiPreview(value: unknown): string {
     return String(value);
   }
 }
+
+export function canUseSchemaTestResponse(result: ExternalApiTestResponse | null | undefined) {
+  const status = result?.httpStatus;
+  return (
+    typeof status === 'number' &&
+    status >= 200 &&
+    status < 300 &&
+    isExternalApiSchemaUsableBody(getExternalApiTestResponseBody(result))
+  );
+}

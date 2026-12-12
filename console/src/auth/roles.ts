@@ -5,6 +5,8 @@ type Permission =
   | 'features.write'
   | 'segments.read'
   | 'segments.write'
+  | 'packs.read'
+  | 'packs.write'
   | 'members.read'
   | 'members.manage'
   | 'settings.manage'
@@ -21,6 +23,8 @@ const rolePermissions: Record<MemberRole, Permission[]> = {
     'features.write',
     'segments.read',
     'segments.write',
+    'packs.read',
+    'packs.write',
     'members.read',
     'members.manage',
     'settings.manage',
@@ -36,6 +40,8 @@ const rolePermissions: Record<MemberRole, Permission[]> = {
     'features.write',
     'segments.read',
     'segments.write',
+    'packs.read',
+    'packs.write',
     'members.read',
     'members.manage',
     'settings.manage',
@@ -48,12 +54,21 @@ const rolePermissions: Record<MemberRole, Permission[]> = {
     'features.write',
     'segments.read',
     'segments.write',
+    'packs.read',
+    'packs.write',
     'members.read',
     'audit.read',
     'experiments.read',
     'experiments.write',
   ],
-  viewer: ['features.read', 'segments.read', 'members.read', 'audit.read', 'experiments.read'],
+  viewer: [
+    'features.read',
+    'segments.read',
+    'packs.read',
+    'members.read',
+    'audit.read',
+    'experiments.read',
+  ],
 };
 
 export function hasPermission(role: MemberRole, permission: Permission): boolean {

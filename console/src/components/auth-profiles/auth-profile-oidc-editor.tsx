@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { DraftState } from './auth-profile-builder-utils';
@@ -12,6 +13,7 @@ interface OIDCEditorProps {
 
 export function OIDCEditor({ draft, onChange }: OIDCEditorProps) {
   const { t } = useTranslation('settings');
+  const id = useId();
 
   return (
     <div className="space-y-4">
@@ -25,8 +27,9 @@ export function OIDCEditor({ draft, onChange }: OIDCEditorProps) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2">
-          <Label>{t('authProfiles.oidcForm.issuer')}</Label>
+          <Label htmlFor={`${id}-issuer`}>{t('authProfiles.oidcForm.issuer')}</Label>
           <Input
+            id={`${id}-issuer`}
             value={draft.oidc.issuer}
             onChange={(event) =>
               onChange((current) => ({
@@ -38,8 +41,9 @@ export function OIDCEditor({ draft, onChange }: OIDCEditorProps) {
           />
         </div>
         <div className="space-y-2">
-          <Label>{t('authProfiles.oidcForm.audience')}</Label>
+          <Label htmlFor={`${id}-audience`}>{t('authProfiles.oidcForm.audience')}</Label>
           <Input
+            id={`${id}-audience`}
             value={draft.oidc.audience}
             onChange={(event) =>
               onChange((current) => ({

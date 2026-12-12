@@ -1,13 +1,19 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 
-import type { ExternalApiUpsertRequest, TestExternalApiRequest } from '@/api/external-apis';
+import { useWorkspaceMutation } from './workspace-mutation';
+
+import type {
+  ExternalApiUpsertRequest,
+  TestExternalApiRequest,
+  UpdateExternalApiRequest,
+} from '@/api/external-apis';
 
 import { externalApisApi } from '@/api/external-apis';
 import { externalApiQueries } from '@/queries/external-api-queries';
 
 export function useCreateExternalApi() {
   const qc = useQueryClient();
-  return useMutation({
+  return useWorkspaceMutation({
     mutationFn: (data: ExternalApiUpsertRequest) => externalApisApi.create(data),
     onSuccess: () => qc.invalidateQueries({ queryKey: externalApiQueries.all() }),
   });
@@ -15,8 +21,8 @@ export function useCreateExternalApi() {
 
 export function useUpdateExternalApi() {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ key, data }: { key: string; data: ExternalApiUpsertRequest }) =>
+  return useWorkspaceMutation({
+    mutationFn: ({ key, data }: { key: string; data: UpdateExternalApiRequest }) =>
       externalApisApi.update(key, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: externalApiQueries.all() }),
   });
@@ -24,14 +30,14 @@ export function useUpdateExternalApi() {
 
 export function useDeleteExternalApi() {
   const qc = useQueryClient();
-  return useMutation({
+  return useWorkspaceMutation({
     mutationFn: (key: string) => externalApisApi.remove(key),
     onSuccess: () => qc.invalidateQueries({ queryKey: externalApiQueries.all() }),
   });
 }
 
 export function useTestExternalApi() {
-  return useMutation({
+  return useWorkspaceMutation({
     mutationFn: (data: TestExternalApiRequest) => externalApisApi.test(data),
   });
 }

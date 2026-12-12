@@ -1,7 +1,7 @@
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { FolderOpen, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useDeferredValue, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { ListSegmentsParams } from '@/api/segments';
@@ -10,6 +10,7 @@ import { SegmentForm } from '@/components/segments/segment-form';
 import { SegmentList } from '@/components/segments/segment-list';
 import { EmptyState } from '@/components/shared/empty-state';
 import { ApiErrorState } from '@/components/shared/error-state';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PageHeader } from '@/components/shared/page-header';
 import { PermissionButton } from '@/components/shared/permission-button';
@@ -24,14 +25,23 @@ export const Route = createFileRoute('/_authenticated/segments/')({
   errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
-export function SegmentsPage() {
+function SegmentsPage() {
   const { t } = useTranslation('segments');
   const navigate = useNavigate();
   const [params, setParams] = useState<ListSegmentsParams>({ page: 1, pageSize: 20 });
   const [search, setSearch] = useState('');
-  const debouncedSearch = useDebounce(search, 300);
+  const debouncedSearch = useDebounce(search.trim(), 300);
+  const filters = useDeferredValue(params);
+  const querySearch = useDeferredValue(debouncedSearch);
+  const filtered = !!querySearch || (filters.page ?? 1) > 1;
+  const reset = () => {
+    setSearch('');
+    setParams({ page: 1, pageSize: 20 });
+  };
   const [formOpen, setFormOpen] = useState(false);
-  const { data } = useSuspenseQuery(segmentQueries.list(params));
+  const { data } = useSuspenseQuery(
+    segmentQueries.list({ ...filters, search: querySearch || undefined }),
+  );
 
   const segments = data.data;
   const pagination = data.pagination;
@@ -40,53 +50,48 @@ export function SegmentsPage() {
     setParams((previous) => ({ ...previous, page }));
   };
 
-  /* eslint-disable react-hooks/set-state-in-effect -- debounced search intentionally drives list query state */
-  useEffect(() => {
-    const normalizedSearch = debouncedSearch.trim() || undefined;
-    setParams((previous) =>
-      previous.search === normalizedSearch
-        ? previous
-        : { ...previous, page: 1, search: normalizedSearch },
-    );
-  }, [debouncedSearch]);
-  /* eslint-enable react-hooks/set-state-in-effect */
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-5" aria-busy={filters !== params || querySearch !== debouncedSearch}>
       <PageHeader
         title={t('title')}
         description={t('description')}
         actions={
           <PermissionButton permission="segments.write" onClick={openCreateForm}>
-            <Plus className="mr-2 h-4 w-4" />
+            <Plus className="size-4" />
             {t('createSegment')}
           </PermissionButton>
         }
       />
 
       <Input
-        placeholder={t('search', { ns: 'common', defaultValue: 'Buscar...' })}
+        aria-label={t('actions.search', { ns: 'common' })}
+        placeholder={t('actions.search', { ns: 'common' })}
         value={search}
-        onChange={(event) => setSearch(event.target.value)}
+        onChange={(event) => {
+          setSearch(event.target.value);
+          if (params.page !== 1) setParams({ ...params, page: 1 });
+        }}
         className="max-w-xs"
       />
 
       {segments.length === 0 ? (
         <EmptyState
           icon={<FolderOpen className="h-10 w-10" />}
-          title={t('empty.title')}
-          description={t('empty.description')}
+          title={filtered ? t('empty.noMatches', { ns: 'common' }) : t('empty.title')}
+          description={filtered ? t('empty.hint', { ns: 'common' }) : t('empty.description')}
           action={
-            <PermissionButton permission="segments.write" onClick={openCreateForm}>
-              {t('createSegment')}
-            </PermissionButton>
+            filtered && (
+              <Button variant="outline" onClick={reset}>
+                {t('actions.clearFilters', { ns: 'common' })}
+              </Button>
+            )
           }
         />
       ) : (
         <>
           <SegmentList segments={segments} />
           {pagination.totalPages > 1 ? (
-            <SegmentPagination
+            <ListPagination
               page={pagination.page}
               totalPages={pagination.totalPages}
               onPageChange={handlePageChange}
@@ -100,41 +105,6 @@ export function SegmentsPage() {
         onOpenChange={setFormOpen}
         onSuccess={(key) => navigate({ to: '/segments/$segmentKey', params: { segmentKey: key } })}
       />
-    </div>
-  );
-}
-
-function SegmentPagination({
-  page,
-  totalPages,
-  onPageChange,
-}: {
-  page: number;
-  totalPages: number;
-  onPageChange: (page: number) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex items-center justify-center gap-4">
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={page <= 1}
-        onClick={() => onPageChange(page - 1)}
-      >
-        {t('pagination.previous')}
-      </Button>
-      <span className="text-muted-foreground text-sm">
-        {t('pagination.page')} {page} {t('pagination.of')} {totalPages}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={page >= totalPages}
-        onClick={() => onPageChange(page + 1)}
-      >
-        {t('pagination.next')}
-      </Button>
     </div>
   );
 }

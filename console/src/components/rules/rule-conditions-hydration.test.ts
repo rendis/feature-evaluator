@@ -3,41 +3,63 @@ import { hydrateExternalApiConditions } from './rule-conditions-hydration';
 import type { BuilderGroup } from './conditions-builder-types';
 import type { ExternalApi, ExternalApiBinding } from '@/api/types';
 
-describe('rule conditions hydration', () => {
-  const baseRoot = (): BuilderGroup => ({
-    id: 'root',
-    kind: 'group',
-    connector: 'and',
-    items: [
-      {
-        id: 'api-condition',
-        kind: 'condition',
-        conditionKind: 'externalApi',
-        externalApiKey: 'payment-validator',
-        externalApiName: '',
-        cacheEnabled: true,
-        cacheTTL: 300,
-        paramMappings: [],
-        negate: false,
-      },
-    ],
-  });
-
-  const inputFields = [
+const baseRoot = (): BuilderGroup => ({
+  id: 'root',
+  kind: 'group',
+  connector: 'and',
+  items: [
     {
-      category: 'headers' as const,
-      path: 'headers.userId',
-      label: 'User ID',
-      type: 'string' as const,
+      id: 'api-condition',
+      kind: 'condition',
+      conditionKind: 'externalApi',
+      externalApiKey: 'payment-validator',
+      externalApiName: '',
+      cacheEnabled: true,
+      cacheTTL: 300,
+      paramMappings: [],
+      negate: false,
     },
-    {
-      category: 'derived' as const,
-      path: 'derived.workspaceId',
-      label: 'Workspace ID',
-      type: 'string' as const,
-    },
-  ];
+  ],
+});
 
+const inputFields = [
+  {
+    category: 'headers' as const,
+    path: 'headers.userId',
+    label: 'User ID',
+    type: 'string' as const,
+  },
+  {
+    category: 'derived' as const,
+    path: 'derived.workspaceId',
+    label: 'Workspace ID',
+    type: 'string' as const,
+  },
+];
+
+const api: ExternalApi = {
+  id: 'api-1',
+  key: 'payment-validator',
+  name: 'Payment Validator',
+  active: true,
+  request: { method: 'POST', urlTemplate: 'https://example.com', headers: [] },
+  params: [
+    { name: 'userId', type: 'string', required: true, locations: ['body'] },
+    { name: 'campusId', type: 'string', required: false, locations: ['body'] },
+  ],
+  responseValidation: {
+    mode: 'httpCode',
+    http: { mode: 'any_2xx' },
+    body: { expression: '' },
+  },
+  hasSecrets: false,
+  version: 1,
+  createdAt: '',
+  updatedAt: '',
+  createdBy: '',
+  updatedBy: '',
+};
+describe('Hydration of saved bindings', () => {
   it('rehydrates external api mappings from saved bindings', () => {
     const root = baseRoot();
     const externalApiBindings: ExternalApiBinding[] = [
@@ -63,26 +85,12 @@ describe('rule conditions hydration', () => {
     ];
     const externalApis: ExternalApi[] = [
       {
-        id: 'api-1',
-        key: 'payment-validator',
-        name: 'Payment Validator',
-        active: true,
-        request: { method: 'POST', urlTemplate: 'https://example.com', headers: [] },
+        ...api,
         params: [
           { name: 'userId', type: 'string', required: true, locations: ['body'] },
           { name: 'workspaceId', type: 'string', required: false, locations: ['body'] },
         ],
-        responseValidation: {
-          mode: 'httpCode',
-          http: { mode: 'any_2xx' },
-          body: { expression: '' },
-        },
-        hasSecrets: false,
-        version: 1,
-        createdAt: '',
-        updatedAt: '',
-        createdBy: '',
-        updatedBy: '',
+        expressionVariables: [{ name: 'threshold', type: 'number', required: true }],
       },
     ];
 
@@ -121,9 +129,19 @@ describe('rule conditions hydration', () => {
         inputRef: null,
         literalValue: 'acme',
       },
+      {
+        paramName: 'threshold',
+        paramType: 'number',
+        required: true,
+        mode: 'input',
+        inputRef: null,
+        literalValue: '',
+      },
     ]);
   });
+});
 
+describe('Hydration after API schema changes', () => {
   it('merges current api params with legacy saved params', () => {
     const root = baseRoot();
     const externalApiBindings: ExternalApiBinding[] = [
@@ -138,30 +156,7 @@ describe('rule conditions hydration', () => {
         failMode: 'open',
       },
     ];
-    const externalApis: ExternalApi[] = [
-      {
-        id: 'api-1',
-        key: 'payment-validator',
-        name: 'Payment Validator',
-        active: true,
-        request: { method: 'POST', urlTemplate: 'https://example.com', headers: [] },
-        params: [
-          { name: 'userId', type: 'string', required: true, locations: ['body'] },
-          { name: 'campusId', type: 'string', required: false, locations: ['body'] },
-        ],
-        responseValidation: {
-          mode: 'httpCode',
-          http: { mode: 'any_2xx' },
-          body: { expression: '' },
-        },
-        hasSecrets: false,
-        version: 1,
-        createdAt: '',
-        updatedAt: '',
-        createdBy: '',
-        updatedBy: '',
-      },
-    ];
+    const externalApis = [api];
 
     const hydrated = hydrateExternalApiConditions(root, {
       externalApiBindings,
@@ -195,7 +190,9 @@ describe('rule conditions hydration', () => {
       literalValue: 'legacy',
     });
   });
+});
 
+describe('Hydration after feature schema changes', () => {
   it('creates fallback input refs when saved paths are no longer in the schema', () => {
     const root = baseRoot();
     const externalApiBindings: ExternalApiBinding[] = [

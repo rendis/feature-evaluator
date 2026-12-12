@@ -67,6 +67,7 @@ export interface BuilderExternalApiCondition {
   conditionKind: 'externalApi';
   externalApiKey: string;
   externalApiName: string;
+  failMode?: ExternalApiBinding['failMode'];
   cacheEnabled: boolean;
   cacheTTL: number;
   paramMappings: BuilderExternalApiParamMapping[];
@@ -104,9 +105,7 @@ export interface BuilderSegmentCondition {
 // ---------------------------------------------------------------------------
 
 export type BuilderCondition =
-  | BuilderStaticCondition
-  | BuilderExternalApiCondition
-  | BuilderSegmentCondition;
+  BuilderStaticCondition | BuilderExternalApiCondition | BuilderSegmentCondition;
 
 export interface BuilderGroup {
   id: string;
@@ -161,6 +160,7 @@ export function emptyExternalApiCondition(): BuilderExternalApiCondition {
     conditionKind: 'externalApi',
     externalApiKey: '',
     externalApiName: '',
+    failMode: 'closed',
     cacheEnabled: false,
     cacheTTL: 300,
     paramMappings: [],
@@ -224,11 +224,7 @@ export function getOperatorOptions(type: BuilderFieldType): BuilderOperator[] {
 export function normalizeStaticCondition(c: BuilderStaticCondition): BuilderStaticCondition {
   const allowed = getOperatorOptions(c.left?.type ?? 'string');
   const operator = allowed.includes(c.operator) ? c.operator : allowed[0];
-  if (
-    c.left?.type === 'boolean' &&
-    c.rightLiteral !== 'true' &&
-    c.rightLiteral !== 'false'
-  ) {
+  if (c.left?.type === 'boolean' && c.rightLiteral !== 'true' && c.rightLiteral !== 'false') {
     return { ...c, operator, rightLiteral: 'true' };
   }
   return { ...c, operator };
@@ -310,14 +306,16 @@ function serializeExternalApiCondition(
     bindings.push({
       externalApiKey: c.externalApiKey,
       paramMappings: c.paramMappings
-        .filter((m) => m.mode === 'literal' ? m.literalValue.trim().length > 0 : m.inputRef != null)
+        .filter((m) =>
+          m.mode === 'literal' ? m.literalValue.trim().length > 0 : m.inputRef != null,
+        )
         .map((m) => ({
           paramName: m.paramName,
           mode: m.mode,
           inputPath: m.mode === 'input' ? (m.inputRef?.path ?? '') : '',
           literalValue: m.mode === 'literal' ? m.literalValue : '',
         })),
-      failMode: 'open',
+      failMode: c.failMode ?? 'open',
       cacheEnabled: c.cacheEnabled,
       cacheTTL: c.cacheEnabled ? c.cacheTTL : 0,
     });
@@ -391,7 +389,8 @@ function isStaticComplete(c: BuilderStaticCondition): boolean {
   if (c.left.type === 'boolean') {
     return c.rightLiteral === 'true' || c.rightLiteral === 'false';
   }
-  return c.rightLiteral.trim().length > 0;
+  if (c.left.type === 'string' && (c.operator === '==' || c.operator === '!=')) return true;
+  return hasValidLiteral(c.rightLiteral, c.left.type, c.operator);
 }
 
 function isExternalApiComplete(c: BuilderExternalApiCondition): boolean {
@@ -413,7 +412,7 @@ function isFieldOpComplete(op: BuilderSegmentFieldOp): boolean {
   if (op.fieldType === 'boolean') {
     return op.rightLiteral === 'true' || op.rightLiteral === 'false';
   }
-  return op.rightLiteral.trim().length > 0;
+  return hasValidLiteral(op.rightLiteral, op.fieldType, op.operator);
 }
 
 // ---------------------------------------------------------------------------
@@ -456,23 +455,29 @@ export function withBuilderMetadata(
 // Literal formatting
 // ---------------------------------------------------------------------------
 
+function hasValidLiteral(value: string, type: BuilderFieldType, operator: BuilderOperator) {
+  return value.trim().length > 0 && formatLiteral(value, type, operator) !== '';
+}
+
 function formatLiteral(value: string, type: BuilderFieldType, operator: BuilderOperator): string {
   if (operator === 'in' || operator === 'not in') {
-    const entries = value
-      .split(',')
-      .map((e) => e.trim())
-      .filter(Boolean)
-      .map((e) => formatScalar(e, type));
-    return entries.length > 0 ? `[${entries.join(', ')}]` : '';
+    const items = value.split(',').map((entry) => entry.trim());
+    if (items.some((item) => !item)) return '';
+    const entries = items.map((item) => formatScalar(item, type));
+    return entries.every(Boolean) ? `[${entries.join(', ')}]` : '';
   }
   return formatScalar(value, type);
 }
 
 function formatScalar(value: string, type: BuilderFieldType): string {
-  if (type === 'boolean') return value === 'false' ? 'false' : 'true';
+  if (type === 'boolean') return value === 'true' || value === 'false' ? value : '';
   if (type === 'number') {
-    const n = Number(value);
-    return Number.isFinite(n) ? String(n) : '0';
+    // Preserve the original digits, even for integers outside JS safe precision.
+    const text = value.trim();
+    return /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text) &&
+      Number.isFinite(Number(text))
+      ? text
+      : '';
   }
   return JSON.stringify(value);
 }
@@ -484,11 +489,15 @@ function formatScalar(value: string, type: BuilderFieldType): string {
 function parseGroup(value: unknown): BuilderGroup | null {
   if (!isRecord(value) || value.kind !== 'group' || typeof value.id !== 'string') return null;
   const v = value as Record<string, unknown>;
-  const connector: BuilderConnector = v.connector === 'or' ? 'or' : 'and';
-  const rawItems = Array.isArray(v.items) ? v.items : [];
-  const items = rawItems
-    .map((item) => parseNode(item))
-    .filter((item): item is BuilderNode => item != null);
+  const connector = v.connector;
+  if ((connector !== 'and' && connector !== 'or') || !Array.isArray(v.items)) return null;
+  // Falling back to the original expression is safer than dropping an unrecognized branch.
+  const items: BuilderNode[] = [];
+  for (const raw of v.items) {
+    const node = parseNode(raw);
+    if (!node) return null;
+    items.push(node);
+  }
   return { id: v.id as string, kind: 'group', connector, items };
 }
 
@@ -514,13 +523,15 @@ function parseNode(value: unknown): BuilderNode | null {
   }
 }
 
-function parseStaticCondition(v: Record<string, unknown>): BuilderStaticCondition {
+function parseStaticCondition(v: Record<string, unknown>): BuilderStaticCondition | null {
+  const operator = parseOperator(v.operator);
+  if (!operator) return null;
   return {
     id: v.id as string,
     kind: 'condition',
     conditionKind: 'static',
     left: parseInputRef(v.left),
-    operator: parseOperator(v.operator),
+    operator,
     rightLiteral: typeof v.rightLiteral === 'string' ? v.rightLiteral : '',
   };
 }
@@ -533,15 +544,24 @@ function parseExternalApiCondition(v: Record<string, unknown>): BuilderExternalA
     conditionKind: 'externalApi',
     externalApiKey: typeof v.externalApiKey === 'string' ? v.externalApiKey : '',
     externalApiName: typeof v.externalApiName === 'string' ? v.externalApiName : '',
+    failMode: v.failMode === 'closed' ? 'closed' : 'open',
     cacheEnabled: v.cacheEnabled === true,
     cacheTTL: typeof v.cacheTTL === 'number' && Number.isFinite(v.cacheTTL) ? v.cacheTTL : 300,
-    paramMappings: rawMappings.map(parseParamMapping).filter(Boolean) as BuilderExternalApiParamMapping[],
+    paramMappings: rawMappings
+      .map(parseParamMapping)
+      .filter(Boolean) as BuilderExternalApiParamMapping[],
     negate: v.negate === true,
   };
 }
 
-function parseSegmentCondition(v: Record<string, unknown>): BuilderSegmentCondition {
-  const rawOps = Array.isArray(v.fieldOps) ? v.fieldOps : [];
+function parseSegmentCondition(v: Record<string, unknown>): BuilderSegmentCondition | null {
+  if (!Array.isArray(v.fieldOps)) return null;
+  const fieldOps: BuilderSegmentFieldOp[] = [];
+  for (const [index, raw] of v.fieldOps.entries()) {
+    const op = parseFieldOp(raw, `${v.id}-op-${index}`);
+    if (!op) return null;
+    fieldOps.push(op);
+  }
   return {
     id: v.id as string,
     kind: 'condition',
@@ -549,7 +569,7 @@ function parseSegmentCondition(v: Record<string, unknown>): BuilderSegmentCondit
     segmentKey: typeof v.segmentKey === 'string' ? v.segmentKey : '',
     segmentName: typeof v.segmentName === 'string' ? v.segmentName : '',
     lookupInputRef: parseInputRef(v.lookupInputRef),
-    fieldOps: rawOps.map(parseFieldOp).filter(Boolean) as BuilderSegmentFieldOp[],
+    fieldOps,
     fieldOpsConnector: v.fieldOpsConnector === 'or' ? 'or' : 'and',
   };
 }
@@ -566,14 +586,17 @@ function parseParamMapping(value: unknown): BuilderExternalApiParamMapping | nul
   };
 }
 
-function parseFieldOp(value: unknown): BuilderSegmentFieldOp | null {
-  if (!isRecord(value) || typeof value.id !== 'string') return null;
+function parseFieldOp(value: unknown, fallbackId: string): BuilderSegmentFieldOp | null {
+  if (!isRecord(value)) return null;
+  const operator = parseOperator(value.operator);
+  if (!operator) return null;
   return {
-    id: value.id as string,
+    // Persisted server-generated v2 operations originally had no ID.
+    id: typeof value.id === 'string' ? value.id : fallbackId,
     fieldPath: typeof value.fieldPath === 'string' ? value.fieldPath : '',
     fieldLabel: typeof value.fieldLabel === 'string' ? value.fieldLabel : '',
     fieldType: parseFieldType(value.fieldType),
-    operator: parseOperator(value.operator),
+    operator,
     rightMode: value.rightMode === 'input' ? 'input' : 'literal',
     rightLiteral: typeof value.rightLiteral === 'string' ? value.rightLiteral : '',
     rightInputRef: parseInputRef(value.rightInputRef),
@@ -603,14 +626,119 @@ function parseFieldType(value: unknown): BuilderFieldType {
   return 'unknown';
 }
 
-function parseOperator(value: unknown): BuilderOperator {
+function parseOperator(value: unknown): BuilderOperator | null {
   const allowed: BuilderOperator[] = [
-    '==', '!=', '>', '>=', '<', '<=',
-    'contains', 'startsWith', 'endsWith', 'matches', 'in', 'not in',
+    '==',
+    '!=',
+    '>',
+    '>=',
+    '<',
+    '<=',
+    'contains',
+    'startsWith',
+    'endsWith',
+    'matches',
+    'in',
+    'not in',
   ];
-  return allowed.includes(value as BuilderOperator) ? (value as BuilderOperator) : '==';
+  return allowed.includes(value as BuilderOperator) ? (value as BuilderOperator) : null;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function findSharedCondition(
+  group: BuilderGroup,
+  target: BuilderCondition,
+): BuilderCondition | undefined {
+  for (const item of group.items) {
+    if (isBuilderGroup(item)) {
+      const match = findSharedCondition(item, target);
+      if (match) return match;
+    } else if (
+      item.conditionKind === 'externalApi' &&
+      target.conditionKind === 'externalApi' &&
+      item.externalApiKey === target.externalApiKey
+    ) {
+      return item;
+    } else if (
+      item.conditionKind === 'segment' &&
+      target.conditionKind === 'segment' &&
+      item.segmentKey === target.segmentKey
+    ) {
+      return item;
+    }
+  }
+}
+
+// A source has a single binding across AND/OR branches. Keep the individual
+// comparisons (or API negations) separate when a shared binding changes.
+function shareBinding(item: BuilderCondition, source: BuilderCondition): BuilderCondition {
+  if (
+    item.conditionKind === 'externalApi' &&
+    source.conditionKind === 'externalApi' &&
+    source.externalApiKey &&
+    source.externalApiKey === item.externalApiKey
+  ) {
+    return { ...source, id: item.id, negate: item.negate };
+  }
+  if (
+    item.conditionKind === 'segment' &&
+    source.conditionKind === 'segment' &&
+    source.segmentKey &&
+    source.segmentKey === item.segmentKey
+  ) {
+    return { ...item, lookupInputRef: source.lookupInputRef };
+  }
+  return item;
+}
+
+export function updateCondition(
+  group: BuilderGroup,
+  previous: BuilderCondition,
+  next: BuilderCondition,
+): BuilderGroup {
+  if (next.conditionKind === 'static') {
+    return updateNode(group, previous.id, () => next);
+  }
+  const changedKey =
+    next.conditionKind === 'externalApi'
+      ? previous.conditionKind !== 'externalApi' || previous.externalApiKey !== next.externalApiKey
+      : previous.conditionKind !== 'segment' || previous.segmentKey !== next.segmentKey;
+  if (changedKey) {
+    const shared = findSharedCondition(group, next);
+    return updateNode(group, previous.id, () => (shared ? shareBinding(next, shared) : next));
+  }
+  return {
+    ...group,
+    items: group.items.map((item) => {
+      if (isBuilderGroup(item)) return updateCondition(item, previous, next);
+      return item.id === next.id ? next : shareBinding(item, next);
+    }),
+  };
+}
+
+export function updateNode(
+  group: BuilderGroup,
+  nodeId: string,
+  updater: (node: BuilderCondition | BuilderGroup) => BuilderCondition | BuilderGroup,
+): BuilderGroup {
+  if (group.id === nodeId) {
+    const updated = updater(group);
+    return updated.kind === 'group' ? updated : group;
+  }
+
+  return {
+    ...group,
+    items: group.items.map((item) => {
+      if (item.id === nodeId) {
+        return updater(item);
+      }
+      if (isBuilderGroup(item)) {
+        return updateNode(item, nodeId, updater);
+      }
+      return item;
+    }),
+  };
 }

@@ -33,7 +33,7 @@ export function MemberDesktopTable(props: MemberDesktopTableProps) {
   const { t } = useTranslation('settings');
 
   return (
-    <div className="hidden sm:block">
+    <div className="hidden max-w-full overflow-x-auto sm:block">
       <div className="rounded-md border">
         <table className="w-full text-sm">
           <thead>
@@ -79,12 +79,15 @@ function MemberRow({ member, isSelf, canManage, onRoleChange, onDelete }: Member
   return (
     <tr className="border-b last:border-0">
       <td className="px-4 py-3">
-        <p className="font-medium">{member.displayName || member.email}</p>
-        <p className="text-muted-foreground text-xs">{member.email}</p>
+        {member.displayName ? <p className="font-medium">{member.displayName}</p> : null}
+        <p className={member.displayName ? 'text-muted-foreground text-xs' : 'font-medium'}>
+          {member.email}
+        </p>
       </td>
       <td className="px-4 py-3">
         {canManage && !isOwner && !isSelf ? (
           <RoleSelect
+            label={t('members.roleFor', { email: member.email })}
             value={member.role}
             onValueChange={(role) => onRoleChange(member, role)}
             excludeOwner
@@ -99,7 +102,11 @@ function MemberRow({ member, isSelf, canManage, onRoleChange, onDelete }: Member
           {!isOwner && !isSelf ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t('members.actionsFor', { email: member.email })}
+                >
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>

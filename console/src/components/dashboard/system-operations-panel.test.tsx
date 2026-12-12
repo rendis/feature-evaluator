@@ -35,8 +35,10 @@ const healthyOperations = {
   metrics: {
     evaluationsToday: 120,
     errorsToday: 3,
+    cacheAccesses: 120,
     cacheHitRatio: 0.75,
     rateLimitRejectsToday: 2,
+    externalLatencySamples: 4,
     externalP50Ms: 18,
     externalP95Ms: 42,
     circuitBreakerOpenEvents: 1,
@@ -68,7 +70,27 @@ describe('SystemOperationsPanel', () => {
     expect(screen.getByText('operations.services.redis')).toBeInTheDocument();
     expect(screen.getByText('operations.metrics.evaluationsToday')).toBeInTheDocument();
     expect(screen.getByText('120')).toBeInTheDocument();
+    expect(screen.getByText(/75\s*%/)).toBeInTheDocument();
+    expect(screen.getByText('p50 18 / p95 42 ms')).toBeInTheDocument();
   });
+
+  it.each([
+    { cacheAccesses: 0, externalLatencySamples: 0, absent: 2 },
+    { cacheAccesses: 5, externalLatencySamples: 0, absent: 1 },
+    { cacheAccesses: 0, externalLatencySamples: 1, absent: 1 },
+  ])(
+    'distinguishes zero measurements from missing samples with $cacheAccesses lookups and $externalLatencySamples latencies',
+    ({ cacheAccesses, externalLatencySamples, absent }) => {
+      renderZeroMetrics(cacheAccesses, externalLatencySamples);
+      expect(screen.getByText('100')).toBeInTheDocument();
+      expect(screen.getAllByText('—')).toHaveLength(absent);
+      expect(screen.getAllByText('operations.noSamples')).toHaveLength(absent);
+      expect(screen.queryAllByText(/0\s*%/)).toHaveLength(cacheAccesses ? 1 : 0);
+      expect(screen.queryAllByText('p50 0 / p95 0 ms')).toHaveLength(
+        externalLatencySamples ? 1 : 0,
+      );
+    },
+  );
 
   it('renders degraded redis state details', () => {
     mockedUseQuery.mockReturnValue({
@@ -94,6 +116,8 @@ describe('SystemOperationsPanel', () => {
 
     expect(screen.getAllByText('operations.status.degraded').length).toBeGreaterThan(0);
     expect(screen.getByText('operations.circuitOpenUntil')).toBeInTheDocument();
+    expect(screen.getByText('operations.degradedMetrics')).toBeInTheDocument();
+    expect(screen.queryByText('operations.metrics.evaluationsToday')).not.toBeInTheDocument();
   });
 
   it('refreshes only the operations query', async () => {
@@ -114,3 +138,24 @@ describe('SystemOperationsPanel', () => {
     });
   });
 });
+
+function renderZeroMetrics(cacheAccesses: number, externalLatencySamples: number) {
+  mockedUseQuery.mockReturnValue({
+    data: {
+      ...healthyOperations,
+      metrics: {
+        ...healthyOperations.metrics,
+        evaluationsToday: 100,
+        cacheAccesses,
+        cacheHitRatio: 0,
+        externalLatencySamples,
+        externalP50Ms: 0,
+        externalP95Ms: 0,
+      },
+    },
+    error: null,
+    isLoading: false,
+    isFetching: false,
+  } as ReturnType<typeof rq.useQuery>);
+  render(<SystemOperationsPanel />);
+}

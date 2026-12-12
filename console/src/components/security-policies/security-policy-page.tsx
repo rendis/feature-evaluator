@@ -1,20 +1,13 @@
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { Navigate } from '@tanstack/react-router';
 import { AlertTriangle, Plus, Save, Trash2 } from 'lucide-react';
-import {
-  useEffect,
-  useMemo,
-  useState,
-  type Dispatch,
-  type KeyboardEvent,
-  type ReactNode,
-  type SetStateAction,
-} from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { SecurityPolicy, UpdateSecurityPolicyRequest } from '@/api/types';
 
+import { ApiClientError } from '@/api/client';
 import { normalizeSecurityPolicy } from '@/api/security-policies';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { PageHeader } from '@/components/shared/page-header';
@@ -25,6 +18,8 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { getVisibleErrorMessage } from '@/lib/display-error';
 import { useUpdateSecurityPolicy } from '@/mutations/security-policy-mutations';
 import { securityPolicyQueries } from '@/queries/security-policy-queries';
+
+const UNINITIALIZED_POLICY_REVISION = '0001-01-01T00:00:00Z';
 
 interface PolicySectionState {
   values: string[];
@@ -42,11 +37,7 @@ function sameValues(left: string[], right: string[]) {
   return left.every((value, index) => value === right[index]);
 }
 
-function asArray(values: string[] | null | undefined) {
-  return Array.isArray(values) ? values : [];
-}
-
-export function shouldWarnForCurrentOriginRemoval(params: {
+function shouldWarnForCurrentOriginRemoval(params: {
   currentOrigin: string;
   currentEffective: string[];
   inherited: string[];
@@ -118,48 +109,47 @@ function ValuePills({
 }
 
 function ManagedValuesEditor({
-  addLabel,
-  emptyLabel,
-  inputPlaceholder,
-  onAdd,
-  onChangeInput,
-  onKeyDown,
-  onRemove,
-  removeLabel,
   state,
-  title,
+  onChange,
 }: {
-  addLabel: string;
-  emptyLabel: string;
-  inputPlaceholder: string;
-  onAdd: () => void;
-  onChangeInput: (value: string) => void;
-  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
-  onRemove: (value: string) => void;
-  removeLabel: (value: string) => string;
   state: PolicySectionState;
-  title: string;
+  onChange: React.Dispatch<React.SetStateAction<PolicySectionState>>;
 }) {
+  const { t } = useTranslation('security-policies');
+
+  const addOrigin = () => {
+    if (!state.input.trim()) return;
+    onChange({ input: '', values: sanitizeValues([...state.values, state.input]) });
+  };
+
   return (
     <div className="space-y-3">
       <div className="space-y-2">
-        <h3 className="text-sm font-medium">{title}</h3>
+        <h3 className="text-sm font-medium">{t('managed.title')}</h3>
+        <label className="block text-sm text-muted-foreground" htmlFor="managed-origin">
+          {t('cors.origin')}
+        </label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
+            id="managed-origin"
             value={state.input}
-            onChange={(event) => onChangeInput(event.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder={inputPlaceholder}
+            onChange={(event) => onChange({ ...state, input: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return;
+              event.preventDefault();
+              addOrigin();
+            }}
+            placeholder={t('cors.placeholder')}
             className="font-mono"
           />
-          <Button type="button" variant="outline" onClick={onAdd}>
+          <Button type="button" variant="outline" onClick={addOrigin}>
             <Plus className="mr-2 h-4 w-4" />
-            {addLabel}
+            {t('cors.add')}
           </Button>
         </div>
       </div>
       {state.values.length === 0 ? (
-        <p className="text-muted-foreground text-sm">{emptyLabel}</p>
+        <p className="text-muted-foreground text-sm">{t('managed.empty')}</p>
       ) : (
         <div className="flex flex-wrap gap-2">
           {state.values.map((value) => (
@@ -167,14 +157,16 @@ function ManagedValuesEditor({
               key={value}
               className="bg-muted inline-flex items-center gap-2 rounded-full border px-3 py-1"
             >
-              <span className="font-mono text-xs">{value}</span>
+              <span className="font-mono text-xs wrap-anywhere">{value}</span>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6"
-                onClick={() => onRemove(value)}
-                aria-label={removeLabel(value)}
+                onClick={() =>
+                  onChange({ ...state, values: state.values.filter((entry) => entry !== value) })
+                }
+                aria-label={t('managed.removeValue', { value })}
               >
                 <Trash2 className="h-3 w-3" />
               </Button>
@@ -184,87 +176,6 @@ function ManagedValuesEditor({
       )}
     </div>
   );
-}
-
-function SecurityPolicySection({
-  addLabel,
-  description,
-  effective,
-  effectiveTitle,
-  emptyEffectiveLabel,
-  emptyInheritedLabel,
-  emptyManagedLabel,
-  inherited,
-  inheritedDescription,
-  inheritedTitle,
-  inputPlaceholder,
-  managed,
-  managedTitle,
-  onAdd,
-  onChangeInput,
-  onKeyDown,
-  onRemove,
-  removeLabel,
-  title,
-}: {
-  addLabel: string;
-  description: string;
-  effective: string[];
-  effectiveTitle: string;
-  emptyEffectiveLabel: string;
-  emptyInheritedLabel: string;
-  emptyManagedLabel: string;
-  inherited: string[];
-  inheritedDescription: string;
-  inheritedTitle: string;
-  inputPlaceholder: string;
-  managed: PolicySectionState;
-  managedTitle: string;
-  onAdd: () => void;
-  onChangeInput: (value: string) => void;
-  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
-  onRemove: (value: string) => void;
-  removeLabel: (value: string) => string;
-  title: string;
-}) {
-  return (
-    <SectionCard title={title} description={description}>
-      <ManagedValuesEditor
-        addLabel={addLabel}
-        emptyLabel={emptyManagedLabel}
-        inputPlaceholder={inputPlaceholder}
-        onAdd={onAdd}
-        onChangeInput={onChangeInput}
-        onKeyDown={onKeyDown}
-        onRemove={onRemove}
-        removeLabel={removeLabel}
-        state={managed}
-        title={managedTitle}
-      />
-
-      <div className="space-y-2">
-        <h3 className="text-sm font-medium">{inheritedTitle}</h3>
-        <p className="text-muted-foreground text-sm">{inheritedDescription}</p>
-        <ValuePills disabled values={inherited} emptyLabel={emptyInheritedLabel} />
-      </div>
-
-      <div className="space-y-2">
-        <h3 className="text-sm font-medium">{effectiveTitle}</h3>
-        <ValuePills values={effective} emptyLabel={emptyEffectiveLabel} />
-      </div>
-    </SectionCard>
-  );
-}
-
-function buildInitialState(policy: SecurityPolicy) {
-  const normalizedPolicy = normalizeSecurityPolicy(policy);
-
-  return {
-    corsOrigins: {
-      values: [...asArray(normalizedPolicy.corsOrigins.managed)],
-      input: '',
-    },
-  };
 }
 
 export function SecurityPolicyRoutePage() {
@@ -279,96 +190,92 @@ export function SecurityPolicyRoutePage() {
 
 export function SecurityPolicyPage() {
   const { t } = useTranslation('security-policies');
-  const { data } = useSuspenseQuery(securityPolicyQueries.detail());
-  const policy = useMemo(() => normalizeSecurityPolicy(data), [data]);
+  const { data, refetch } = useSuspenseQuery(securityPolicyQueries.detail());
+  const policy = normalizeSecurityPolicy(data);
   const updateSecurityPolicy = useUpdateSecurityPolicy();
-  const [corsOrigins, setCorsOrigins] = useState<PolicySectionState>(
-    () => buildInitialState(policy).corsOrigins,
-  );
-  const [warningOpen, setWarningOpen] = useState(false);
-  const [pendingPayload, setPendingPayload] = useState<UpdateSecurityPolicyRequest | null>(null);
 
-  /* eslint-disable react-hooks/set-state-in-effect -- local editor state must reset when the persisted policy changes */
-  useEffect(() => {
-    const nextState = buildInitialState(policy);
-    setCorsOrigins(nextState.corsOrigins);
-  }, [policy]);
-  /* eslint-enable react-hooks/set-state-in-effect */
-
-  const payload = useMemo<UpdateSecurityPolicyRequest>(
-    () => ({
-      corsOrigins: sanitizeValues(corsOrigins.values),
-    }),
-    [corsOrigins.values],
-  );
-
-  const currentOrigin = window.location.origin;
-  const warnForCurrentOrigin = shouldWarnForCurrentOriginRemoval({
-    currentOrigin,
-    currentEffective: asArray(policy.corsOrigins.effective),
-    inherited: asArray(policy.corsOrigins.inherited),
-    nextManaged: payload.corsOrigins,
-  });
-  const isDirty = !sameValues(payload.corsOrigins, policy.corsOrigins.managed);
-
-  const submit = (nextPayload: UpdateSecurityPolicyRequest) => {
+  const submit = (
+    nextPayload: UpdateSecurityPolicyRequest,
+    onSaved: () => void,
+    onConflict: () => void,
+  ) => {
     updateSecurityPolicy.mutate(nextPayload, {
       onSuccess: () => {
-        setPendingPayload(null);
-        setWarningOpen(false);
+        onSaved();
         toast.success(t('messages.saved'));
       },
       onError: (error) => {
+        if (
+          error instanceof ApiClientError &&
+          error.messageKey === 'error.securityPolicyConflict'
+        ) {
+          onConflict();
+          return;
+        }
         toast.error(getVisibleErrorMessage(error, t('messages.saveError')));
       },
     });
   };
 
+  return (
+    <SecurityPolicyEditor
+      policy={policy}
+      submit={submit}
+      reloadPolicy={() => refetch({ throwOnError: true })}
+      isPending={updateSecurityPolicy.isPending}
+    />
+  );
+}
+
+type CorsConfirmation = 'remove' | 'reload' | null;
+
+function SecurityPolicyEditor({
+  policy,
+  submit,
+  reloadPolicy,
+  isPending,
+}: {
+  policy: SecurityPolicy;
+  submit: (
+    payload: UpdateSecurityPolicyRequest,
+    onSaved: () => void,
+    onConflict: () => void,
+  ) => void;
+  reloadPolicy: () => Promise<unknown>;
+  isPending: boolean;
+}) {
+  const { t } = useTranslation('security-policies');
+  const { reload, isReloading } = useReloadCorsPolicy(reloadPolicy);
+  const revision = policy.updatedAt ?? UNINITIALIZED_POLICY_REVISION;
+  const pending = isPending || isReloading;
+  const draft = useCorsDraft(policy.corsOrigins.managed, revision, pending);
+  const [confirmation, setConfirmation] = useState<CorsConfirmation>(null);
+  const {
+    corsOrigins,
+    setCorsOrigins,
+    hasConflict,
+    isDirty,
+    reset,
+    markConflict,
+    expectedUpdatedAt,
+  } = draft;
+  const payload = { corsOrigins: sanitizeValues(corsOrigins.values), expectedUpdatedAt };
+  const currentOrigin = window.location.origin;
+  const warnForCurrentOrigin = shouldWarnForCurrentOriginRemoval({
+    currentOrigin,
+    currentEffective: policy.corsOrigins.effective,
+    inherited: policy.corsOrigins.inherited,
+    nextManaged: payload.corsOrigins,
+  });
+  const save = () => {
+    if (!hasConflict && !pending) submit(payload, reset, markConflict);
+  };
+
   const handleSave = () => {
-    if (!isDirty || updateSecurityPolicy.isPending) {
-      return;
-    }
-
-    if (warnForCurrentOrigin) {
-      setPendingPayload(payload);
-      setWarningOpen(true);
-      return;
-    }
-
-    submit(payload);
+    if (hasConflict || pending) return;
+    if (warnForCurrentOrigin) setConfirmation('remove');
+    else save();
   };
-
-  const handleAdd = (
-    state: PolicySectionState,
-    setState: Dispatch<SetStateAction<PolicySectionState>>,
-  ) => {
-    const nextValue = state.input.trim();
-    if (!nextValue) {
-      return;
-    }
-
-    setState({
-      values: sanitizeValues([...state.values, nextValue]),
-      input: '',
-    });
-  };
-
-  const handleRemove = (value: string, setState: Dispatch<SetStateAction<PolicySectionState>>) => {
-    setState((current) => ({
-      ...current,
-      values: current.values.filter((entry) => entry !== value),
-    }));
-  };
-
-  const handleKeyDown =
-    (state: PolicySectionState, setState: Dispatch<SetStateAction<PolicySectionState>>) =>
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key !== 'Enter') {
-        return;
-      }
-      event.preventDefault();
-      handleAdd(state, setState);
-    };
 
   return (
     <div className="space-y-6">
@@ -376,69 +283,195 @@ export function SecurityPolicyPage() {
         title={t('title')}
         description={t('description')}
         actions={
-          <Button onClick={handleSave} disabled={!isDirty || updateSecurityPolicy.isPending}>
+          <Button onClick={handleSave} disabled={!isDirty || pending || hasConflict}>
             <Save className="mr-2 h-4 w-4" />
             {t('actions.save')}
           </Button>
         }
       />
 
-      <SecurityPolicySection
-        title={t('cors.title')}
-        description={t('cors.description')}
-        managed={corsOrigins}
-        managedTitle={t('managed.title')}
-        addLabel={t('cors.add')}
-        inputPlaceholder={t('cors.placeholder')}
-        emptyManagedLabel={t('managed.empty')}
-        inheritedTitle={t('inherited.title')}
-        inheritedDescription={t('inherited.description')}
-        inherited={asArray(policy.corsOrigins.inherited)}
-        emptyInheritedLabel={t('inherited.empty')}
-        effectiveTitle={t('effective.title')}
-        effective={sanitizeValues([
-          ...asArray(policy.corsOrigins.inherited),
-          ...payload.corsOrigins,
-        ])}
-        emptyEffectiveLabel={t('effective.empty')}
-        onAdd={() => handleAdd(corsOrigins, setCorsOrigins)}
-        onChangeInput={(value) => setCorsOrigins((current) => ({ ...current, input: value }))}
-        onKeyDown={handleKeyDown(corsOrigins, setCorsOrigins)}
-        onRemove={(value) => handleRemove(value, setCorsOrigins)}
-        removeLabel={(value) => t('managed.removeValue', { value })}
-      />
+      {hasConflict && (
+        <CorsConflictNotice pending={pending} onReload={() => setConfirmation('reload')} />
+      )}
+      <fieldset disabled={pending} className="min-w-0">
+        <CorsOriginsEditor policy={policy} state={corsOrigins} onChange={setCorsOrigins} />
+      </fieldset>
+      <PolicyNotes policy={policy} />
 
-      <section className="rounded-xl border bg-card p-6 shadow-sm">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="text-warning mt-0.5 h-4 w-4 shrink-0" />
-          <div className="space-y-1">
-            <p className="font-medium">{t('notes.title')}</p>
-            <p className="text-muted-foreground text-sm">{t('notes.description')}</p>
-            {policy.updatedAt ? (
-              <p className="text-muted-foreground text-xs">
-                {t('notes.updatedBy', {
-                  updatedAt: policy.updatedAt,
-                  updatedBy: policy.updatedBy || t('notes.system'),
-                })}
-              </p>
-            ) : null}
-          </div>
-        </div>
-      </section>
-
-      <ConfirmDialog
-        open={warningOpen}
-        onOpenChange={setWarningOpen}
-        title={t('warning.title')}
-        description={t('warning.description', { origin: currentOrigin })}
-        confirmLabel={t('warning.confirm')}
-        variant="destructive"
+      <CorsConfirmationDialog
+        confirmation={confirmation}
+        currentOrigin={currentOrigin}
+        onClose={() => setConfirmation(null)}
         onConfirm={() => {
-          if (!pendingPayload) return;
-          submit(pendingPayload);
+          setConfirmation(null);
+          if (confirmation === 'reload') void reload(reset);
+          else save();
         }}
-        loading={updateSecurityPolicy.isPending}
+        loading={pending}
       />
     </div>
+  );
+}
+
+function CorsConfirmationDialog({
+  confirmation,
+  currentOrigin,
+  onClose,
+  onConfirm,
+  loading,
+}: {
+  confirmation: CorsConfirmation;
+  currentOrigin: string;
+  onClose: () => void;
+  onConfirm: () => void;
+  loading: boolean;
+}) {
+  const { t } = useTranslation('security-policies');
+  const reloadLabel = t('conflict.reload');
+  const confirmsReload = confirmation === 'reload';
+  return (
+    <ConfirmDialog
+      open={confirmation !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={confirmsReload ? reloadLabel : t('warning.title')}
+      description={
+        confirmsReload ? t('conflict.discard') : t('warning.description', { origin: currentOrigin })
+      }
+      confirmLabel={confirmsReload ? reloadLabel : t('warning.confirm')}
+      variant="destructive"
+      onConfirm={onConfirm}
+      loading={loading}
+    />
+  );
+}
+
+function CorsConflictNotice({ pending, onReload }: { pending: boolean; onReload: () => void }) {
+  const { t } = useTranslation('security-policies');
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/40 bg-warning/5 p-4">
+      <p role="alert" className="text-sm">
+        {t('conflict.message')}
+      </p>
+      <Button type="button" variant="outline" disabled={pending} onClick={onReload}>
+        {t('conflict.reload')}
+      </Button>
+    </div>
+  );
+}
+
+function useReloadCorsPolicy(fetchLatest: () => Promise<unknown>) {
+  const { t } = useTranslation('security-policies');
+  const [isReloading, setIsReloading] = useState(false);
+  const reload = async (reset: () => void) => {
+    setIsReloading(true);
+    try {
+      await fetchLatest();
+      reset();
+    } catch {
+      toast.error(t('conflict.reloadError'));
+    } finally {
+      setIsReloading(false);
+    }
+  };
+  return { reload, isReloading };
+}
+
+interface CorsDraft {
+  baseline: string[];
+  revision: string;
+  state: PolicySectionState;
+}
+
+function useCorsDraft(managed: string[], revision: string, pending: boolean) {
+  const [draft, setDraft] = useState<CorsDraft | null>(null);
+  const [serverConflict, setServerConflict] = useState(false);
+  const unchanged: PolicySectionState = { values: managed, input: '' };
+  const corsOrigins = draft?.state ?? unchanged;
+  const isDirty = !!draft && !sameValues(sanitizeValues(corsOrigins.values), draft.baseline);
+  const hasConflict =
+    serverConflict ||
+    (!!draft && (draft.revision !== revision || !sameValues(draft.baseline, managed)));
+  const setCorsOrigins: React.Dispatch<React.SetStateAction<PolicySectionState>> = (update) => {
+    if (pending) return;
+    setDraft((current) => {
+      const baseline = current?.baseline ?? managed;
+      const state = typeof update === 'function' ? update(current?.state ?? unchanged) : update;
+      return state.input || !sameValues(sanitizeValues(state.values), baseline)
+        ? { baseline, revision: current?.revision ?? revision, state }
+        : null;
+    });
+  };
+
+  const reset = () => {
+    setDraft(null);
+    setServerConflict(false);
+  };
+  return {
+    corsOrigins,
+    setCorsOrigins,
+    isDirty,
+    hasConflict,
+    reset,
+    expectedUpdatedAt: draft?.revision ?? revision,
+    markConflict: () => setServerConflict(true),
+  };
+}
+
+function CorsOriginsEditor({
+  policy,
+  state,
+  onChange,
+}: {
+  policy: SecurityPolicy;
+  state: PolicySectionState;
+  onChange: React.Dispatch<React.SetStateAction<PolicySectionState>>;
+}) {
+  const { t } = useTranslation('security-policies');
+  const inherited = policy.corsOrigins.inherited;
+
+  return (
+    <SectionCard title={t('cors.title')} description={t('cors.description')}>
+      <ManagedValuesEditor state={state} onChange={onChange} />
+
+      <div className="space-y-2">
+        <h3 className="text-sm font-medium">{t('inherited.title')}</h3>
+        <p className="text-muted-foreground text-sm">{t('inherited.description')}</p>
+        <ValuePills disabled values={inherited} emptyLabel={t('inherited.empty')} />
+      </div>
+
+      <div className="space-y-2">
+        <h3 className="text-sm font-medium">{t('effective.title')}</h3>
+        <ValuePills
+          values={sanitizeValues([...inherited, ...state.values])}
+          emptyLabel={t('effective.empty')}
+        />
+      </div>
+    </SectionCard>
+  );
+}
+
+function PolicyNotes({ policy }: { policy: SecurityPolicy }) {
+  const { t } = useTranslation('security-policies');
+
+  return (
+    <section className="rounded-xl border bg-card p-6 shadow-sm">
+      <div className="flex items-start gap-3">
+        <AlertTriangle className="text-warning mt-0.5 h-4 w-4 shrink-0" />
+        <div className="space-y-1">
+          <p className="font-medium">{t('notes.title')}</p>
+          <p className="text-muted-foreground text-sm">{t('notes.description')}</p>
+          {policy.updatedAt ? (
+            <p className="text-muted-foreground text-xs">
+              {t('notes.updatedBy', {
+                updatedAt: policy.updatedAt,
+                updatedBy: policy.updatedBy || t('notes.system'),
+              })}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </section>
   );
 }

@@ -15,8 +15,8 @@ export function PackCard({ pack }: PackCardProps) {
   const { t } = useTranslation('packs');
 
   return (
-    <div className="rounded-lg border p-4">
-      <div className="flex items-start justify-between">
+    <div className="bg-card rounded-xl border p-4 wrap-anywhere">
+      <div className="flex items-start justify-between gap-3">
         <div>
           <Link
             to="/settings/packs/$packKey"
@@ -34,7 +34,7 @@ export function PackCard({ pack }: PackCardProps) {
       ) : null}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Badge variant="secondary">
-          {pack.featureKeys.length} {t('featureCount')}
+          {pack.resolvedFeatureCount ?? pack.featureKeys.length} {t('featureCount')}
         </Badge>
       </div>
     </div>

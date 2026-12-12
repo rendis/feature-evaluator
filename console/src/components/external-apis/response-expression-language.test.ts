@@ -4,7 +4,7 @@ import {
   shouldAutoTriggerCompletion,
 } from './response-expression-language';
 
-describe('response expression language', () => {
+describe('root and member completions', () => {
   it('returns only root symbols on explicit completion from empty input', () => {
     const catalog = buildResponseExpressionCatalog({});
 
@@ -64,7 +64,9 @@ describe('response expression language', () => {
       'response.body.results.campus_premium_pack == true',
     );
   });
+});
 
+describe('typed suggestions', () => {
   it('returns rhs literals for boolean equality checks', () => {
     const doc = 'response.body.results.campus_premium_pack == ';
     const catalog = buildResponseExpressionCatalog({
@@ -82,12 +84,7 @@ describe('response expression language', () => {
       explicit: false,
     });
 
-    expect(result?.options.map((option) => option.label)).toEqual([
-      'true',
-      'false',
-      'null',
-      'nil',
-    ]);
+    expect(result?.options.map((option) => option.label)).toEqual(['true', 'false', 'null', 'nil']);
   });
 
   it('returns only string-related semantic actions for string fields', () => {
@@ -109,7 +106,14 @@ describe('response expression language', () => {
     const labels = result?.options.map((option) => option.label) ?? [];
 
     expect(labels).toEqual(
-      expect.arrayContaining(['== ""', '!= ""', 'contains ""', 'startsWith ""', 'endsWith ""', 'matches ""']),
+      expect.arrayContaining([
+        '== ""',
+        '!= ""',
+        'contains ""',
+        'startsWith ""',
+        'endsWith ""',
+        'matches ""',
+      ]),
     );
     expect(labels).not.toContain('> 0');
   });
@@ -133,7 +137,9 @@ describe('response expression language', () => {
     expect(labels).toEqual(expect.arrayContaining(['len(...) > 0', '[0]', '== null', '!= null']));
     expect(labels).not.toContain('.length');
   });
+});
 
+describe('headers and clause continuations', () => {
   it('suggests generic and observed response header keys', () => {
     const path = 'response.header.';
     const catalog = buildResponseExpressionCatalog({
@@ -195,7 +201,9 @@ describe('response expression language', () => {
     expect(labels).not.toContain('or');
     expect(labels).not.toContain('true');
   });
+});
 
+describe('variables and automatic completion', () => {
   it('suggests vars under vars dot-notation', () => {
     const catalog = buildResponseExpressionCatalog({
       variables: {
@@ -235,7 +243,9 @@ describe('response expression language', () => {
   });
 
   it('auto-triggers after logical operators and group openings', () => {
-    expect(shouldAutoTriggerCompletion('', 'response.body.ok == ', 'response.body.ok == '.length)).toBe(true);
+    expect(
+      shouldAutoTriggerCompletion('', 'response.body.ok == ', 'response.body.ok == '.length),
+    ).toBe(true);
     expect(
       shouldAutoTriggerCompletion(
         'response.body.ok == true and',

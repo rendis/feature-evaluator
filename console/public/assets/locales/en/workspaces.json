@@ -25,7 +25,8 @@
     "keyInvalid": "Invalid format: use safe snake_case with letters, numbers, and underscores; it must start with a letter (2-128 characters)",
     "keyPattern": "Only lowercase letters, numbers, and underscores; the key is normalized automatically to safe snake_case and must start with a letter",
     "success": "Workspace saved successfully",
-    "error": "Error saving workspace"
+    "error": "Error saving workspace",
+    "keyFixed": "The key cannot be changed."
   },
   "sections": {
     "active": "Active",
@@ -33,14 +34,17 @@
   },
   "archive": {
     "title": "Archive workspace",
-    "description": "Are you sure you want to archive the workspace \"{{name}}\"? You can restore it later.",
+    "description": "Archive “{{name}}” ({{key}})? You can restore it later.",
     "success": "Workspace archived",
-    "error": "Error archiving workspace"
+    "error": "Error archiving workspace",
+    "action": "Archive",
+    "label": "Archive {{name}} ({{key}})"
   },
   "restore": {
     "action": "Restore",
     "success": "Workspace restored",
-    "error": "Error restoring workspace"
+    "error": "Error restoring workspace",
+    "label": "Restore {{name}} ({{key}})"
   },
   "onboarding": {
     "title": "Create a workspace first",
@@ -55,5 +59,9 @@
     "activeDescription": "Active workspaces will appear here.",
     "archivedTitle": "No archived workspaces",
     "archivedDescription": "Archived workspaces will appear here."
+  },
+  "edit": {
+    "action": "Edit",
+    "label": "Edit {{name}} ({{key}})"
   }
 }

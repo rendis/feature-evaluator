@@ -34,16 +34,25 @@ function CreateTagInline({ search, onCreated }: { search: string; onCreated: (ta
 
   const handleCreate = () => {
     if (!search.trim()) return;
-    createTag.mutate({ name: search.trim(), color: newColor }, {
-      onSuccess: (tag) => { onCreated(tag); setCreating(false); setNewColor('#3B82F6'); },
-    });
+    createTag.mutate(
+      { name: search.trim(), color: newColor },
+      {
+        onSuccess: (tag) => {
+          onCreated(tag);
+          setCreating(false);
+          setNewColor('#3B82F6');
+        },
+      },
+    );
   };
 
   if (!creating) {
     return (
       <CommandItem onSelect={() => setCreating(true)}>
         <Plus className="h-4 w-4" />
-        <span>{t('tags.createNew')} &ldquo;{search.trim()}&rdquo;</span>
+        <span>
+          {t('tags.createNew')} &ldquo;{search.trim()}&rdquo;
+        </span>
       </CommandItem>
     );
   }
@@ -82,9 +91,17 @@ export function TagCombobox({ value, onChange }: TagComboboxProps) {
   const selectedKeys = new Set(value.map((tg) => tg.key));
   const available = tags.filter((tg) => !selectedKeys.has(tg.key));
 
-  const handleSelect = (tag: Tag) => { onChange([...value, tag]); setSearch(''); };
-  const handleRemove = (key: string) => { onChange(value.filter((tg) => tg.key !== key)); };
-  const handleCreated = (tag: Tag) => { onChange([...value, tag]); setSearch(''); };
+  const handleSelect = (tag: Tag) => {
+    onChange([...value, tag]);
+    setSearch('');
+  };
+  const handleRemove = (key: string) => {
+    onChange(value.filter((tg) => tg.key !== key));
+  };
+  const handleCreated = (tag: Tag) => {
+    onChange([...value, tag]);
+    setSearch('');
+  };
 
   return (
     <div className="space-y-2">
@@ -97,27 +114,38 @@ export function TagCombobox({ value, onChange }: TagComboboxProps) {
       ) : null}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <button type="button" className="flex h-9 w-full items-center rounded-md border border-input bg-background px-3 text-sm text-muted-foreground ring-offset-background hover:bg-accent hover:text-accent-foreground">
+          <button
+            type="button"
+            className="flex h-9 w-full items-center rounded-md border border-input bg-background px-3 text-sm text-muted-foreground ring-offset-background hover:bg-accent hover:text-accent-foreground"
+          >
             <Plus className="mr-2 h-4 w-4" />
             {t('fields.tags')}
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-[280px] p-0" align="start">
-          <Command shouldFilter={false}>
-            <CommandInput placeholder={t('tags.searchPlaceholder')} value={search} onValueChange={setSearch} />
+          <Command shouldFilter={false} label={t('tags.searchPlaceholder')}>
+            <CommandInput
+              placeholder={t('tags.searchPlaceholder')}
+              value={search}
+              onValueChange={setSearch}
+            />
             <CommandList>
               <CommandEmpty>{t('tags.noResults')}</CommandEmpty>
               {available.length > 0 ? (
                 <CommandGroup>
                   {available.map((tag) => (
-                    <CommandItem key={tag.key} onSelect={() => handleSelect(tag)}><TagBadge tag={tag} size="sm" /></CommandItem>
+                    <CommandItem key={tag.key} onSelect={() => handleSelect(tag)}>
+                      <TagBadge tag={tag} size="sm" />
+                    </CommandItem>
                   ))}
                 </CommandGroup>
               ) : null}
               {search.trim() ? (
                 <>
                   <CommandSeparator />
-                  <CommandGroup><CreateTagInline search={search} onCreated={handleCreated} /></CommandGroup>
+                  <CommandGroup>
+                    <CreateTagInline search={search} onCreated={handleCreated} />
+                  </CommandGroup>
                 </>
               ) : null}
             </CommandList>

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+
+import { readPreference, writePreference } from '@/lib/preferences';
 
 export type Theme = 'light' | 'dark' | 'system';
 
@@ -77,7 +78,7 @@ export function readInitialTheme(): Theme {
     return 'system';
   }
 
-  return getStoredTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+  return getStoredTheme(readPreference(THEME_STORAGE_KEY));
 }
 
 const initialTheme = readInitialTheme();
@@ -87,23 +88,12 @@ if (typeof window !== 'undefined') {
   applyTheme(initialTheme);
 }
 
-export const useThemeStore = create<ThemeState>()(
-  persist(
-    (set) => ({
-      theme: initialTheme,
-      setTheme: (theme) => {
-        syncSystemThemeListener(theme);
-        applyTheme(theme);
-        set({ theme });
-      },
-    }),
-    {
-      name: THEME_STORAGE_KEY,
-      onRehydrateStorage: () => (state) => {
-        const nextTheme = state?.theme ?? initialTheme;
-        syncSystemThemeListener(nextTheme);
-        applyTheme(nextTheme);
-      },
-    },
-  ),
-);
+export const useThemeStore = create<ThemeState>()((set) => ({
+  theme: initialTheme,
+  setTheme: (theme) => {
+    syncSystemThemeListener(theme);
+    applyTheme(theme);
+    set({ theme });
+    writePreference(THEME_STORAGE_KEY, JSON.stringify({ state: { theme }, version: 0 }));
+  },
+}));

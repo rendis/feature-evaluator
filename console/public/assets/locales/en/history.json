@@ -18,7 +18,8 @@
     "feature": "Feature",
     "rule": "Rule",
     "segment": "Segment",
-    "pack": "Pack"
+    "pack": "Pack",
+    "experiment": "Experiment"
   },
   "action": {
     "create": "Create",
@@ -29,7 +30,10 @@
   },
   "changes": {
     "viewDiff_one": "{{count}} change",
-    "viewDiff_other": "{{count}} changes"
+    "viewDiff_other": "{{count}} changes",
+    "assigned": "Assignment created",
+    "removed": "Assignment removed",
+    "assignmentID": "Assignment ID"
   },
   "diff": {
     "title": "Change details",

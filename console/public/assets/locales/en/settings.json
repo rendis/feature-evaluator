@@ -19,7 +19,8 @@
       "emailInvalid": "Enter a valid email",
       "roleRequired": "Select a role",
       "success": "Member added successfully",
-      "error": "Error adding member"
+      "error": "Error adding member",
+      "description": "Add a member by email and choose their role."
     },
     "deleteConfirm": {
       "title": "Remove member",
@@ -44,7 +45,12 @@
     "empty": {
       "title": "No members",
       "description": "Add members to your team to get started"
-    }
+    },
+    "roleFor": "Role for {{email}}",
+    "actionsFor": "Actions for {{email}}",
+    "removeFor": "Remove {{email}}",
+    "roleError": "Could not update the role",
+    "removeError": "Could not remove the member"
   },
   "apiKeys": {
     "title": "API Keys",
@@ -60,6 +66,8 @@
     "typeAdmin": "Admin",
     "permissions": "Permissions",
     "expiration": "Expiration date",
+    "expirationHelp": "Expires at the end of the selected day in your local time zone.",
+    "expirationFuture": "Choose an expiration date that has not already passed.",
     "created": "Created",
     "lastUsed": "Last used",
     "expires": "Expires",
@@ -96,12 +104,19 @@
       "segments.write": "Segments write",
       "packs.read": "Packs read",
       "packs.write": "Packs write",
-      "audit.read": "Audit read"
+      "audit.read": "Audit read",
+      "experiments.read": "Experiments read",
+      "experiments.write": "Experiments write"
     },
     "empty": {
       "title": "No API keys",
       "description": "Create an API key to get started with programmatic access"
-    }
+    },
+    "createDescription": "Choose the permissions your integration needs.",
+    "permissionRequired": "Select at least one permission.",
+    "copyFailed": "Could not copy the key. Copy the selected text manually.",
+    "copySuccess": "Key copied",
+    "actionsFor": "Actions for {{name}}"
   },
   "authProfiles": {
     "title": "Auth profiles",
@@ -145,6 +160,14 @@
     "cacheCustom": "Cache custom validation",
     "createSuccess": "Auth profile created",
     "createError": "Could not create the auth profile",
+    "editConflict": {
+      "message": "This record changed after you opened it. Your draft is still here.",
+      "reload": "Reload current version",
+      "discardMessage": "Loading the current version will discard your draft.",
+      "discardAndReload": "Discard and reload",
+      "reloading": "Loading the current version",
+      "reloadError": "Could not load the current version. Your draft was kept."
+    },
     "updateSuccess": "Auth profile updated",
     "updateError": "Could not update the auth profile",
     "deleteSuccess": "Auth profile deleted",
@@ -286,6 +309,7 @@
       "jsonObjectRequired": "You must provide a JSON object"
     },
     "summary": {
+      "customEndpoint": "Sends a validation request to {{url}}.",
       "location": {
         "header": "header",
         "query": "query param"

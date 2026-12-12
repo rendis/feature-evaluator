@@ -1,265 +1,279 @@
 {
-  "listTitle": "APIs Externas",
-  "createTitle": "Crear API Externa",
-  "editTitle": "Editar API Externa: {{name}}",
-  "subtitle": "Defina requests reutilizables con placeholders, secretos cifrados y validacion de respuesta testeable.",
+  "listTitle": "APIs externas",
+  "createTitle": "Crear API externa",
+  "editTitle": "Editar API externa: {{name}}",
+  "subtitle": "Configura solicitudes reutilizables con variables, secretos cifrados y validación de respuestas.",
   "steps": {
     "urlMethod": "1. URL y método",
-    "request": "2. Request",
+    "request": "2. Solicitud",
     "validation": "3. Validación",
     "test": "4. Prueba"
   },
   "sections": {
-    "params": "Parametros detectados",
-    "headers": "Headers",
-    "body": "Body",
-    "bodyStructure": "Estructura del body",
-    "bodyPreview": "Preview",
+    "params": "Parámetros detectados",
+    "headers": "Encabezados",
+    "body": "Cuerpo",
+    "bodyStructure": "Estructura del cuerpo",
+    "bodyPreview": "Vista previa",
     "secrets": "Secretos",
-    "responseMode": "Modo de validacion",
-    "responseLogic": "Validacion logica de contenido",
+    "responseMode": "Modo de validación",
+    "responseLogic": "Validación del contenido",
     "testInputs": "Valores de prueba",
     "testResult": "Resultado de la prueba",
-    "trafficInspection": "Inspeccion de trafico",
-    "requestSent": "Request enviado",
-    "responseReceived": "Respuesta obtenida"
+    "trafficInspection": "Inspección de tráfico",
+    "requestSent": "Solicitud enviada",
+    "responseReceived": "Respuesta recibida"
+  },
+  "a11y": {
+    "fieldInRow": "{{name}} de {{path}}",
+    "removeField": "Eliminar campo {{path}}",
+    "toggleTemplate": "Usar marcador en {{path}}",
+    "removeHeader": "Eliminar encabezado {{name}}"
   },
   "fields": {
     "name": "Nombre",
-    "key": "Key",
-    "active": "Activo",
-    "inactive": "Inactivo",
-    "method": "Metodo",
-    "url": "URL template",
+    "key": "Clave",
+    "active": "Activa",
+    "inactive": "Inactiva",
+    "method": "Método",
+    "url": "Plantilla de URL",
     "paramType": "Tipo",
     "required": "Requerido",
-    "bodyRootType": "Raiz del body",
-    "httpValidation": "Validacion HTTP",
-    "httpCodes": "Codigos HTTP",
+    "bodyRootType": "Raíz del cuerpo",
+    "httpValidation": "Validación HTTP",
+    "httpCodes": "Códigos HTTP",
     "httpStatus": "HTTP",
-    "responseSchema": "Schema de respuesta",
-    "expression": "Expresion",
+    "responseSchema": "Esquema de respuesta",
+    "expression": "Expresión",
     "sampleResponse": "Ejemplo de respuesta",
     "replaceSecrets": "Reemplazar secretos"
   },
   "types": {
     "any": "Cualquiera",
     "string": "Texto",
-    "number": "Numero",
+    "number": "Número",
     "boolean": "Booleano",
     "object": "Objeto",
     "array": "Arreglo"
   },
   "responseModes": {
-    "httpCode": "Solo HTTP code",
-    "responseBody": "Solo response body",
-    "both": "HTTP y body"
+    "httpCode": "Solo código HTTP",
+    "responseBody": "Solo cuerpo de la respuesta",
+    "both": "Código HTTP y cuerpo de la respuesta"
   },
   "actions": {
     "back": "Volver",
     "save": "Guardar",
-    "saveSchema": "Guardar schema",
-    "confirmSchema": "Confirmar Schema",
-    "variablesManager": "Gestor de Variables ({{count}})",
+    "saveSchema": "Guardar esquema",
+    "confirmSchema": "Confirmar esquema",
+    "variablesManager": "Gestor de variables ({{count}})",
     "delete": "Eliminar",
-    "create": "Crear API Externa",
+    "create": "Crear API externa",
     "edit": "Editar",
     "editSchema": "Editar",
-    "configureSchema": "Configurar schema",
+    "configureSchema": "Configurar esquema",
     "formatJson": "Formatear JSON",
-    "addHeader": "Agregar header",
+    "addHeader": "Agregar encabezado",
     "addField": "Agregar campo",
-    "addItem": "Agregar item",
+    "addItem": "Agregar elemento",
     "previous": "Anterior",
     "next": "Siguiente",
-    "test": "Ejecutar test",
-    "testing": "Probando...",
-    "useResponseAsSchema": "Usar respuesta como schema"
+    "test": "Ejecutar prueba",
+    "testing": "Probando…",
+    "useResponseAsSchema": "Usar respuesta como esquema"
   },
   "hints": {
-    "key": "Se genera automaticamente a partir del nombre.",
-    "url": "Use {{param}} para valores dinamicos y {{secret.nombre}} para secretos cifrados.",
-    "urlDetectedParams": "Aqui solo se muestran los parametros detectados dentro de la URL. El catalogo completo vive en el gestor de variables.",
-    "params": "El builder detecta placeholders automaticamente. Ajuste el tipo y si el parametro es opcional.",
-    "headers": "Puede mezclar valores fijos, parametros y secretos en key/value.",
-    "body": "El body persiste como JSON canonico. Puede editarlo pegando ejemplo o desde el constructor visual.",
-    "responseSchema": "Defina la estructura desde un ejemplo, un constructor visual o la ultima prueba exitosa.",
-    "secrets": "Todo placeholder {{secret.*}} se cifra en backend y nunca vuelve a mostrarse en claro.",
-    "forcedRequired": "Obligatorio por estar en dominio o path.",
-    "optionalSupported": "Si no se envia un valor opcional, ese nodo se omite.",
-    "http2xx": "Cualquier respuesta en el rango 200-299 sera considerada exitosa.",
-    "testInputs": "Cargue valores para los parametros detectados y ejecute la llamada completa.",
-    "testInspection": "Inspeccione el request final renderizado y la respuesta real."
+    "key": "Se genera automáticamente a partir del nombre.",
+    "url": "Usa {{param}} para valores dinámicos y {{secret.name}} para secretos cifrados.",
+    "urlDetectedParams": "Aquí se muestran los parámetros de la URL. Consulta el catálogo completo en el gestor de variables.",
+    "params": "El constructor detecta los marcadores automáticamente. Puedes ajustar el tipo de cada parámetro e indicar si es obligatorio.",
+    "headers": "Puedes usar valores fijos, parámetros y secretos en los nombres y valores de los encabezados.",
+    "body": "El cuerpo se guarda como JSON. Puedes pegar un ejemplo o editarlo en el constructor visual.",
+    "responseSchema": "Define la estructura con un ejemplo, el constructor visual o la última prueba correcta.",
+    "secrets": "Los secretos referenciados mediante {{secret.*}} se almacenan cifrados y no vuelven a mostrarse en texto claro.",
+    "forcedRequired": "Es obligatorio porque aparece en el dominio o en la ruta.",
+    "optionalSupported": "Si no se envía un valor opcional, ese nodo se omite.",
+    "http2xx": "Cualquier código HTTP entre 200 y 299 se considera válido.",
+    "testInputs": "Ingresa los valores de los parámetros y ejecuta la solicitud.",
+    "testInspection": "Revisa la solicitud enviada y la respuesta recibida."
   },
   "placeholders": {
     "name": "Elegibilidad premium",
     "sampleResponse": "{\n  \"approved\": true\n}",
     "paramValue": "Valor",
     "paramValueFor": "Valor para {{name}}",
-    "keyName": "Key",
+    "keyName": "Clave",
     "requestBody": "{\n  \"key\": \"value\"\n}",
-    "secret": "Ingrese el secreto",
-    "urlTemplate": "https://api.{{env}}.midominio.com/path/{{id}}?query={{valor}}",
-    "headerKey": "Key (ej. Authorization)",
-    "headerValue": "Valor o {{parametro}}",
-    "httpCodes": "Ej: 200, 201, 204"
+    "secret": "Ingresa el secreto",
+    "urlTemplate": "https://api.{{env}}.midominio.com/path/{{id}}?query={{value}}",
+    "headerKey": "Nombre (p. ej., Authorization)",
+    "headerValue": "Valor o {{parameter}}",
+    "httpCodes": "P. ej., 200, 201, 204"
   },
   "empty": {
-    "listTitle": "Sin APIs Externas",
-    "listDescription": "Cree una API Externa reutilizable para probar requests y validaciones fuera de las rules.",
-    "generatedKey": "Se genera automaticamente",
-    "params": "No se detectaron parametros dinamicos todavia.",
-    "headers": "No hay headers configurados.",
-    "secrets": "No se detectaron placeholders de secretos.",
-    "testResult": "Ejecute un test para ver el request renderizado y la respuesta.",
-    "testPending": "Esperando ejecucion de la peticion...",
-    "requestPreview": "No se pudo construir un preview del request.",
-    "responsePreview": "No se recibio contenido de respuesta."
+    "listTitle": "Sin APIs externas",
+    "listDescription": "Crea una API externa reutilizable para probar solicitudes y validaciones antes de usarlas en una regla.",
+    "generatedKey": "Se genera automáticamente",
+    "params": "Aún no se detectaron parámetros dinámicos.",
+    "headers": "No hay encabezados configurados.",
+    "secrets": "No se detectaron marcadores de secretos.",
+    "testResult": "Ejecuta una prueba para ver la solicitud y su respuesta.",
+    "testPending": "Esperando la respuesta…",
+    "requestPreview": "No se pudo generar la vista previa de la solicitud.",
+    "responsePreview": "La respuesta no incluyó contenido."
   },
   "badges": {
     "required": "Requerido",
     "optional": "Opcional",
     "hasSecrets": "Con secretos",
-    "passed": "Valida",
+    "passed": "Válida",
     "failed": "Bloqueada",
-    "active": "Activo",
-    "inactive": "Inactivo"
+    "active": "Activa",
+    "inactive": "Inactiva"
   },
   "evaluationDebug": {
-    "buttonLabel": "Ver evaluaciones del test",
-    "openTooltip": "Ver evaluaciones del test",
-    "pendingTooltip": "La evaluacion estara disponible al terminar la prueba.",
-    "title": "Evaluaciones del test",
-    "description": "Revise el resultado final y cada chequeo aplicado durante la ejecucion.",
-    "httpTitle": "Validacion HTTP",
-    "expressionTitle": "Validacion por expresion",
+    "buttonLabel": "Ver validaciones de la prueba",
+    "openTooltip": "Ver validaciones de la prueba",
+    "pendingTooltip": "La evaluación estará disponible al terminar la prueba.",
+    "title": "Validaciones de la prueba",
+    "description": "Revisa el resultado final y cada validación aplicada.",
+    "httpTitle": "Validación HTTP",
+    "expressionTitle": "Validación por expresión",
     "notApplicable": "No aplica",
     "fields": {
       "finalResult": "Resultado final",
       "mode": "Modo",
-      "applied": "Aplicacion",
-      "expectedCodes": "Codigos esperados",
-      "actualStatus": "HTTP actual",
+      "applied": "Aplicada",
+      "expectedCodes": "Códigos esperados",
+      "actualStatus": "Código HTTP recibido",
       "passed": "Resultado",
-      "expression": "Expresion",
-      "resolution": "Resolucion",
+      "expression": "Expresión",
+      "resolution": "Resolución",
       "error": "Error"
     },
     "values": {
-      "yes": "Si",
+      "yes": "Sí",
       "true": "true",
       "false": "false"
     }
   },
   "list": {
-    "params": "{{count}} params",
-    "headers": "{{count}} headers",
+    "params": "Parámetros: {{count}}",
+    "headers": "Encabezados: {{count}}",
     "version": "v{{version}}"
   },
+  "editConflict": {
+    "message": "Este registro cambió desde que lo abriste. Tu borrador sigue aquí.",
+    "reload": "Recargar versión actual",
+    "discardMessage": "Si se carga la versión actual, se descartará tu borrador.",
+    "discardAndReload": "Descartar y recargar",
+    "reloading": "Cargando la versión actual",
+    "reloadError": "No se pudo cargar la versión actual. Tu borrador se conserva."
+  },
   "delete": {
-    "title": "Eliminar API Externa",
-    "description": "Esta seguro que desea eliminar \"{{key}}\"?"
+    "title": "Eliminar API externa",
+    "description": "¿Quieres eliminar «{{key}}»?"
   },
   "errors": {
-    "invalidJson": "El JSON no es valido.",
-    "bodyObject": "El body debe ser un objeto o un arreglo JSON.",
+    "invalidJson": "El JSON no es válido.",
+    "bodyObject": "El cuerpo debe ser un objeto o un arreglo JSON.",
     "schemaExampleObject": "El ejemplo de respuesta debe ser un objeto o un arreglo JSON para usar el constructor visual.",
-    "testResponseSchemaObject": "La ultima respuesta de prueba debe ser un objeto o arreglo JSON para usarla como schema.",
-    "keyRequired": "La key es requerida.",
-    "nameRequired": "El nombre es requerido.",
-    "urlRequired": "La URL es requerida.",
+    "testResponseSchemaObject": "La respuesta de prueba debe ser un objeto o un arreglo JSON para usarla como esquema.",
+    "keyRequired": "Ingresa la clave.",
+    "nameRequired": "Ingresa el nombre.",
+    "urlRequired": "Ingresa la URL.",
     "invalidExpression": "Expresión inválida.",
-    "expressionRequired": "La expresion de respuesta es requerida.",
-    "httpCodesRequired": "Debe ingresar al menos un codigo HTTP."
+    "expressionRequired": "Ingresa la expresión de respuesta.",
+    "httpCodesRequired": "Ingresa al menos un código HTTP."
   },
   "schemaModal": {
-    "title": "Constructor de Response Schema",
-    "description": "Cargue un ejemplo, armelo visualmente o use la ultima respuesta de prueba para definir el schema.",
+    "title": "Constructor del esquema de respuesta",
+    "description": "Define el esquema con un ejemplo, el constructor visual o la respuesta de la última prueba.",
     "tabs": {
-      "sample": "Pegar Ejemplo (Manual)",
-      "visual": "Armar Visualmente",
-      "test": "Obtener de Prueba Real"
+      "sample": "Pegar un ejemplo",
+      "visual": "Construir esquema",
+      "test": "Usar respuesta de prueba"
     },
-    "sampleHint": "Pegue un ejemplo valido del JSON de respuesta esperado.",
-    "visualTitle": "Constructor visual del schema",
+    "sampleHint": "Pega un ejemplo válido del JSON de respuesta esperado.",
+    "visualTitle": "Constructor visual del esquema",
     "visualStringPlaceholder": "valor de ejemplo",
-    "visualKeyPlaceholder": "Key",
-    "addRootField": "Agregar campo raiz",
-    "addRootItem": "Agregar item raiz",
-    "rootType": "Estructura Raiz:",
+    "visualKeyPlaceholder": "Clave",
+    "addRootField": "Agregar campo raíz",
+    "addRootItem": "Agregar elemento raíz",
+    "rootType": "Estructura raíz",
     "rootTypes": {
       "object": "Objeto",
       "array": "Arreglo"
     },
-    "emptyVisual": "No hay campos definidos todavia.",
-    "testTitle": "Obtener de prueba real",
-    "testHint": "Use el mismo test real del step 4 para inspeccionar la respuesta y cargarla como schema.",
-    "emptySchemaTitle": "No hay un schema configurado",
-    "emptySchemaDescription": "Abra el constructor para cargar un ejemplo, armar la estructura o usar la ultima prueba.",
+    "emptyVisual": "No hay campos definidos todavía.",
+    "testTitle": "Usar respuesta de prueba",
+    "testHint": "Ejecuta una prueba en el paso 4 para inspeccionar la respuesta y usarla como esquema.",
+    "emptySchemaTitle": "No hay un esquema configurado",
+    "emptySchemaDescription": "Abre el constructor para crear el esquema desde un ejemplo, de forma visual o con la última respuesta de prueba.",
     "emptyTestTitle": "No hay una prueba disponible",
-    "emptyTestDescription": "Ejecute la API en el step 4 y luego vuelva aqui para usar ese responseBody como schema."
+    "emptyTestDescription": "Ejecuta la API en el paso 4 y vuelve aquí para usar el cuerpo de la respuesta como esquema."
   },
   "schemaCard": {
-    "configured": "Schema definido"
+    "configured": "Esquema definido"
   },
   "expressionEditor": {
-    "noSchema": "Sin schema de respuesta aun. El autocompletado mostrara solo simbolos globales hasta que configures el ejemplo o schema de respuesta.",
+    "noSchema": "El autocompletado solo mostrará símbolos globales hasta que configures un ejemplo o un esquema de respuesta.",
     "shortcuts": "Abrir sugerencias contextuales con"
   },
   "bodyModes": {
-    "visual": "Constructor Visual",
-    "raw": "JSON Crudo"
+    "visual": "Constructor visual",
+    "raw": "JSON sin formato"
   },
   "bodyRootTypes": {
     "object": "Objeto {}",
     "array": "Arreglo []"
   },
   "bodyActions": {
-    "addRootField": "Agregar Campo Raiz",
-    "addRootItem": "Agregar Item Raiz",
+    "addRootField": "Agregar campo raíz",
+    "addRootItem": "Agregar elemento raíz",
     "empty": "No hay campos definidos."
   },
   "httpModes": {
-    "2xx": "Cualquier Exito (2xx)",
-    "custom": "Codigos Especificos..."
+    "2xx": "Cualquier código de éxito (2xx)",
+    "custom": "Códigos específicos…"
   },
   "variablesModal": {
-    "title": "Variables Dinamicas del Sistema",
-    "description": "Administre variables detectadas automaticamente y variables manuales disponibles en vars.*.",
-    "helper": "Las variables detectadas desde URL, headers y body se recalculan automaticamente. Aqui tambien puede agregar variables manuales para usarlas en la expresion como vars.nombre.",
+    "title": "Variables dinámicas",
+    "description": "Administra las variables detectadas y las que puedes definir en vars.*.",
+    "helper": "Las variables de la URL, los encabezados y el cuerpo se actualizan automáticamente. También puedes definir variables para usar en expresiones como vars.nombre.",
     "addVariable": "Agregar variable",
-    "manualHint": "Las variables manuales viven solo en vars.* y no interpolan la URL, headers ni body del request.",
-    "empty": "No se han detectado variables dinamicas aun.",
-    "snakeCaseWarning": "Error: Debe ser snake_case",
-    "forcedRequired": "Forzado por URL",
+    "manualHint": "Las variables manuales solo están disponibles en vars.*. La URL, los encabezados y el cuerpo de la solicitud usan las variables detectadas.",
+    "empty": "No se han detectado variables dinámicas aún.",
+    "snakeCaseWarning": "Usa el formato snake_case.",
+    "forcedRequired": "Obligatorio por la URL",
     "badges": {
       "manual": "manual",
       "detected": "detectada"
     },
     "validation": {
-      "required": "El nombre es requerido.",
+      "required": "Ingresa el nombre.",
       "snakeCase": "Debe ser snake_case.",
       "duplicate": "Ya existe otra variable con ese nombre.",
-      "conflict": "Conflicta con una variable detectada."
+      "conflict": "El nombre coincide con una variable detectada."
     },
     "columns": {
-      "name": "Nombre (Snake Case)",
+      "name": "Nombre (snake_case)",
       "locations": "Ubicaciones",
       "type": "Tipo",
       "required": "Requerido",
       "actions": "Acciones"
     }
   },
-  "validationIntro": "Traduce la respuesta de la API a un simple Verdadero o Falso para que el motor de reglas tome la decision final.",
+  "validationIntro": "La validación convierte la respuesta de la API en verdadero o falso para que el motor de reglas decida si continúa.",
   "messages": {
-    "created": "API Externa creada.",
-    "updated": "API Externa actualizada.",
-    "deleted": "API Externa eliminada.",
-    "saveError": "No se pudo guardar la API Externa.",
-    "deleteError": "No se pudo eliminar la API Externa.",
-    "testPassed": "La validacion final devolvio true.",
-    "testBlocked": "La validacion final devolvio false.",
+    "created": "API externa creada.",
+    "updated": "API externa actualizada.",
+    "deleted": "API externa eliminada.",
+    "saveError": "No se pudo guardar la API externa.",
+    "deleteError": "No se pudo eliminar la API externa.",
+    "testPassed": "La validación final devolvió true.",
+    "testBlocked": "La validación final devolvió false.",
     "testError": "No se pudo ejecutar la prueba.",
-    "schemaError": "No se pudo inferir el schema desde el ejemplo."
+    "schemaError": "No se pudo inferir el esquema desde el ejemplo."
   }
 }

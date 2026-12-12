@@ -1,63 +1,57 @@
-import { useSuspenseQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
+
+import { DashboardQuery } from './dashboard-query';
 
 import type { RecentActivity } from '@/api/dashboard';
 
-import { Badge } from '@/components/ui/badge';
 import { useLocaleFormatters } from '@/hooks/use-locale-formatters';
 import { dashboardQueries } from '@/queries/dashboard-queries';
 
-const ACTIVITY_VARIANT: Record<string, 'default' | 'secondary' | 'outline'> = {
-  feature_created: 'default',
-  feature_updated: 'secondary',
-  feature_toggled: 'outline',
-  rule_created: 'default',
-  rule_updated: 'secondary',
-};
-
 function ActivityItem({ item }: { item: RecentActivity }) {
-  const { t } = useTranslation('dashboard');
-  const { formatDate } = useLocaleFormatters();
-  const variant = ACTIVITY_VARIANT[item.type] ?? 'outline';
-
+  const { formatDateTime } = useLocaleFormatters();
   return (
-    <div className="flex items-start gap-3 border-b py-3 last:border-0">
-      <Badge variant={variant} className="mt-0.5 shrink-0">
-        {t(`activity.types.${item.type}`)}
-      </Badge>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium">{item.description}</p>
+    <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 text-sm">
+      <div className="min-w-0 wrap-anywhere">
+        <Link
+          to="/features/$featureKey"
+          params={{ featureKey: item.featureKey }}
+          className="text-content-strong hover:text-primary font-medium hover:underline"
+        >
+          {item.description || item.featureKey}
+        </Link>
         <p className="text-muted-foreground text-xs">
-          {item.featureKey} &middot; {item.createdBy} &middot;{' '}
-          {formatDate(item.createdAt)}
+          {item.featureKey}
+          {item.createdBy && <> &middot; {item.createdBy}</>}
         </p>
       </div>
-    </div>
+      <time dateTime={item.createdAt} className="text-muted-foreground text-xs">
+        {formatDateTime(item.createdAt)}
+      </time>
+    </li>
   );
 }
 
 export function ActivityFeed() {
   const { t } = useTranslation('dashboard');
-  const { data: activities } = useSuspenseQuery(dashboardQueries.activity());
-
-  if (activities.length === 0) {
-    return (
-      <div className="text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm">
-        {t('activity.empty')}
-      </div>
-    );
-  }
-
+  const query = useQuery(dashboardQueries.activity());
   return (
-    <div className="rounded-lg border">
-      <div className="border-b px-4 py-3">
-        <h3 className="text-sm font-semibold">{t('activity.title')}</h3>
-      </div>
-      <div className="divide-y px-4">
-        {activities.map((item) => (
-          <ActivityItem key={item.id} item={item} />
-        ))}
-      </div>
-    </div>
+    <section className="bg-card min-w-0 rounded-xl border">
+      <h2 className="border-b px-4 py-4 text-sm font-semibold">{t('activity.title')}</h2>
+      <DashboardQuery query={query}>
+        {(activities) =>
+          activities.length === 0 ? (
+            <p className="text-muted-foreground p-6 text-center text-sm">{t('activity.empty')}</p>
+          ) : (
+            <ul className="divide-y px-4">
+              {activities.map((item) => (
+                <ActivityItem key={item.id} item={item} />
+              ))}
+            </ul>
+          )
+        }
+      </DashboardQuery>
+    </section>
   );
 }

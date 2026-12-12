@@ -1,6 +1,6 @@
 import * as rq from '@tanstack/react-query';
 
-import { NewRulePage } from './new';
+import { Route } from './new';
 
 import { render, screen } from '@/test/test-utils';
 
@@ -22,7 +22,8 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 });
 
 vi.mock('@tanstack/react-router', () => ({
-  createFileRoute: () => () => ({
+  createFileRoute: () => (options: unknown) => ({
+    options,
     useParams: () => routeState.params,
     useSearch: () => routeState.search,
   }),
@@ -35,73 +36,71 @@ vi.mock('@/components/rules/rule-builder', () => ({
   },
 }));
 
+vi.mock('@/hooks/use-permissions', () => ({
+  usePermissions: () => ({ can: () => true }),
+}));
+
 vi.mock('@/queries/feature-queries', () => ({
   featureQueries: {
     detail: vi.fn((featureKey: string) => ({ queryKey: ['feature', featureKey] })),
   },
 }));
 
-vi.mock('@/queries/rule-queries', () => ({
-  ruleQueries: {
-    list: vi.fn((featureKey: string) => ({ queryKey: ['rules', featureKey] })),
-  },
-}));
-
 const mockedUseSuspenseQuery = vi.mocked(rq.useSuspenseQuery);
 
+if (!Route.options.component) throw new Error('Expected a route component');
+const NewRulePage = Route.options.component;
+
+const feature = {
+  id: 'feature-id',
+  key: 'feature-a',
+  name: 'Feature A',
+  description: '',
+  enabled: true,
+  valueType: 'json' as const,
+  defaultValue: {},
+  metadata: {},
+  tags: [],
+  inputContract: { headers: [] },
+  createdAt: '',
+  updatedAt: '',
+  createdBy: '',
+  updatedBy: '',
+};
+
+const sourceRule = {
+  id: 'rule-1',
+  name: 'VIP rule',
+  priority: 1,
+  enabled: false,
+  expression: 'tenant.id == "acme"',
+  value: { mode: 'vip' },
+  rolloutPercentage: 25,
+  sourceBindings: { segments: [{ segmentKey: 'vip', lookupPath: 'user.id' }] },
+  externalApiBindings: [
+    {
+      externalApiKey: 'kyc',
+      paramMappings: [{ paramName: 'userId', mode: 'input', inputPath: 'user.id' }],
+      failMode: 'open' as const,
+      cacheTTL: 60,
+    },
+  ],
+  metadata: { source: 'mcp', nested: { group: 'vip' } },
+  createdAt: '',
+  updatedAt: '',
+};
+
 describe('NewRulePage', () => {
-  const feature = {
-    id: 'feature-id',
-    key: 'feature-a',
-    name: 'Feature A',
-    description: '',
-    enabled: true,
-    valueType: 'json' as const,
-    defaultValue: {},
-    metadata: {},
-    tags: [],
-    inputContract: { headers: [] },
-    createdAt: '',
-    updatedAt: '',
-    createdBy: '',
-    updatedBy: '',
-  };
-
-  const sourceRule = {
-    id: 'rule-1',
-    name: 'VIP rule',
-    priority: 1,
-    enabled: false,
-    expression: 'tenant.id == "acme"',
-    value: { mode: 'vip' },
-    rolloutPercentage: 25,
-    sourceBindings: { segments: [{ segmentKey: 'vip', lookupPath: 'user.id' }] },
-    externalApiBindings: [
-      {
-        externalApiKey: 'kyc',
-        paramMappings: [{ paramName: 'userId', mode: 'input', inputPath: 'user.id' }],
-        failMode: 'open' as const,
-        cacheTTL: 60,
-      },
-    ],
-    metadata: { source: 'mcp', nested: { group: 'vip' } },
-    createdAt: '',
-    updatedAt: '',
-  };
-
   beforeEach(() => {
     capturedBuilder.props = null;
     routeState.search = {};
 
-    mockedUseSuspenseQuery.mockImplementation((options) => {
-      if (Array.isArray(options.queryKey) && options.queryKey[0] === 'feature') {
-        return { data: feature } as ReturnType<typeof rq.useSuspenseQuery>;
-      }
-
-      return { data: [sourceRule, { ...sourceRule, id: 'rule-2', priority: 2, name: 'Fallback' }] } as ReturnType<
-        typeof rq.useSuspenseQuery
-      >;
-    });
+    mockedUseSuspenseQuery.mockReturnValue({
+      data: {
+        ...feature,
+        rules: [sourceRule, { ...sourceRule, id: 'rule-2', priority: 2, name: 'Fallback' }],
+      },
+    } as ReturnType<typeof rq.useSuspenseQuery>);
   });
 
   afterEach(() => {

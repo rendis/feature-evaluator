@@ -1,22 +1,28 @@
 import { useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import type { Experiment, ExperimentMetric, Variant } from '@/api/types';
+import { experimentErrorMessage } from './experiment-error';
+
+import type { Experiment, ExperimentMetric, FeatureSummary, ValueType, Variant } from '@/api/types';
 
 import { MetricEditor } from '@/components/experiments/metric-editor';
 import { VariantEditor } from '@/components/experiments/variant-editor';
+import { parseFeatureValue, stringifyFeatureValue } from '@/components/features/feature-value';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useSubmissionLoadingModal } from '@/hooks/use-global-loading';
+import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { useCreateExperiment, useUpdateExperiment } from '@/mutations/experiment-mutations';
 
 interface ExperimentFormProps {
   experiment?: Experiment;
-  featureKeys: string[];
+  readOnly?: boolean;
+  onDraftBusyChange?: (busy: boolean) => void;
+  features: Pick<FeatureSummary, 'key' | 'valueType'>[];
 }
 
 type CreateExperimentMutation = ReturnType<typeof useCreateExperiment>;
@@ -25,10 +31,12 @@ type UpdateExperimentMutation = ReturnType<typeof useUpdateExperiment>;
 interface SubmitExperimentParams {
   createExperiment: CreateExperimentMutation;
   updateExperiment: UpdateExperimentMutation;
+  expectedUpdatedAt?: string;
   description: string;
   featureKey: string;
   lookupCacheEnabled: boolean;
   lookupCacheTTLSeconds: string;
+  markClean: () => void;
   isEditing: boolean;
   metrics: ExperimentMetric[];
   name: string;
@@ -40,10 +48,12 @@ interface SubmitExperimentParams {
 function submitExperiment({
   createExperiment,
   updateExperiment,
+  expectedUpdatedAt,
   description,
   featureKey,
   lookupCacheEnabled,
   lookupCacheTTLSeconds,
+  markClean,
   isEditing,
   metrics,
   name,
@@ -53,54 +63,76 @@ function submitExperiment({
 }: SubmitExperimentParams) {
   const callbacks = {
     onSuccess: () => {
+      markClean();
       toast.success(t('form.success'));
-      navigate({ to: '/experiments' });
+      void navigate({ to: '/experiments' });
     },
-    onError: () => toast.error(t('form.error')),
+    onError: (error: Error) => toast.error(experimentErrorMessage(error, t, 'form.error')),
   };
 
+  const data = {
+    name,
+    description,
+    lookupCacheEnabled,
+    lookupCacheTTLSeconds: lookupCacheEnabled ? Number(lookupCacheTTLSeconds) : 0,
+    variants,
+    metrics,
+  };
   if (isEditing) {
-    updateExperiment.mutate(
-      {
-        name,
-        description,
-        lookupCacheEnabled,
-        lookupCacheTTLSeconds: lookupCacheEnabled
-          ? normalizePositiveInt(lookupCacheTTLSeconds, 300)
-          : 0,
-        variants,
-        metrics,
-      },
-      callbacks,
-    );
-    return;
+    updateExperiment.mutate({ ...data, expectedUpdatedAt }, callbacks);
+  } else if (featureKey) {
+    createExperiment.mutate({ ...data, featureKey }, callbacks);
   }
-
-  if (!featureKey) {
-    return;
-  }
-
-  createExperiment.mutate(
-    {
-      featureKey,
-      name,
-      description,
-      lookupCacheEnabled,
-      lookupCacheTTLSeconds: lookupCacheEnabled
-        ? normalizePositiveInt(lookupCacheTTLSeconds, 300)
-        : 0,
-      variants,
-      metrics,
-    },
-    callbacks,
-  );
 }
 
-function createSubmitHandler(params: SubmitExperimentParams) {
+function validateDraft(params: SubmitExperimentParams) {
+  const { lookupCacheEnabled, lookupCacheTTLSeconds, metrics, name, variants } = params;
+  if (!name.trim()) return 'form.nameRequired';
+  if (variants.length < 2 || variants.some(({ key }) => !key.trim()))
+    return 'form.variantKeysRequired';
+  if (new Set(variants.map(({ key }) => key)).size !== variants.length)
+    return 'form.duplicateVariants';
+  if (variants.some(({ weight }) => !Number.isInteger(weight) || weight < 0 || weight > 100)) {
+    return 'form.invalidWeight';
+  }
+  if (variants.reduce((total, { weight }) => total + weight, 0) !== 100) return 'form.weightSum';
+  if (metrics.some(({ key, name }) => !key.trim() || !name.trim()))
+    return 'form.metricFieldsRequired';
+  if (new Set(metrics.map(({ key }) => key)).size !== metrics.length)
+    return 'form.duplicateMetrics';
+  if (lookupCacheEnabled) {
+    const ttl = Number(lookupCacheTTLSeconds);
+    if (!Number.isInteger(ttl) || ttl < 30 || ttl > 3600) return 'cache.lookup.invalidTTL';
+  }
+  return null;
+}
+
+function createSubmitHandler(
+  params: SubmitExperimentParams,
+  valueType: ValueType | undefined,
+  isBlocked: boolean,
+  setError: (error: string | null) => void,
+) {
   return (event: React.FormEvent) => {
     event.preventDefault();
-    if (!params.name.trim()) return;
-    submitExperiment(params);
+    if (isBlocked || !valueType) return;
+    const validationError = validateDraft(params);
+    if (validationError) {
+      setError(params.t(validationError));
+      return;
+    }
+
+    const variants = params.variants.map((variant) => ({
+      ...variant,
+      value: parseFeatureValue(String(variant.value), valueType),
+    }));
+    const invalidVariant = variants.find(({ value }) => value === undefined);
+    if (invalidVariant) {
+      setError(params.t('form.invalidValue', { key: invalidVariant.key }));
+      return;
+    }
+    setError(null);
+    submitExperiment({ ...params, name: params.name.trim(), variants });
   };
 }
 
@@ -112,37 +144,19 @@ function isDraftExperiment(experiment?: Experiment) {
   return !experiment || experiment.status === 'draft';
 }
 
-function ExperimentFormContent({
-  featureKey,
-  featureKeys,
-  isDraft,
-  isEditing,
-  isPending,
-  lookupCacheEnabled,
-  lookupCacheTTLSeconds,
-  name,
-  navigate,
-  onDescriptionChange,
-  onFeatureKeyChange,
-  onNameChange,
-  onLookupCacheEnabledChange,
-  onLookupCacheTTLChange,
-  onSubmit,
-  onMetricsChange,
-  onVariantsChange,
-  description,
-  metrics,
-  variants,
-}: {
+interface ExperimentFormContentProps {
   featureKey: string;
   featureKeys: string[];
+  valueType?: ValueType;
   isDraft: boolean;
   isEditing: boolean;
   isPending: boolean;
   lookupCacheEnabled: boolean;
   lookupCacheTTLSeconds: string;
   name: string;
-  navigate: ReturnType<typeof useNavigate>;
+  onCancel: () => void;
+  error: string | null;
+  readOnly: boolean;
   onDescriptionChange: (value: string) => void;
   onFeatureKeyChange: (value: string) => void;
   onMetricsChange: (value: ExperimentMetric[]) => void;
@@ -154,106 +168,197 @@ function ExperimentFormContent({
   description: string;
   metrics: ExperimentMetric[];
   variants: Variant[];
-}) {
+}
+
+function ExperimentFormContent({
+  featureKey,
+  featureKeys,
+  valueType,
+  isDraft,
+  isEditing,
+  isPending,
+  lookupCacheEnabled,
+  lookupCacheTTLSeconds,
+  name,
+  onCancel,
+  error,
+  readOnly,
+  onDescriptionChange,
+  onFeatureKeyChange,
+  onNameChange,
+  onLookupCacheEnabledChange,
+  onLookupCacheTTLChange,
+  onSubmit,
+  onMetricsChange,
+  onVariantsChange,
+  description,
+  metrics,
+  variants,
+}: ExperimentFormContentProps) {
   const { t } = useTranslation('experiments');
+  const errorRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
 
   return (
-    <form onSubmit={onSubmit} className="space-y-6">
-      {!isEditing ? (
-        <FeatureKeySelect featureKeys={featureKeys} value={featureKey} onChange={onFeatureKeyChange} />
-      ) : null}
-      <FormFields
-        name={name}
-        onNameChange={onNameChange}
-        description={description}
-        onDescriptionChange={onDescriptionChange}
-      />
-      <CacheSettings
-        enabled={lookupCacheEnabled}
-        ttlSeconds={lookupCacheTTLSeconds}
-        onEnabledChange={onLookupCacheEnabledChange}
-        onTTLChange={onLookupCacheTTLChange}
-      />
-      <VariantEditor variants={variants} onChange={onVariantsChange} disabled={!isDraft} />
-      <MetricEditor metrics={metrics} onChange={onMetricsChange} disabled={!isDraft} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={isPending}>
-          {t(isEditing ? 'form.save' : 'form.create')}
-        </Button>
-        <Button type="button" variant="outline" onClick={() => navigate({ to: '/experiments' })}>
-          {t('actions.cancel', { ns: 'common' })}
-        </Button>
-      </div>
+    <form noValidate onSubmit={onSubmit} className="space-y-6">
+      <fieldset disabled={readOnly || isPending} className="min-w-0 space-y-6">
+        {!isEditing ? (
+          <FeatureKeySelect
+            featureKeys={featureKeys}
+            value={featureKey}
+            onChange={onFeatureKeyChange}
+          />
+        ) : null}
+        <FormFields
+          name={name}
+          onNameChange={onNameChange}
+          description={description}
+          onDescriptionChange={onDescriptionChange}
+        />
+        <CacheSettings
+          enabled={lookupCacheEnabled}
+          ttlSeconds={lookupCacheTTLSeconds}
+          onEnabledChange={onLookupCacheEnabledChange}
+          onTTLChange={onLookupCacheTTLChange}
+        />
+        <VariantEditor
+          variants={variants}
+          valueType={valueType}
+          onChange={onVariantsChange}
+          disabled={!isDraft || !valueType}
+        />
+        <MetricEditor metrics={metrics} onChange={onMetricsChange} disabled={!isDraft} />
+      </fieldset>
+      {error && (
+        <p ref={errorRef} role="alert" tabIndex={-1} className="text-destructive text-sm">
+          {error}
+        </p>
+      )}
+      {!readOnly && (
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={isPending || !valueType || !isDraft}>
+            {t(isEditing ? 'form.save' : 'form.create')}
+          </Button>
+          <Button type="button" variant="outline" onClick={onCancel} disabled={isPending}>
+            {t('actions.cancel', { ns: 'common' })}
+          </Button>
+        </div>
+      )}
     </form>
   );
 }
 
-export function ExperimentForm({ experiment, featureKeys }: ExperimentFormProps) {
+function initialCacheSettings(experiment?: Experiment) {
+  const ttl = experiment?.lookupCacheTTLSeconds ?? 0;
+  return {
+    enabled: experiment?.lookupCacheEnabled ?? ttl > 0,
+    ttl: ttl ? String(ttl) : '300',
+  };
+}
+
+function useExperimentDraft({ experiment, features }: ExperimentFormProps) {
+  // The revision belongs to these draft values, even if the detail query refetches.
+  const [expectedUpdatedAt] = useState(experiment?.updatedAt);
+  const [name, setName] = useState(experiment?.name ?? '');
+  const [description, setDescription] = useState(experiment?.description ?? '');
+  const [featureKey, setFeatureKey] = useState(experiment?.featureKey ?? '');
+  const cache = initialCacheSettings(experiment);
+  const [lookupCacheEnabled, setLookupCacheEnabled] = useState(cache.enabled);
+  const [lookupCacheTTLSeconds, setLookupCacheTTLSeconds] = useState(cache.ttl);
+  const valueType = features.find((f) => f.key === featureKey)?.valueType;
+  const [variants, setVariants] = useState<Variant[]>(
+    () =>
+      experiment?.variants.map((variant) => ({
+        ...variant,
+        value: stringifyFeatureValue(variant.value, valueType ?? 'string'),
+      })) ?? [
+        { key: 'control', value: '', weight: 50 },
+        { key: 'treatment', value: '', weight: 50 },
+      ],
+  );
+  const [metrics, setMetrics] = useState<ExperimentMetric[]>(experiment?.metrics ?? []);
+
+  return {
+    valueType,
+    values: {
+      expectedUpdatedAt,
+      name,
+      description,
+      featureKey,
+      lookupCacheEnabled,
+      lookupCacheTTLSeconds,
+      variants,
+      metrics,
+    },
+    handlers: {
+      onDescriptionChange: setDescription,
+      onFeatureKeyChange: setFeatureKey,
+      onMetricsChange: setMetrics,
+      onNameChange: setName,
+      onLookupCacheEnabledChange: setLookupCacheEnabled,
+      onLookupCacheTTLChange: setLookupCacheTTLSeconds,
+      onVariantsChange: setVariants,
+    },
+  };
+}
+
+export function ExperimentForm({
+  experiment,
+  features,
+  readOnly = false,
+  onDraftBusyChange,
+}: ExperimentFormProps) {
   const { t } = useTranslation('experiments');
   const navigate = useNavigate();
   const isEditing = !!experiment;
   const createExperiment = useCreateExperiment();
   const updateExperiment = useUpdateExperiment(experiment?.id ?? '');
 
-  const [name, setName] = useState(experiment?.name ?? '');
-  const [description, setDescription] = useState(experiment?.description ?? '');
-  const [featureKey, setFeatureKey] = useState(experiment?.featureKey ?? '');
-  const [lookupCacheEnabled, setLookupCacheEnabled] = useState(
-    experiment?.lookupCacheEnabled ?? (experiment?.lookupCacheTTLSeconds ?? 0) > 0,
-  );
-  const [lookupCacheTTLSeconds, setLookupCacheTTLSeconds] = useState(
-    experiment?.lookupCacheTTLSeconds ? String(experiment.lookupCacheTTLSeconds) : '300',
-  );
-  const [variants, setVariants] = useState<Variant[]>(
-    experiment?.variants ?? [
-      { key: 'control', value: '', weight: 50 },
-      { key: 'treatment', value: '', weight: 50 },
-    ],
-  );
-  const [metrics, setMetrics] = useState<ExperimentMetric[]>(experiment?.metrics ?? []);
-
+  const { valueType, values, handlers } = useExperimentDraft({ experiment, features });
   const isPending = createExperiment.isPending || updateExperiment.isPending;
   const isDraft = isDraftExperiment(experiment);
-  useSubmissionLoadingModal(isPending, getFormAction(isEditing));
-
-  const handleSubmit = createSubmitHandler({
-    createExperiment,
-    updateExperiment,
-    description,
-    featureKey,
-    lookupCacheEnabled,
-    lookupCacheTTLSeconds,
-    isEditing,
-    metrics,
-    name,
-    navigate,
-    t,
-    variants,
+  const [error, setError] = useState<string | null>(null);
+  const snapshot = JSON.stringify(values);
+  const [initialSnapshot] = useState(snapshot);
+  const isDirty = !readOnly && snapshot !== initialSnapshot;
+  const { handleBack, markClean, UnsavedDialog } = useUnsavedChanges({
+    isDirty,
+    backTo: '/experiments',
+    blockNavigation: true,
   });
 
+  useEffect(() => {
+    onDraftBusyChange?.(isDirty || isPending);
+  }, [isDirty, isPending, onDraftBusyChange]);
+  useSubmissionLoadingModal(isPending, getFormAction(isEditing));
+
+  const handleSubmit = createSubmitHandler(
+    { ...values, createExperiment, updateExperiment, markClean, isEditing, navigate, t },
+    valueType,
+    readOnly || !isDraft || isPending,
+    setError,
+  );
+
   return (
-    <ExperimentFormContent
-      featureKey={featureKey}
-      featureKeys={featureKeys}
-      isDraft={isDraft}
-      isEditing={isEditing}
-      isPending={isPending}
-      lookupCacheEnabled={lookupCacheEnabled}
-      lookupCacheTTLSeconds={lookupCacheTTLSeconds}
-      name={name}
-      navigate={navigate}
-      onDescriptionChange={setDescription}
-      onFeatureKeyChange={setFeatureKey}
-      onMetricsChange={setMetrics}
-      onNameChange={setName}
-      onLookupCacheEnabledChange={setLookupCacheEnabled}
-      onLookupCacheTTLChange={setLookupCacheTTLSeconds}
-      onSubmit={handleSubmit}
-      onVariantsChange={setVariants}
-      description={description}
-      metrics={metrics}
-      variants={variants}
-    />
+    <>
+      <ExperimentFormContent
+        {...values}
+        {...handlers}
+        featureKeys={features.map((f) => f.key)}
+        valueType={valueType}
+        isDraft={isDraft}
+        isEditing={isEditing}
+        isPending={isPending}
+        onCancel={handleBack}
+        error={error}
+        readOnly={readOnly}
+        onSubmit={handleSubmit}
+      />
+      <UnsavedDialog />
+    </>
   );
 }
 
@@ -279,7 +384,9 @@ function FeatureKeySelect({
       >
         <option value="">{t('form.selectFeature')}</option>
         {featureKeys.map((k) => (
-          <option key={k} value={k}>{k}</option>
+          <option key={k} value={k}>
+            {k}
+          </option>
         ))}
       </select>
     </div>
@@ -306,7 +413,11 @@ function FormFields({
       </div>
       <div className="space-y-2">
         <Label htmlFor="exp-desc">{t('form.description')}</Label>
-        <Input id="exp-desc" value={description} onChange={(e) => onDescriptionChange(e.target.value)} />
+        <Input
+          id="exp-desc"
+          value={description}
+          onChange={(e) => onDescriptionChange(e.target.value)}
+        />
       </div>
     </>
   );
@@ -345,6 +456,10 @@ function CacheSettings({
           </Label>
           <Input
             id="experiment-cache-ttl"
+            type="number"
+            min={30}
+            max={3600}
+            step={1}
             value={ttlSeconds}
             disabled={!enabled}
             onChange={(event) => onTTLChange(event.target.value)}
@@ -354,9 +469,4 @@ function CacheSettings({
       </div>
     </div>
   );
-}
-
-function normalizePositiveInt(value: string, fallback: number) {
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }

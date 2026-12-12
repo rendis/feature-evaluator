@@ -7,50 +7,50 @@ export const dashboardQueries = {
   stats: () =>
     queryOptions({
       queryKey: [...dashboardQueries.all(), 'stats'],
-      queryFn: () => dashboardApi.stats(),
+      queryFn: ({ signal }) => dashboardApi.stats(signal),
       staleTime: 60_000,
     }),
   activity: () =>
     queryOptions({
       queryKey: [...dashboardQueries.all(), 'activity'],
-      queryFn: () => dashboardApi.activity(),
+      queryFn: ({ signal }) => dashboardApi.activity(signal),
       staleTime: 30_000,
     }),
   operations: () =>
     queryOptions({
       queryKey: [...dashboardQueries.all(), 'operations'],
-      queryFn: () => dashboardApi.operations(),
+      queryFn: ({ signal }) => dashboardApi.operations(signal),
       staleTime: 30_000,
       refetchInterval: 30_000,
     }),
   errorSummary: () =>
     queryOptions({
       queryKey: [...dashboardQueries.all(), 'error-summary'],
-      queryFn: () => dashboardApi.errorSummary(),
+      queryFn: ({ signal }) => dashboardApi.errorSummary(signal),
       staleTime: 60_000,
     }),
   metricsOverview: (days?: number) =>
     queryOptions({
       queryKey: [...dashboardQueries.all(), 'metrics-overview', days ?? 7],
-      queryFn: () => dashboardApi.metricsOverview(days),
+      queryFn: ({ signal }) => dashboardApi.metricsOverview(days, signal),
       staleTime: 60_000,
     }),
   metricsFeatures: (limit?: number) =>
     queryOptions({
       queryKey: [...dashboardQueries.all(), 'metrics-features', limit ?? 10],
-      queryFn: () => dashboardApi.metricsFeatures(limit),
+      queryFn: ({ signal }) => dashboardApi.metricsFeatures(limit, signal),
       staleTime: 60_000,
     }),
   metricsReasons: () =>
     queryOptions({
       queryKey: [...dashboardQueries.all(), 'metrics-reasons'],
-      queryFn: () => dashboardApi.metricsReasons(),
+      queryFn: ({ signal }) => dashboardApi.metricsReasons(signal),
       staleTime: 60_000,
     }),
   metricsEnvironments: () =>
     queryOptions({
       queryKey: [...dashboardQueries.all(), 'metrics-environments'],
-      queryFn: () => dashboardApi.metricsEnvironments(),
+      queryFn: ({ signal }) => dashboardApi.metricsEnvironments(signal),
       staleTime: 60_000,
     }),
 };

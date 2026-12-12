@@ -1,4 +1,5 @@
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import type { Tag } from '@/api/types';
 
@@ -11,6 +12,7 @@ interface TagBadgeProps {
 }
 
 export function TagBadge({ tag, onRemove, size = 'default' }: TagBadgeProps) {
+  const { t } = useTranslation('common');
   const color = tag.color;
 
   return (
@@ -29,11 +31,12 @@ export function TagBadge({ tag, onRemove, size = 'default' }: TagBadgeProps) {
       {onRemove ? (
         <button
           type="button"
+          aria-label={t('actions.removeTag', { name: tag.name })}
           onClick={(e) => {
             e.stopPropagation();
             onRemove();
           }}
-          className="ml-0.5 rounded-full p-0.5 hover:bg-foreground/10"
+          className="ml-0.5 inline-grid size-6 place-items-center rounded-full hover:bg-foreground/10 focus-visible:ring-2"
         >
           <X className={cn(size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3')} />
         </button>

@@ -10,7 +10,8 @@
     "disabled": "Disabled",
     "valueType": "Type",
     "tags": "Tags",
-    "environment": "Environment"
+    "environment": "Environment",
+    "status": "Status"
   },
   "fields": {
     "key": "Key",
@@ -28,7 +29,8 @@
     "activeUntil": "Active until",
     "environments": "Environments",
     "packs": "Packs",
-    "accessPolicy": "Evaluation access"
+    "accessPolicy": "Evaluation access",
+    "authProfile": "Auth profile"
   },
   "accessPolicy": {
     "public": "Public",
@@ -47,6 +49,23 @@
     "json": "JSON"
   },
   "form": {
+    "headersTitle": "Expected headers",
+    "headersHelp": "Use the header key in expressions. For example, headers.x_student_id.",
+    "addHeader": "Add header",
+    "removeHeader": "Remove header {{name}}",
+    "noHeaders": "No headers configured yet.",
+    "headerName": "Header name",
+    "expressionKey": "Expression key: {{key}}",
+    "headerType": "Type",
+    "headerRequired": "Required",
+    "headerDescriptionPlaceholder": "Identifies the student in the request.",
+    "requestBodyLabel": "Request body example",
+    "requestBodyHelp": "Paste a JSON object. Its fields will be available when creating rules.",
+    "requestBodyErrors": {
+      "invalidJson": "The request body example must be valid JSON.",
+      "notObject": "The request body example must be a JSON object.",
+      "unsafeNumber": "The example contains a number outside the safe range. Put long identifiers in quotes."
+    },
     "createTitle": "Create new feature",
     "editTitle": "Edit feature",
     "keyPattern": "Generated from the name; you can edit it manually. Only lowercase letters, numbers, and underscores",
@@ -55,21 +74,29 @@
     "nameRequired": "Name is required",
     "valueTypeRequired": "Select a value type",
     "defaultValueRequired": "Default value is required",
+    "defaultValueInvalid": "Enter a valid default value for the selected type",
     "metadataInvalid": "Invalid JSON",
     "success": "Feature saved successfully",
     "error": "Error saving feature",
     "authProfileRequired": "Select an Auth Profile when this feature requires authentication.",
     "schedulingSection": "Scheduling & Environments",
-    "dateRangeError": "Active from must be before active until"
+    "dateRangeError": "Active from must be before active until",
+    "profilePlaceholder": "Select an active profile",
+    "noProfile": "No profile",
+    "profilesError": "Could not load authentication profiles.",
+    "createProfileFirst": "No active profiles. If authentication is required, first create a profile in Settings → Auth profiles.",
+    "activeProfiles": "Only active profiles are available.",
+    "headerNameRequired": "Enter a name for each header or remove the empty row."
   },
   "toggle": {
     "enableSuccess": "Feature enabled",
     "disableSuccess": "Feature disabled",
-    "error": "Error toggling feature"
+    "error": "Error toggling feature",
+    "ariaLabel": "Toggle {{key}}"
   },
   "delete": {
     "title": "Delete feature",
-    "description": "Are you sure you want to delete feature \"{{key}}\"? This will delete all its rules and cannot be undone.",
+    "description": "Delete feature \"{{key}}\"? This deletes its rules, schedules, experiments, and the exposure and conversion data for those experiments. It also removes the feature from all its packs. This action cannot be undone.",
     "success": "Feature deleted",
     "error": "Error deleting"
   },
@@ -93,7 +120,7 @@
     "disabled": "Disabled"
   },
   "schedule": {
-    "alwaysActive": "Always active",
+    "alwaysActive": "No date restrictions",
     "helper": "Leave empty for always active"
   },
   "tags": {
@@ -111,11 +138,13 @@
     "production": "production"
   },
   "trial": {
+    "enableValue": "Set a trial value",
     "title": "Trial period",
     "until": "Trial until",
     "value": "Value during trial",
     "helper": "While the trial is active, rules will be ignored and this value will be returned",
-    "valueRequired": "Trial value is required when a date is configured"
+    "valueRequired": "Trial value is required when a date is configured",
+    "valueInvalid": "Enter a valid trial value for the selected type"
   },
   "cache": {
     "title": "Cache",
@@ -123,11 +152,13 @@
     "feature": {
       "enabled": "Evaluation cache",
       "help": "Cache this feature evaluation snapshot in Redis.",
-      "ttl": "Cache TTL"
+      "ttl": "Cache TTL",
+      "invalidTTL": "Cache TTL must be between 30 and 3600 seconds."
     }
   },
   "observability": {
     "title": "Observability",
+    "retryMetrics": "Retry metrics",
     "rules": {
       "title": "Rules",
       "empty": {
@@ -156,7 +187,40 @@
       "noExternalCalls": "This rule does not use external validators.",
       "noTraces": "No traces recorded for this rule yet.",
       "loading": "Loading rule details…"
-    }
+    },
+    "summary": {
+      "total": "Total evaluations",
+      "redis": "Redis usage",
+      "average": "Average latency",
+      "errors": "Errors"
+    },
+    "unavailable": "Not available",
+    "columns": {
+      "rule": "Rule",
+      "priority": "Priority",
+      "matched": "Matched",
+      "duration": "Duration",
+      "cache": "Cache",
+      "compileCache": "Compile cache",
+      "request": "Request",
+      "date": "Date",
+      "expression": "Expression"
+    },
+    "cacheCounts": "{{hits}} hits · {{misses}} misses",
+    "calls": "Calls {{total}}",
+    "cache": {
+      "hit": "Hit",
+      "miss": "Miss",
+      "disabled": "Disabled",
+      "computed": "Computed",
+      "not_applicable": "Not applicable"
+    },
+    "match": "Matched",
+    "noMatch": "Not matched",
+    "withRedis": "With Redis",
+    "noRedis": "Without Redis",
+    "yes": "Yes",
+    "no": "No"
   },
   "builder": {
     "steps": {
@@ -164,11 +228,6 @@
       "value": "Value",
       "inputs": "Inputs",
       "config": "Configuration"
-    },
-    "previous": "Previous",
-    "next": "Next",
-    "advancedTitle": "Advanced details",
-    "humanSummary": "Summary",
-    "generatedPayload": "Generated payload"
+    }
   }
 }

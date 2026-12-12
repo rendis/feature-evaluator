@@ -11,10 +11,7 @@ const twoVariants: Variant[] = [
   { key: 'treatment', value: 'true', weight: 50 },
 ];
 
-const threeVariants: Variant[] = [
-  ...twoVariants,
-  { key: 'extra', value: 'maybe', weight: 0 },
-];
+const threeVariants: Variant[] = [...twoVariants, { key: 'extra', value: 'maybe', weight: 0 }];
 
 describe('VariantEditor', () => {
   it('renders all variant rows', () => {
@@ -33,19 +30,16 @@ describe('VariantEditor', () => {
     const addButton = screen.getByRole('button', { name: /form\.addVariant/i });
     await user.click(addButton);
 
-    expect(onChange).toHaveBeenCalledWith([
-      ...twoVariants,
-      { key: '', value: '', weight: 50 },
-    ]);
+    expect(onChange).toHaveBeenCalledWith([...twoVariants, { key: '', value: '', weight: 0 }]);
   });
 
   it('disables remove buttons when only 2 variants exist', () => {
     const onChange = vi.fn();
     render(<VariantEditor variants={twoVariants} onChange={onChange} />);
 
-    const removeButtons = screen.getAllByRole('button').filter(
-      (btn) => !btn.textContent?.includes('form.addVariant'),
-    );
+    const removeButtons = screen
+      .getAllByRole('button')
+      .filter((btn) => !btn.textContent?.includes('form.addVariant'));
     // The trash buttons (all except the add button)
     const trashButtons = removeButtons.filter((btn) => btn.querySelector('svg'));
     for (const btn of trashButtons) {
@@ -57,9 +51,9 @@ describe('VariantEditor', () => {
     const onChange = vi.fn();
     render(<VariantEditor variants={threeVariants} onChange={onChange} />);
 
-    const trashButtons = screen.getAllByRole('button').filter(
-      (btn) => btn.querySelector('svg') && !btn.textContent?.includes('form.addVariant'),
-    );
+    const trashButtons = screen
+      .getAllByRole('button')
+      .filter((btn) => btn.querySelector('svg') && !btn.textContent?.includes('form.addVariant'));
     for (const btn of trashButtons) {
       expect(btn).not.toBeDisabled();
     }
@@ -71,9 +65,9 @@ describe('VariantEditor', () => {
     render(<VariantEditor variants={threeVariants} onChange={onChange} />);
 
     // Click the first enabled trash button
-    const trashButtons = screen.getAllByRole('button').filter(
-      (btn) => btn.querySelector('svg') && !btn.textContent?.includes('form.addVariant'),
-    );
+    const trashButtons = screen
+      .getAllByRole('button')
+      .filter((btn) => btn.querySelector('svg') && !btn.textContent?.includes('form.addVariant'));
     await user.click(trashButtons[0]);
 
     expect(onChange).toHaveBeenCalledWith([twoVariants[1], threeVariants[2]]);

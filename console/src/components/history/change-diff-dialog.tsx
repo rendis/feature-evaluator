@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next';
 
+import { ChangeAction } from './change-event-card';
+
 import type { ChangeEntry } from '@/api/changelog';
 
 import { Badge } from '@/components/ui/badge';
@@ -36,7 +38,7 @@ export function ChangeDiffDialog({ entry, open, onOpenChange }: ChangeDiffDialog
         <DialogHeader>
           <DialogTitle>{t('diff.title')}</DialogTitle>
           <DialogDescription>
-            {t(`action.${entry.action}`)} {t(`entityType.${entry.entityType}`)} &mdash;{' '}
+            <ChangeAction entry={entry} /> {t(`entityType.${entry.entityType}`)} &mdash;{' '}
             {entry.entityKey}
           </DialogDescription>
         </DialogHeader>
@@ -54,9 +56,13 @@ export function ChangeDiffDialog({ entry, open, onOpenChange }: ChangeDiffDialog
             {entry.fieldChanges.map((fc, i) => (
               <div key={i} className="rounded-md border">
                 <div className="border-b bg-muted/50 px-3 py-2">
-                  <span className="font-mono text-sm font-medium">{fc.field}</span>
+                  <span className="font-mono text-sm font-medium">
+                    {fc.field === 'activation' && entry.entityType === 'pack'
+                      ? t('changes.assignmentID')
+                      : fc.field}
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-px bg-border">
+                <div className="grid gap-px bg-border sm:grid-cols-2">
                   <div className="bg-danger-soft/35 p-3">
                     <p className="text-muted-foreground mb-1 text-xs">{t('diff.old')}</p>
                     <pre className="whitespace-pre-wrap break-all font-mono text-xs">

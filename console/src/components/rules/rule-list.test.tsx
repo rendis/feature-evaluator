@@ -5,7 +5,7 @@ import { RuleList } from './rule-list';
 import type { Rule } from '@/api/types';
 import type { ComponentProps } from 'react';
 
-import { render, screen } from '@/test/test-utils';
+import { fireEvent, render, screen } from '@/test/test-utils';
 
 const navigateMock = vi.fn();
 const deleteMutate = vi.fn();
@@ -88,9 +88,16 @@ function createRuleBase(): Rule {
 }
 
 function renderRuleList(rule = createRule()) {
-  return render(<RuleList featureKey="feature-a" rules={[rule]} />, {
-    providerProps: { namespaces: ['rules', 'common'] },
-  });
+  return render(
+    <RuleList
+      featureKey="feature-a"
+      featureUpdatedAt="2026-12-01T10:00:00.123456Z"
+      rules={[rule]}
+    />,
+    {
+      providerProps: { namespaces: ['rules', 'common'] },
+    },
+  );
 }
 
 afterEach(() => {
@@ -106,7 +113,7 @@ it('navigates to the create route with cloneFrom when cloning a rule', async () 
 
   renderRuleList();
 
-  await user.click(screen.getByRole('button', { name: 'Clonar' }));
+  await user.click(screen.getByRole('button', { name: 'Clonar · Rule A' }));
 
   expect(navigateMock).toHaveBeenCalledWith({
     to: '/features/$featureKey/rules/new',
@@ -146,7 +153,9 @@ it('renders the value returned by the rule when it matches', () => {
     }),
   );
 
-  expect(screen.getByText((_, node) => node?.textContent === 'fields.value: granted')).toBeInTheDocument();
+  expect(
+    screen.getByText((_, node) => node?.textContent === 'fields.value: granted'),
+  ).toBeInTheDocument();
 });
 
 it('disables the toggle while a rule mutation is pending', () => {
@@ -155,4 +164,49 @@ it('disables the toggle while a rule mutation is pending', () => {
   renderRuleList();
 
   expect(screen.getByRole('switch', { name: 'Activar o desactivar Rule A' })).toBeDisabled();
+});
+
+it('persists just the final drop and supports moving without a pointer', async () => {
+  const user = userEvent.setup();
+  const rules = [
+    createRule(),
+    createRule({ id: 'rule-2', name: 'Rule B', priority: 2 }),
+    createRule({ id: 'rule-3', name: 'Rule C', priority: 3 }),
+  ];
+  const { container } = render(
+    <RuleList
+      featureKey="feature-a"
+      featureUpdatedAt="2026-12-01T10:00:00.123456Z"
+      rules={rules}
+    />,
+    {
+      providerProps: { namespaces: ['rules', 'common'], useRealTranslations: true },
+    },
+  );
+  expect(screen.getByRole('button', { name: 'Editar regla · Rule B' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Eliminar regla · Rule C' })).toBeEnabled();
+  const rows = container.querySelectorAll('[draggable="true"]');
+  fireEvent.dragStart(rows[0]);
+  fireEvent.dragOver(rows[1]);
+  fireEvent.dragOver(rows[2]);
+  fireEvent.dragEnd(rows[0]);
+  expect(reorderMutate).not.toHaveBeenCalled();
+  fireEvent.dragStart(rows[0]);
+  fireEvent.dragOver(rows[1]);
+  fireEvent.dragOver(rows[2]);
+  fireEvent.drop(rows[2]);
+  fireEvent.dragEnd(rows[0]);
+  expect(reorderMutate).toHaveBeenCalledTimes(1);
+  expect(reorderMutate).toHaveBeenCalledWith(
+    { ruleIds: ['rule-2', 'rule-3', 'rule-1'], expectedUpdatedAt: '2026-12-01T10:00:00.123456Z' },
+    expect.any(Object),
+  );
+
+  const up = screen.getByRole('button', { name: 'Subir Rule B' });
+  up.focus();
+  await user.keyboard('{Enter}');
+  expect(reorderMutate).toHaveBeenLastCalledWith(
+    { ruleIds: ['rule-2', 'rule-1', 'rule-3'], expectedUpdatedAt: '2026-12-01T10:00:00.123456Z' },
+    expect.any(Object),
+  );
 });

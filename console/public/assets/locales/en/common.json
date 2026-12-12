@@ -16,7 +16,11 @@
     "audit": "Audit",
     "history": "History",
     "workspaces": "Workspaces",
-    "experiments": "Experiments"
+    "experiments": "Experiments",
+    "main": "Main",
+    "open": "Open menu",
+    "collapse": "Collapse menu",
+    "expand": "Expand menu"
   },
   "actions": {
     "create": "Create",
@@ -33,7 +37,13 @@
     "add": "Add",
     "remove": "Remove",
     "retry": "Retry",
-    "loading": "Loading..."
+    "loading": "Loading...",
+    "account": "My account",
+    "logout": "Sign out",
+    "clearFilters": "Clear filters",
+    "removeTag": "Remove tag {{name}}",
+    "editNamed": "Edit {{name}}",
+    "deleteNamed": "Delete {{name}}"
   },
   "status": {
     "enabled": "Enabled",
@@ -50,15 +60,34 @@
     "next": "Next"
   },
   "errors": {
+    "metricsUnavailable": "Metrics are temporarily unavailable.",
     "unknown": "An unexpected error occurred",
     "notFound": "Not found",
     "forbidden": "Forbidden",
     "unauthorized": "Session expired",
-    "validation": "Validation error"
+    "validation": "Validation error",
+    "editConflict": "Someone changed this record while you were editing it. Copy your changes and reopen it to see the latest version.",
+    "invalidDateRange": "Check the dates. The start date must be on or before the end date.",
+    "invalidExpression": "Check the expression syntax.",
+    "externalApiBindingMismatch": "Configure one binding per external API in the expression and remove unused ones.",
+    "externalApiInUse": "Some rules depend on this API. Update their bindings first.",
+    "missingRequiredParam": "Map all required external API parameters and variables.",
+    "invalidExternalAPIParam": "Check the external API parameters and failure mode.",
+    "externalApiNotFound": "External API not found in this workspace.",
+    "ruleExpressionBuilderIncompatible": "Use advanced mode to save this expression.",
+    "invalidRuleSourceBindings": "Use one lookup field per segment and check the rule's connections.",
+    "bodyTooLarge": "The request is too large. Reduce the size of the data and try again.",
+    "invalidContextId": "Check the identifiers. Use strings for long numeric IDs.",
+    "segmentRecordKeyInvalid": "Record keys must be strings or numbers. Enclose long keys in quotes.",
+    "featureKeyRequired": "Enter the feature key.",
+    "featuresRequired": "Provide at least one feature.",
+    "targetingKeyRequired": "Include a non-empty targetingKey string in the OFREP context."
   },
   "empty": {
     "title": "No data",
-    "description": "There is no data to display"
+    "description": "There is no data to display",
+    "noMatches": "No matches",
+    "hint": "Try a different search or change your filters."
   },
   "confirm": {
     "title": "Confirm action",
@@ -81,11 +110,30 @@
   "theme": {
     "light": "Light",
     "dark": "Dark",
-    "system": "System"
+    "system": "System",
+    "change": "Change theme"
   },
   "language": {
     "change": "Change language",
     "es": "Español",
     "en": "English"
+  },
+  "builder": {
+    "advancedTitle": "Advanced details",
+    "humanSummary": "Summary",
+    "generatedPayload": "Generated request"
+  },
+  "evaluationReasons": {
+    "matched_rule": "Matched rule",
+    "default_value": "Default value",
+    "feature_disabled": "Feature disabled",
+    "error": "Error",
+    "not_yet_active": "Not yet active",
+    "expired": "Expired",
+    "environment_mismatch": "Environment mismatch",
+    "trial_active": "Active trial",
+    "unauthorized": "Unauthorized",
+    "experiment": "Experiment",
+    "rollout_excluded": "Excluded from rollout"
   }
 }

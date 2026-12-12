@@ -12,7 +12,6 @@ import type { Feature } from '@/api/types';
 import { ScheduleDialog } from '@/components/schedules/schedule-dialog';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { PermissionButton } from '@/components/shared/permission-button';
-import { TagBadge } from '@/components/shared/tag-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useLocaleFormatters } from '@/hooks/use-locale-formatters';
@@ -32,18 +31,28 @@ function ScheduleInfo({ feature }: { feature: Feature }) {
   const hasEnvironments = feature.environments && feature.environments.length > 0;
 
   return (
-    <div className="text-muted-foreground mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+    <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       {hasSchedule ? (
         <>
-          {activeFromDisplay ? <span>{t('fields.activeFrom')}: {activeFromDisplay}</span> : null}
-          {activeUntilDisplay ? <span>{t('fields.activeUntil')}: {activeUntilDisplay}</span> : null}
+          {activeFromDisplay ? (
+            <span>
+              {t('fields.activeFrom')}: {activeFromDisplay}
+            </span>
+          ) : null}
+          {activeUntilDisplay ? (
+            <span>
+              {t('fields.activeUntil')}: {activeUntilDisplay}
+            </span>
+          ) : null}
         </>
       ) : (
         <span>{t('schedule.alwaysActive')}</span>
       )}
-      <span className="text-muted-foreground/50">|</span>
+      <span aria-hidden="true" className="text-muted-foreground/60">
+        ·
+      </span>
       {hasEnvironments ? (
-        <span className="flex items-center gap-1">
+        <span className="flex flex-wrap items-center gap-1">
           {t('fields.environments')}:
           {(feature.environments ?? []).map((env) => (
             <Badge key={env} variant="secondary" className="text-xs">
@@ -58,113 +67,53 @@ function ScheduleInfo({ feature }: { feature: Feature }) {
   );
 }
 
-function FeatureHeaderInfo({ feature }: { feature: Feature }) {
-  const { can } = usePermissions();
-
+function FeatureHeaderInfo({ feature }: FeatureDetailHeaderProps) {
+  const { t } = useTranslation('features');
   return (
-    <div>
-      <div className="flex items-center gap-3">
-        <h1 className="text-2xl font-bold">{feature.name}</h1>
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-content-strong text-2xl font-bold tracking-tight wrap-anywhere">
+          {feature.name}
+        </h1>
         <FeatureToggle featureKey={feature.key} enabled={feature.enabled} />
         <FeatureStatusBadge feature={feature} />
       </div>
-      <p className="text-muted-foreground font-mono text-sm">{feature.key}</p>
-      {feature.tags.length > 0 ? (
-        <div className="mt-1 flex flex-wrap gap-1">
-          {feature.tags.map((tag) => (
-            <TagBadge key={tag.key} tag={tag} size="sm" />
-          ))}
-        </div>
-      ) : null}
-      {feature.packs && feature.packs.length > 0 ? (
-        <div className="mt-1 flex flex-wrap items-center gap-1">
-          <Package className="text-muted-foreground h-3 w-3" />
-          {feature.packs.map((pack) => (
-            <Link key={pack.key} to="/settings/packs/$packKey" params={{ packKey: pack.key }}>
-              <Badge variant="outline" className="hover:bg-muted cursor-pointer text-xs">
-                {pack.name}
-              </Badge>
-            </Link>
-          ))}
-        </div>
-      ) : null}
-      <FeatureHeaderTabs featureKey={feature.key} showObservability={can('audit.read')} />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <code className="text-muted-foreground wrap-anywhere text-sm">{feature.key}</code>
+        <Badge variant="secondary">{t(`valueTypes.${feature.valueType}`)}</Badge>
+        {feature.packs?.map((pack) => (
+          <Link key={pack.key} to="/settings/packs/$packKey" params={{ packKey: pack.key }}>
+            <Badge variant="outline" className="hover:bg-muted gap-1">
+              <Package className="size-3" />
+              {pack.name}
+            </Badge>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }
 
-function FeatureHeaderTabs({
-  featureKey,
-  showObservability,
-}: {
-  featureKey: string;
-  showObservability: boolean;
-}) {
+function FeatureHeaderTabs({ featureKey }: { featureKey: string }) {
   const { t } = useTranslation('features');
-
+  const { can } = usePermissions();
+  const tab =
+    'border-b-2 border-transparent px-1 pb-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-primary';
   return (
-    <div className="mt-3 flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-4 border-b border-border sm:gap-6">
       <Link
         to="/features/$featureKey"
         params={{ featureKey }}
-        className="fe-tab-trigger rounded-full"
-        activeProps={{
-          className: 'fe-tab-trigger rounded-full bg-primary text-primary-foreground',
-          'aria-current': 'page',
-        }}
+        activeOptions={{ exact: true }}
+        className={tab}
       >
-        {t('detail.tabs.summary', { defaultValue: 'Resumen' })}
+        {t('detail.tabs.summary')}
       </Link>
-      {showObservability ? (
-        <Link
-          to="/features/$featureKey/observability"
-          params={{ featureKey }}
-          className="fe-tab-trigger rounded-full"
-          activeProps={{
-            className: 'fe-tab-trigger rounded-full bg-primary text-primary-foreground',
-            'aria-current': 'page',
-          }}
-        >
-          {t('detail.tabs.observability', { defaultValue: 'Observability' })}
+      {can('audit.read') && (
+        <Link to="/features/$featureKey/observability" params={{ featureKey }} className={tab}>
+          {t('detail.tabs.observability')}
         </Link>
-      ) : null}
-    </div>
-  );
-}
-
-function FeatureHeaderActions({
-  feature,
-  onDelete,
-  onEdit,
-  onSchedule,
-}: {
-  feature: Feature;
-  onDelete: () => void;
-  onEdit: () => void;
-  onSchedule: () => void;
-}) {
-  const { t } = useTranslation(['features', 'schedules']);
-
-  return (
-    <div className="flex items-center gap-2">
-      <Badge variant="secondary">{t(`valueTypes.${feature.valueType}`, { ns: 'features' })}</Badge>
-      <PermissionButton permission="features.write" variant="outline" size="sm" onClick={onSchedule}>
-        <Calendar className="mr-1 h-3 w-3" />
-        {t('scheduleChange', { ns: 'schedules' })}
-      </PermissionButton>
-      <PermissionButton permission="features.write" variant="outline" size="sm" onClick={onEdit}>
-        <Pencil className="mr-1 h-3 w-3" />
-        {t('editFeature', { ns: 'features' })}
-      </PermissionButton>
-      <PermissionButton
-        permission="features.write"
-        variant="outline"
-        size="sm"
-        className="text-destructive"
-        onClick={onDelete}
-      >
-        <Trash2 className="h-3 w-3" />
-      </PermissionButton>
+      )}
     </div>
   );
 }
@@ -188,24 +137,56 @@ export function FeatureDetailHeader({ feature }: FeatureDetailHeaderProps) {
 
   return (
     <>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate({ to: '/features' })}>
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <FeatureHeaderInfo feature={feature} />
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-ml-2 size-9 shrink-0"
+              aria-label={t('actions.back', { ns: 'common' })}
+              onClick={() => navigate({ to: '/features' })}
+            >
+              <ArrowLeft className="size-4" />
+            </Button>
+            <FeatureHeaderInfo feature={feature} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <PermissionButton
+              permission="features.write"
+              variant="outline"
+              size="sm"
+              onClick={() => setScheduleOpen(true)}
+            >
+              <Calendar />
+              {t('scheduleChange', { ns: 'schedules' })}
+            </PermissionButton>
+            <PermissionButton
+              permission="features.write"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                navigate({ to: '/features/$featureKey/edit', params: { featureKey: feature.key } })
+              }
+            >
+              <Pencil />
+              {t('actions.edit', { ns: 'common' })}
+            </PermissionButton>
+            <PermissionButton
+              permission="features.write"
+              variant="outline"
+              size="icon"
+              className="text-destructive size-9"
+              aria-label={t('delete.title')}
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 />
+            </PermissionButton>
+          </div>
         </div>
-        <FeatureHeaderActions
-          feature={feature}
-          onDelete={() => setDeleteOpen(true)}
-          onEdit={() =>
-            navigate({ to: '/features/$featureKey/edit', params: { featureKey: feature.key } })
-          }
-          onSchedule={() => setScheduleOpen(true)}
-        />
+        <ScheduleInfo feature={feature} />
+        <FeatureHeaderTabs featureKey={feature.key} />
       </div>
-
-      <ScheduleInfo feature={feature} />
 
       <ConfirmDialog
         open={deleteOpen}

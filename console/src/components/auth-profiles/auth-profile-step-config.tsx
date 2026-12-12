@@ -1,7 +1,8 @@
-import type { DraftState } from './auth-profile-builder-utils';
 import { APIKeyEditor } from './auth-profile-api-key-editor';
 import { CustomEditor } from './auth-profile-custom-editor';
 import { OIDCEditor } from './auth-profile-oidc-editor';
+
+import type { DraftState } from './auth-profile-builder-utils';
 
 interface StepConfigProps {
   draft: DraftState;

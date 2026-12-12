@@ -62,9 +62,9 @@ describe('AuthProfileBuilder i18n', () => {
     });
 
     // Step 1: Profile — title, type cards
-    expect(screen.getByText('Crear auth profile')).toBeInTheDocument();
+    expect(screen.getByText('Crear perfil de autenticación')).toBeInTheDocument();
     expect(screen.getByText('Qué necesitas hacer')).toBeInTheDocument();
-    expect(screen.getAllByText('API key o secreto fijo').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Clave de API o secreto fijo').length).toBeGreaterThan(0);
 
     // Step 2: Config — navigate to config step, verify api_key editor
     await user.click(screen.getByRole('button', { name: /Configuración/ }));
@@ -72,11 +72,11 @@ describe('AuthProfileBuilder i18n', () => {
 
     // Switch to Custom type: go back to profile step, select custom
     await user.click(screen.getByRole('button', { name: /Perfil/ }));
-    await user.click(screen.getByRole('button', { name: /^Custom / }));
+    await user.click(screen.getByRole('button', { name: /^Personalizado / }));
 
     // Step 2: Config — verify custom editor
     await user.click(screen.getByRole('button', { name: /Configuración/ }));
-    expect(screen.getByText('Mapeo del request')).toBeInTheDocument();
+    expect(screen.getByText('Mapeo de la solicitud')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Agregar mapeo' })).toBeInTheDocument();
 
     // Step 3: Validation — verify success rule

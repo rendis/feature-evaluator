@@ -1,6 +1,6 @@
 {
   "title": "Experimentos",
-  "description": "Gestiona pruebas A/B y experimentos",
+  "description": "Configura y analiza pruebas A/B.",
   "create": "Crear experimento",
   "featureKey": "Feature",
   "variantsCount": "variantes",
@@ -9,42 +9,58 @@
   "completedAt": "Completado",
   "status": {
     "draft": "Borrador",
-    "running": "En ejecucion",
+    "running": "En ejecución",
     "paused": "Pausado",
     "completed": "Completado"
   },
   "empty": {
     "title": "Sin experimentos",
-    "description": "Crea un experimento para comenzar con pruebas A/B"
+    "description": "Crea un experimento para empezar a realizar pruebas A/B."
   },
   "form": {
+    "draftStatusChanged": "El experimento cambió de estado durante la edición. Tu borrador sigue aquí, pero ya no se puede guardar.",
     "createTitle": "Crear experimento",
     "createDescription": "Configura un nuevo experimento A/B",
     "editTitle": "Editar experimento",
     "name": "Nombre",
-    "description": "Descripcion",
+    "description": "Descripción",
     "featureKey": "Feature",
-    "selectFeature": "Seleccionar feature",
+    "selectFeature": "Selecciona una feature",
     "variants": "Variantes",
     "addVariant": "Agregar variante",
     "variantKey": "Clave",
     "variantValue": "Valor",
+    "invalidValue": "Ingresa un valor del tipo de la feature en «{{key}}».",
     "weight": "Peso",
-    "metrics": "Metricas",
-    "addMetric": "Agregar metrica",
-    "noMetrics": "Sin metricas definidas",
+    "metrics": "Métricas",
+    "addMetric": "Agregar métrica",
+    "noMetrics": "Sin métricas definidas",
     "metricKey": "Clave",
     "metricName": "Nombre",
     "create": "Crear",
     "save": "Guardar",
     "success": "Experimento guardado",
-    "error": "Error al guardar experimento"
+    "error": "No se pudo guardar el experimento",
+    "draftDetails": "Datos del borrador",
+    "noFeatures": "No hay features disponibles",
+    "noFeaturesDescription": "Crea una feature antes de configurar un experimento.",
+    "nameRequired": "Ingresa un nombre para el experimento.",
+    "variantKeysRequired": "Ingresa una clave para cada variante. Se necesitan al menos dos variantes.",
+    "duplicateVariants": "Cada variante debe tener una clave distinta.",
+    "invalidWeight": "Ingresa un peso entero entre 0 y 100 para cada variante.",
+    "weightSum": "Los pesos de las variantes deben sumar 100 %.",
+    "weightTotal": "Peso total: {{total}} de 100 %",
+    "metricFieldsRequired": "Ingresa una clave y un nombre para cada métrica.",
+    "duplicateMetrics": "Cada métrica debe tener una clave distinta.",
+    "removeVariant": "Eliminar variante {{number}}",
+    "removeMetric": "Eliminar métrica {{number}}"
   },
   "cache": {
     "lookup": {
-      "enabled": "Cache de lookup",
-      "help": "Cachea la resolucion del experimento activo para este feature.",
-      "ttl": "TTL de cache"
+      "enabled": "Caché del experimento activo",
+      "help": "Guarda en caché la búsqueda del experimento activo de esta feature.",
+      "ttl": "TTL de caché (s)",
+      "invalidTTL": "Ingresa una duración entera entre 30 y 3600 segundos."
     }
   },
   "actions": {
@@ -52,7 +68,7 @@
     "pause": "Pausar",
     "complete": "Completar",
     "declareWinner": "Declarar ganador",
-    "declareWinnerConfirm": "Estas seguro que deseas declarar \"{{variant}}\" como ganador?",
+    "declareWinnerConfirm": "¿Quieres aplicar el valor de «{{variant}}» como valor por defecto de la feature?",
     "started": "Experimento iniciado",
     "startSuccess": "Experimento iniciado",
     "startError": "Error al iniciar experimento",
@@ -63,39 +79,61 @@
     "completeSuccess": "Experimento completado",
     "completeError": "Error al completar experimento",
     "winnerDeclared": "Ganador declarado",
-    "declareWinnerSuccess": "Ganador declarado exitosamente",
+    "declareWinnerSuccess": "Se declaró la variante ganadora",
     "winnerError": "Error al declarar ganador",
-    "declareWinnerError": "Error al declarar ganador"
+    "declareWinnerError": "Error al declarar ganador",
+    "resume": "Reanudar",
+    "startRequiresSave": "Guarda los cambios del borrador para iniciar el experimento."
   },
   "results": {
     "title": "Resultados",
     "totalExposures": "Exposiciones totales",
     "totalConversions": "Conversiones totales",
-    "significant": "Significativo",
+    "significant": "Diferencia estadísticamente significativa",
     "variant": "Variante",
     "exposures": "Exposiciones",
     "conversions": "Conversiones",
-    "conversionRate": "Tasa de conversion",
-    "confidence": "Intervalo de confianza"
+    "conversionRate": "Tasa de conversión",
+    "confidence": "Intervalo de confianza (95 %)",
+    "metric": "Métrica de conversión: {{name}} ({{key}})",
+    "noMetric": "Este experimento solo registra exposiciones.",
+    "noExposures": "Aún no hay exposiciones registradas.",
+    "loading": "Cargando resultados",
+    "error": "No se pudieron cargar los resultados."
   },
   "confirm": {
     "start": {
       "title": "Iniciar experimento",
-      "description": "Esta seguro que desea iniciar este experimento?"
+      "description": "¿Quieres iniciar este experimento?"
+    },
+    "resume": {
+      "title": "Reanudar experimento",
+      "description": "¿Quieres reanudar este experimento?"
     },
     "pause": {
       "title": "Pausar experimento",
-      "description": "Esta seguro que desea pausar este experimento?"
+      "description": "¿Quieres pausar este experimento?"
     },
     "complete": {
       "title": "Completar experimento",
-      "description": "Esta seguro que desea completar este experimento? No se podra reanudar."
+      "description": "¿Quieres completar este experimento? Una vez completado, no podrás reanudarlo."
     },
     "declareWinner": {
       "title": "Declarar ganador",
-      "description": "Seleccione la variante ganadora. Esta accion no se puede deshacer.",
+      "description": "Selecciona la variante ganadora. Esta acción no se puede deshacer.",
       "selectVariant": "Variante ganadora",
       "selectPlaceholder": "Seleccionar variante"
     }
+  },
+  "variantCount_one": "{{count}} variante",
+  "variantCount_other": "{{count}} variantes",
+  "apiErrors": {
+    "experimentConflict": "El experimento cambió desde que lo abriste. Copia tus cambios y vuelve a abrirlo para revisar la versión actual.",
+    "experimentAlreadyRunning": "Esta feature ya tiene otro experimento en ejecución.",
+    "experimentInvalidTransition": "El estado actual del experimento no permite esta acción.",
+    "experimentNotDraft": "Solo se pueden editar los experimentos en borrador.",
+    "experimentNotCompleted": "Completa el experimento antes de elegir una variante ganadora.",
+    "experimentVariantNotFound": "La variante seleccionada no está disponible.",
+    "invalidValueType": "Un valor de variante no coincide con el tipo de la feature."
   }
 }

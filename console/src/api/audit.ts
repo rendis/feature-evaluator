@@ -1,4 +1,5 @@
 import { api } from './client';
+import { buildActivityQuery } from './query-string';
 
 import type { AuditError, PaginatedResponse } from './types';
 
@@ -14,16 +15,7 @@ export interface ListAuditErrorsParams {
   to?: string;
 }
 
-function buildQuery(params: object): string {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== '') p.set(k, String(v));
-  }
-  const qs = p.toString();
-  return qs ? `?${qs}` : '';
-}
-
 export const auditApi = {
-  errors: (params: ListAuditErrorsParams = {}) =>
-    api.get<PaginatedResponse<AuditError>>(`${BASE}${buildQuery(params)}`),
+  errors: (params: ListAuditErrorsParams = {}, signal?: AbortSignal) =>
+    api.get<PaginatedResponse<AuditError>>(`${BASE}${buildActivityQuery(params)}`, signal),
 };

@@ -8,21 +8,30 @@ import { ApiKeyCreatedDialog } from '@/components/settings/api-key-created-dialo
 import { ApiKeyForm } from '@/components/settings/api-key-form';
 import { ApiKeyTable } from '@/components/settings/api-key-table';
 import { EmptyState } from '@/components/shared/empty-state';
-import { ApiErrorState } from '@/components/shared/error-state';
+import { ApiErrorState, ErrorState } from '@/components/shared/error-state';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PageHeader } from '@/components/shared/page-header';
 import { PermissionButton } from '@/components/shared/permission-button';
+import { usePermissions } from '@/hooks/use-permissions';
 import { apiKeyQueries } from '@/queries/api-key-queries';
 
 export const Route = createFileRoute('/_authenticated/settings/api-keys')({
   component: ApiKeysPage,
   pendingComponent: () => <LoadingSkeleton rows={5} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function ApiKeysPage() {
+  const { can } = usePermissions();
+  const { t } = useTranslation('common');
+  return can('members.manage') ? (
+    <ApiKeyManagement />
+  ) : (
+    <ErrorState message={t('errors.forbidden')} />
+  );
+}
+
+function ApiKeyManagement() {
   const { t } = useTranslation('settings');
   const [formOpen, setFormOpen] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -42,15 +51,12 @@ function ApiKeysPage() {
       />
 
       {apiKeys.length === 0 ? (
-        <EmptyState
-          title={t('apiKeys.empty.title')}
-          description={t('apiKeys.empty.description')}
-        />
+        <EmptyState title={t('apiKeys.empty.title')} description={t('apiKeys.empty.description')} />
       ) : (
         <ApiKeyTable apiKeys={apiKeys} />
       )}
 
-      <ApiKeyForm open={formOpen} onOpenChange={setFormOpen} onCreated={setCreatedKey} />
+      {formOpen ? <ApiKeyForm open onOpenChange={setFormOpen} onCreated={setCreatedKey} /> : null}
 
       {createdKey ? (
         <ApiKeyCreatedDialog

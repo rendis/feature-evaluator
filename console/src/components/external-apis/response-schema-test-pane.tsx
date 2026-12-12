@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   formatExternalApiPreview,
   getExternalApiTestResponseBody,
-  isExternalApiSchemaUsableBody,
+  canUseSchemaTestResponse,
 } from './external-api-test-utils';
 
 import type {
@@ -42,83 +42,17 @@ export function ResponseSchemaTestPane({
   const responseText = getResponseText(detailsRecord, responseBody);
   const responseHeaders = getStringRecord(getObjectField(detailsRecord, 'responseHeaders'));
   const httpStatus = testResult?.httpStatus;
-  const canUseResponseAsSchema =
-    typeof httpStatus === 'number' &&
-    httpStatus < 300 &&
-    isExternalApiSchemaUsableBody(responseBody);
+  const canUseResponseAsSchema = canUseSchemaTestResponse(testResult);
 
   return (
     <div className="grid h-full min-h-0 gap-6 xl:grid-cols-12">
-      <div className="flex min-h-0 flex-col xl:col-span-4 xl:border-r xl:border-border-strong xl:pr-6">
-        <h3 className="text-content-body mb-4 border-b border-border pb-2 text-sm font-medium">
-          {t('sections.testInputs')}
-        </h3>
-
-        <div className="flex-1 overflow-y-auto pr-2">
-          {inputs.length === 0 ? (
-            <p className="text-content-subtle text-sm italic">{t('empty.params')}</p>
-          ) : (
-            <div className="space-y-4">
-              {inputs.map((param) => (
-                <div key={param.name}>
-                  <label
-                    htmlFor={`response-schema-test-input-${param.name}`}
-                    className="text-content-muted mb-1 block text-xs"
-                  >
-                    {param.name} <span className="text-content-subtle">({param.type})</span>
-                    {param.required ? <span className="text-destructive ml-1">*</span> : null}
-                  </label>
-
-                  {param.type === 'bool' ? (
-                    <select
-                      id={`response-schema-test-input-${param.name}`}
-                      value={paramInputValues[param.name] ?? ''}
-                      onChange={(event) =>
-                        onParamInputValuesChange((current) => ({
-                          ...current,
-                          [param.name]: event.target.value,
-                        }))
-                      }
-                      className="fe-editor w-full px-3 py-2 pr-10 text-sm focus:border-ring focus:outline-none"
-                    >
-                      <option value="">-</option>
-                      <option value="true">true</option>
-                      <option value="false">false</option>
-                    </select>
-                  ) : (
-                    <input
-                      id={`response-schema-test-input-${param.name}`}
-                      type={param.type === 'number' ? 'number' : 'text'}
-                      value={paramInputValues[param.name] ?? ''}
-                      onChange={(event) =>
-                        onParamInputValuesChange((current) => ({
-                          ...current,
-                          [param.name]: event.target.value,
-                        }))
-                      }
-                      className="fe-editor w-full px-3 py-2 text-sm focus:border-ring focus:outline-none"
-                      placeholder={t('placeholders.paramValueFor', { name: `{{${param.name}}}` })}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="mt-4 border-t border-border-strong pt-4">
-          <button
-            type="button"
-            onClick={onRunTest}
-            disabled={isTesting}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary py-2 font-medium text-primary-foreground transition-colors hover:bg-primary/92 disabled:opacity-50"
-          >
-            <Play className="h-4 w-4" />
-            {isTesting ? t('actions.testing') : t('actions.test')}
-          </button>
-        </div>
-      </div>
-
+      <SchemaTestInputs
+        inputs={inputs}
+        paramInputValues={paramInputValues}
+        onParamInputValuesChange={onParamInputValuesChange}
+        isTesting={isTesting}
+        onRunTest={onRunTest}
+      />
       <div className="flex min-h-0 flex-col xl:col-span-8">
         <div className="mb-2 flex items-center justify-between">
           <span className="text-content-body text-sm font-medium">
@@ -205,7 +139,7 @@ function TrafficSection({
     >
       <div className="fe-traffic-header">
         <span className="fe-traffic-title">{title}</span>
-        {!request && statusBadge ? (
+        {statusBadge ? (
           <span
             className={`rounded px-2 py-0.5 text-[10px] font-bold ${
               statusOk
@@ -333,4 +267,88 @@ function getStringRecord(value: Record<string, unknown> | undefined): Record<str
 
 function formatPreview(value: unknown): string {
   return formatExternalApiPreview(value);
+}
+
+function SchemaTestInputs({
+  inputs,
+  paramInputValues,
+  onParamInputValuesChange,
+  isTesting,
+  onRunTest,
+}: Pick<
+  ResponseSchemaTestPaneProps,
+  'inputs' | 'paramInputValues' | 'onParamInputValuesChange' | 'isTesting' | 'onRunTest'
+>) {
+  const { t } = useTranslation('external-apis');
+  return (
+    <div className="flex min-h-0 flex-col xl:col-span-4 xl:border-r xl:border-border-strong xl:pr-6">
+      <h3 className="text-content-body mb-4 border-b border-border pb-2 text-sm font-medium">
+        {t('sections.testInputs')}
+      </h3>
+
+      <div className="flex-1 overflow-y-auto pr-2">
+        {inputs.length === 0 ? (
+          <p className="text-content-subtle text-sm italic">{t('empty.params')}</p>
+        ) : (
+          <div className="space-y-4">
+            {inputs.map((param) => (
+              <div key={param.name}>
+                <label
+                  htmlFor={`response-schema-test-input-${param.name}`}
+                  className="text-content-muted mb-1 block text-xs"
+                >
+                  {param.name} <span className="text-content-subtle">({param.type})</span>
+                  {param.required ? <span className="text-destructive ml-1">*</span> : null}
+                </label>
+
+                {param.type === 'bool' ? (
+                  <select
+                    id={`response-schema-test-input-${param.name}`}
+                    value={paramInputValues[param.name] ?? ''}
+                    onChange={(event) =>
+                      onParamInputValuesChange((current) => ({
+                        ...current,
+                        [param.name]: event.target.value,
+                      }))
+                    }
+                    className="fe-editor w-full px-3 py-2 pr-10 text-sm focus:border-ring focus:outline-none"
+                  >
+                    <option value="">-</option>
+                    <option value="true">true</option>
+                    <option value="false">false</option>
+                  </select>
+                ) : (
+                  <input
+                    id={`response-schema-test-input-${param.name}`}
+                    type={param.type === 'number' ? 'number' : 'text'}
+                    value={paramInputValues[param.name] ?? ''}
+                    onChange={(event) =>
+                      onParamInputValuesChange((current) => ({
+                        ...current,
+                        [param.name]: event.target.value,
+                      }))
+                    }
+                    className="fe-editor w-full px-3 py-2 text-sm focus:border-ring focus:outline-none"
+                    placeholder={t('placeholders.paramValueFor', { name: `{{${param.name}}}` })}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4 border-t border-border-strong pt-4">
+        <button
+          type="button"
+          onClick={onRunTest}
+          disabled={isTesting}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary py-2 font-medium text-primary-foreground transition-colors hover:bg-primary/92 disabled:opacity-50"
+        >
+          <Play className="h-4 w-4" />
+          {isTesting ? t('actions.testing') : t('actions.test')}
+        </button>
+      </div>
+    </div>
+  );
 }

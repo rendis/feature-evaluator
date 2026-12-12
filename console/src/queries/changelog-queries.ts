@@ -9,11 +9,15 @@ export const changelogQueries = {
   list: (params: ListChangelogParams = {}) =>
     queryOptions({
       queryKey: [...changelogQueries.all(), 'list', params],
-      queryFn: () => changelogApi.list(params),
+      queryFn: ({ signal }) => changelogApi.list(params, signal),
     }),
-  byEntity: (entityType: string, entityKey: string, params: Omit<ListChangelogParams, 'entityType' | 'entityKey'> = {}) =>
+  byEntity: (
+    entityType: string,
+    entityKey: string,
+    params: Omit<ListChangelogParams, 'entityType' | 'entityKey'> = {},
+  ) =>
     queryOptions({
       queryKey: [...changelogQueries.all(), 'entity', entityType, entityKey, params],
-      queryFn: () => changelogApi.listByEntity(entityType, entityKey, params),
+      queryFn: ({ signal }) => changelogApi.listByEntity(entityType, entityKey, params, signal),
     }),
 };

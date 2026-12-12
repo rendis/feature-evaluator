@@ -1,20 +1,32 @@
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { Archive, Building2, Plus, RotateCcw } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Archive, Building2, Pencil, Plus, RotateCcw } from 'lucide-react';
+import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { Workspace } from '@/api/workspaces';
 
-import { ConfirmDialog } from '@/components/shared/confirm-dialog';
+import { chooseActiveWorkspace } from '@/api/workspaces';
 import { EmptyState } from '@/components/shared/empty-state';
 import { ApiErrorState } from '@/components/shared/error-state';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PageHeader } from '@/components/shared/page-header';
-import { PermissionButton } from '@/components/shared/permission-button';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
-import { WorkspaceFormDialog } from '@/components/workspaces/workspace-form-dialog';
+import { Button } from '@/components/ui/button';
+import { WorkspaceFormButton } from '@/components/workspaces/workspace-form-dialog';
+import { usePermissions } from '@/hooks/use-permissions';
 import { useArchiveWorkspace, useRestoreWorkspace } from '@/mutations/workspace-mutations';
 import { workspaceQueries } from '@/queries/workspace-queries';
 import { useWorkspaceStore } from '@/stores/workspace-store';
@@ -22,39 +34,32 @@ import { useWorkspaceStore } from '@/stores/workspace-store';
 export const Route = createFileRoute('/_authenticated/settings/workspaces')({
   component: WorkspacesPage,
   pendingComponent: () => <LoadingSkeleton rows={5} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function WorkspaceCard({
-  children,
+  workspace,
   current,
-  description,
-  name,
-  keyValue,
-  muted = false,
+  children,
 }: {
-  children: ReactNode;
+  workspace: Workspace;
   current?: boolean;
-  description?: string;
-  keyValue: string;
-  muted?: boolean;
-  name: string;
+  children: ReactNode;
 }) {
   const { t } = useTranslation('workspaces');
-
   return (
-    <div className={`flex items-center justify-between rounded-md border p-4 ${muted ? 'opacity-80' : ''}`}>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="font-medium">{name}</span>
-          <Badge variant="outline" className="font-mono text-xs">
-            {keyValue}
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border p-4">
+      <div className="min-w-0 flex-1 basis-64 wrap-anywhere">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 font-medium">{workspace.name}</span>
+          <Badge variant="outline" className="min-w-0 font-mono text-xs">
+            {workspace.key}
           </Badge>
-          {current ? <Badge variant="success">{t('current')}</Badge> : null}
+          {current && <Badge variant="success">{t('current')}</Badge>}
         </div>
-        {description ? <p className="text-muted-foreground mt-1 text-sm">{description}</p> : null}
+        {workspace.description && (
+          <p className="text-muted-foreground mt-1 text-sm">{workspace.description}</p>
+        )}
       </div>
       {children}
     </div>
@@ -62,177 +67,106 @@ function WorkspaceCard({
 }
 
 function WorkspaceSection({
-  emptyDescription,
-  emptyTitle,
-  title,
-  workspaces,
+  archived = false,
+  children,
 }: {
-  emptyDescription: string;
-  emptyTitle: string;
-  title: string;
-  workspaces: ReactNode;
+  archived?: boolean;
+  children: ReactNode[];
 }) {
+  const { t } = useTranslation('workspaces');
   return (
-    <section className="space-y-2">
-      <div>
-        <h2 className="text-lg font-semibold">{title}</h2>
-      </div>
-      {workspaces}
-      {workspaces ? null : <EmptyState title={emptyTitle} description={emptyDescription} />}
+    <section className="min-w-0 space-y-2">
+      <h2 className="text-lg font-semibold">
+        {t(archived ? 'sections.archived' : 'sections.active')}
+      </h2>
+      {children.length ? (
+        children
+      ) : (
+        <EmptyState
+          title={t(archived ? 'empty.archivedTitle' : 'empty.activeTitle')}
+          description={t(archived ? 'empty.archivedDescription' : 'empty.activeDescription')}
+        />
+      )}
     </section>
   );
 }
 
-function ActiveWorkspacesSection({
-  currentKey,
-  onArchive,
-  workspaces,
+function WorkspaceActions({
+  workspace,
+  pending,
+  archive,
 }: {
-  currentKey: string;
-  onArchive: (workspace: Workspace) => void;
-  workspaces: Workspace[];
+  workspace: Workspace;
+  pending: boolean;
+  archive: (key: string) => void;
 }) {
   const { t } = useTranslation('workspaces');
-  const cards =
-    workspaces.length > 0
-      ? workspaces.map((workspace) => (
-          <WorkspaceCard
-            key={workspace.key}
-            current={workspace.key === currentKey}
-            description={workspace.description}
-            keyValue={workspace.key}
-            name={workspace.name}
+  const target = { name: workspace.name, key: workspace.key };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <WorkspaceFormButton workspace={workspace}>
+        <Button variant="outline" size="sm" aria-label={t('edit.label', target)} disabled={pending}>
+          <Pencil className="size-4" />
+          {t('edit.action')}
+        </Button>
+      </WorkspaceFormButton>
+      <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-destructive"
+            aria-label={t('archive.label', target)}
+            disabled={pending}
           >
-            <PermissionButton
-              permission="workspace.delete"
-              variant="ghost"
-              size="icon"
-              className="text-destructive"
-              onClick={() => onArchive(workspace)}
+            <Archive className="size-4" />
+            {t('archive.action')}
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('archive.title')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('archive.description', target)}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('actions.cancel', { ns: 'common' })}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={pending}
+              onClick={() => archive(workspace.key)}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              <Archive className="h-4 w-4" />
-            </PermissionButton>
-          </WorkspaceCard>
-        ))
-      : null;
-
-  return (
-    <WorkspaceSection
-      emptyDescription={t('empty.activeDescription')}
-      emptyTitle={t('empty.activeTitle')}
-      title={t('sections.active')}
-      workspaces={cards}
-    />
+              {t('archive.action')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   );
 }
 
-function ArchivedWorkspacesSection({
-  onRestore,
-  restorePending,
-  workspaces,
-}: {
-  onRestore: (key: string) => void;
-  restorePending: boolean;
-  workspaces: Workspace[];
-}) {
+function useWorkspaceActions(workspaces: Workspace[], currentKey: string) {
   const { t } = useTranslation('workspaces');
-  const cards =
-    workspaces.length > 0
-      ? workspaces.map((workspace) => (
-          <WorkspaceCard
-            key={workspace.key}
-            description={workspace.description}
-            keyValue={workspace.key}
-            muted
-            name={workspace.name}
-          >
-            <PermissionButton
-              permission="workspace.delete"
-              variant="outline"
-              size="sm"
-              onClick={() => onRestore(workspace.key)}
-              disabled={restorePending}
-            >
-              <RotateCcw className="mr-2 h-4 w-4" />
-              {t('restore.action')}
-            </PermissionButton>
-          </WorkspaceCard>
-        ))
-      : null;
-
-  return (
-    <WorkspaceSection
-      emptyDescription={t('empty.archivedDescription')}
-      emptyTitle={t('empty.archivedTitle')}
-      title={t('sections.archived')}
-      workspaces={cards}
-    />
-  );
-}
-
-function WorkspaceDialogs({
-  archivePending,
-  archiveTarget,
-  formOpen,
-  onArchiveOpenChange,
-  onConfirmArchive,
-  onFormOpenChange,
-}: {
-  archivePending: boolean;
-  archiveTarget: Workspace | null;
-  formOpen: boolean;
-  onArchiveOpenChange: (open: boolean) => void;
-  onConfirmArchive: () => void;
-  onFormOpenChange: (open: boolean) => void;
-}) {
-  const { t } = useTranslation('workspaces');
-
-  return (
-    <>
-      <WorkspaceFormDialog open={formOpen} onOpenChange={onFormOpenChange} />
-      <ConfirmDialog
-        open={!!archiveTarget}
-        onOpenChange={onArchiveOpenChange}
-        title={t('archive.title')}
-        description={t('archive.description', { name: archiveTarget?.name })}
-        variant="destructive"
-        onConfirm={onConfirmArchive}
-        loading={archivePending}
-      />
-    </>
-  );
-}
-
-function WorkspacesPage() {
-  const { t } = useTranslation('workspaces');
-  const [formOpen, setFormOpen] = useState(false);
-  const [archiveTarget, setArchiveTarget] = useState<Workspace | null>(null);
-  const { data: workspaces } = useSuspenseQuery(workspaceQueries.list({ includeArchived: true }));
   const archiveWorkspace = useArchiveWorkspace();
   const restoreWorkspace = useRestoreWorkspace();
-  const currentKey = useWorkspaceStore((s) => s.workspaceKey);
   const setWorkspace = useWorkspaceStore((s) => s.setWorkspace);
-  const activeWorkspaces = workspaces.filter((workspace) => !workspace.archivedAt);
-  const archivedWorkspaces = workspaces.filter((workspace) => !!workspace.archivedAt);
+  const pending = archiveWorkspace.isPending || restoreWorkspace.isPending;
 
-  const handleArchive = () => {
-    if (!archiveTarget) return;
-    archiveWorkspace.mutate(archiveTarget.key, {
+  const archive = (key: string) => {
+    if (pending) return;
+    archiveWorkspace.mutate(key, {
       onSuccess: () => {
         toast.success(t('archive.success'));
-        if (archiveTarget.key === currentKey) {
-          const remaining = activeWorkspaces.filter(
-            (workspace) => workspace.key !== archiveTarget.key,
-          );
-          setWorkspace(remaining[0]?.key ?? '');
+        if (key === currentKey) {
+          const remaining = workspaces.filter((workspace) => workspace.key !== key);
+          setWorkspace(chooseActiveWorkspace(remaining, '')?.key ?? '');
         }
-        setArchiveTarget(null);
       },
       onError: () => toast.error(t('archive.error')),
     });
   };
 
-  const handleRestore = (key: string) => {
+  const restore = (key: string) => {
+    if (pending) return;
     restoreWorkspace.mutate(key, {
       onSuccess: () => {
         setWorkspace(key);
@@ -242,48 +176,78 @@ function WorkspacesPage() {
     });
   };
 
+  return { archive, restore, pending };
+}
+
+function WorkspacesPage() {
+  const { t } = useTranslation('workspaces');
+  const { can } = usePermissions();
+  const currentIsOwner = can('ownership.transfer');
+  const currentKey = useWorkspaceStore((s) => s.workspaceKey);
+  const {
+    data: { data: workspaces },
+  } = useSuspenseQuery(workspaceQueries.access());
+  const { archive, restore, pending } = useWorkspaceActions(workspaces, currentKey);
+  const active = workspaces.filter((workspace) => !workspace.archivedAt);
+  const archived = workspaces.filter((workspace) => workspace.archivedAt);
+
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <PageHeader
         title={t('title')}
         description={t('description')}
         actions={
-          <PermissionButton permission="settings.manage" onClick={() => setFormOpen(true)}>
-            <Plus className="mr-2 h-4 w-4" />
-            {t('create')}
-          </PermissionButton>
+          currentIsOwner && (
+            <WorkspaceFormButton>
+              <Button disabled={pending}>
+                <Plus className="size-4" />
+                {t('create')}
+              </Button>
+            </WorkspaceFormButton>
+          )
         }
       />
-
       {workspaces.length === 0 ? (
         <EmptyState
-          icon={<Building2 className="h-10 w-10" />}
+          icon={<Building2 className="size-10" />}
           title={t('empty.title')}
           description={t('empty.description')}
         />
       ) : (
-        <div className="space-y-6">
-          <ActiveWorkspacesSection
-            currentKey={currentKey}
-            onArchive={setArchiveTarget}
-            workspaces={activeWorkspaces}
-          />
-          <ArchivedWorkspacesSection
-            onRestore={handleRestore}
-            restorePending={restoreWorkspace.isPending}
-            workspaces={archivedWorkspaces}
-          />
-        </div>
+        <>
+          <WorkspaceSection>
+            {active.map((workspace) => {
+              const current = workspace.key === currentKey;
+              const owner = current ? currentIsOwner : workspace.membershipRole === 'owner';
+              return (
+                <WorkspaceCard key={workspace.key} current={current} workspace={workspace}>
+                  {owner && (
+                    <WorkspaceActions workspace={workspace} archive={archive} pending={pending} />
+                  )}
+                </WorkspaceCard>
+              );
+            })}
+          </WorkspaceSection>
+          <WorkspaceSection archived>
+            {archived.map((workspace) => (
+              <WorkspaceCard key={workspace.key} workspace={workspace}>
+                {(workspace.membershipRole === 'owner' || workspace.bootstrapAvailable) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={pending}
+                    aria-label={t('restore.label', { name: workspace.name, key: workspace.key })}
+                    onClick={() => restore(workspace.key)}
+                  >
+                    <RotateCcw className="size-4" />
+                    {t('restore.action')}
+                  </Button>
+                )}
+              </WorkspaceCard>
+            ))}
+          </WorkspaceSection>
+        </>
       )}
-
-      <WorkspaceDialogs
-        archivePending={archiveWorkspace.isPending}
-        archiveTarget={archiveTarget}
-        formOpen={formOpen}
-        onArchiveOpenChange={(open) => !open && setArchiveTarget(null)}
-        onConfirmArchive={handleArchive}
-        onFormOpenChange={setFormOpen}
-      />
     </div>
   );
 }

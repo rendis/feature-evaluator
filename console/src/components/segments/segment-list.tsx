@@ -33,7 +33,7 @@ function SegmentCard({ segment }: { segment: Segment }) {
     <Link
       to="/segments/$segmentKey"
       params={{ segmentKey: segment.key }}
-      className="block rounded-md border p-4 transition-colors hover:bg-muted/50"
+      className="block break-words rounded-md border p-4 transition-colors hover:bg-muted/50"
     >
       <p className="font-medium">{segment.name}</p>
       <p className="text-muted-foreground font-mono text-xs">{segment.key}</p>
@@ -56,7 +56,7 @@ function SegmentDesktopTable({ segments }: { segments: Segment[] }) {
   const { t } = useTranslation('segments');
   const { formatDate } = useLocaleFormatters();
   return (
-    <div className="rounded-md border">
+    <div className="max-w-full overflow-x-auto rounded-md border">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/50">

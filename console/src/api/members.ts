@@ -5,11 +5,12 @@ import type { CreateMemberRequest, Member, UpdateMemberRoleRequest } from './typ
 const BASE = '/admin/members';
 
 export const membersApi = {
-  list: () => api.get<{ data: Member[] }>(BASE).then((r) => r.data),
+  list: (signal?: AbortSignal) => api.get<{ data: Member[] }>(BASE, signal).then((r) => r.data),
   create: (data: CreateMemberRequest) => api.post<Member>(BASE, data),
   updateRole: (id: string, data: UpdateMemberRoleRequest) =>
-    api.put<Member>(`${BASE}/${id}/role`, data),
-  remove: (id: string) => api.delete<undefined>(`${BASE}/${id}`),
-  transferOwnership: (id: string) => api.post<undefined>(`${BASE}/${id}/transfer-ownership`),
-  me: () => api.get<Member>(`${BASE}/me`),
+    api.put<{ message: string }>(`${BASE}/${id}/role`, data),
+  remove: (id: string) => api.delete<{ message: string }>(`${BASE}/${id}`),
+  transferOwnership: (id: string, toMemberId: string) =>
+    api.post<{ message: string }>(`${BASE}/${id}/transfer-ownership`, { toMemberId }),
+  me: (signal?: AbortSignal) => api.get<Member>(`${BASE}/me`, signal),
 };

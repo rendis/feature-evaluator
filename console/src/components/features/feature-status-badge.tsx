@@ -3,29 +3,29 @@ import { useTranslation } from 'react-i18next';
 import type { FeatureListItem } from '@/api/types';
 
 import { Badge } from '@/components/ui/badge';
+import { useDeadline } from '@/hooks/use-deadline';
 
 type FeatureStatus = 'disabled' | 'active' | 'scheduled' | 'expired';
 
-const statusVariant: Record<FeatureStatus, 'secondary' | 'success' | 'default' | 'warning'> = {
+const statusVariant: Record<FeatureStatus, 'secondary' | 'success' | 'accent-soft' | 'warning'> = {
   disabled: 'secondary',
   active: 'success',
-  scheduled: 'default',
+  scheduled: 'accent-soft',
   expired: 'warning',
 };
 
-function getFeatureStatus(feature: FeatureListItem): FeatureStatus {
+function useFeatureStatus(feature: FeatureListItem): FeatureStatus {
+  const started = useDeadline(feature.enabled ? feature.activeFrom : null);
+  const expired = useDeadline(feature.enabled ? feature.activeUntil : null);
   if (!feature.enabled) return 'disabled';
-  const now = Date.now();
-  const activeFrom = 'activeFrom' in feature ? feature.activeFrom : undefined;
-  const activeUntil = 'activeUntil' in feature ? feature.activeUntil : undefined;
-  if (activeFrom && new Date(activeFrom).getTime() > now) return 'scheduled';
-  if (activeUntil && new Date(activeUntil).getTime() < now) return 'expired';
+  if (feature.activeFrom && !started) return 'scheduled';
+  if (expired) return 'expired';
   return 'active';
 }
 
 export function FeatureStatusBadge({ feature }: { feature: FeatureListItem }) {
   const { t } = useTranslation('features');
-  const status = getFeatureStatus(feature);
+  const status = useFeatureStatus(feature);
 
   return (
     <Badge variant={statusVariant[status]} className="text-xs">

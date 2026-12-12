@@ -25,20 +25,26 @@ export interface ExternalApiUpsertRequest {
   replaceSecret?: boolean;
 }
 
+export interface UpdateExternalApiRequest extends ExternalApiUpsertRequest {
+  expectedId?: string;
+  expectedVersion?: number;
+}
+
 export interface TestExternalApiRequest extends ExternalApiUpsertRequest {
   currentKey?: string;
   paramValues?: Record<string, unknown>;
 }
 
 export const externalApisApi = {
-  list: () => api.get<{ data: ExternalApi[] }>(BASE).then((response) => response.data),
-  expressionProfile: () =>
-    api.get<ExternalApiExpressionProfile>(`${BASE}/expression-profile`),
-  validateExpression: (expression: string) =>
-    api.post<ExpressionValidateResponse>(`${BASE}/expression/validate`, { expression }),
-  get: (key: string) => api.get<ExternalApi>(`${BASE}/${key}`),
+  list: (signal?: AbortSignal) =>
+    api.get<{ data: ExternalApi[] }>(BASE, signal).then((response) => response.data),
+  expressionProfile: (signal?: AbortSignal) =>
+    api.get<ExternalApiExpressionProfile>(`${BASE}/expression-profile`, signal),
+  validateExpression: (expression: string, signal?: AbortSignal) =>
+    api.post<ExpressionValidateResponse>(`${BASE}/expression/validate`, { expression }, signal),
+  get: (key: string, signal?: AbortSignal) => api.get<ExternalApi>(`${BASE}/${key}`, signal),
   create: (data: ExternalApiUpsertRequest) => api.post<ExternalApi>(BASE, data),
-  update: (key: string, data: ExternalApiUpsertRequest) =>
+  update: (key: string, data: UpdateExternalApiRequest) =>
     api.put<ExternalApi>(`${BASE}/${key}`, data),
   remove: (key: string) => api.delete<undefined>(`${BASE}/${key}`),
   test: (data: TestExternalApiRequest) => api.post<ExternalApiTestResponse>(`${BASE}/test`, data),

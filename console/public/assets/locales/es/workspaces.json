@@ -1,10 +1,10 @@
 {
-  "title": "Workspaces",
-  "description": "Gestione los workspaces de su organizacion",
-  "create": "Crear workspace",
+  "title": "Espacios de trabajo",
+  "description": "Organiza tus funciones, planes y miembros en espacios independientes.",
+  "create": "Crear espacio",
   "current": "Actual",
   "selector": {
-    "label": "Workspace",
+    "label": "Espacio de trabajo",
     "placeholder": "Seleccionar espacio",
     "switch": "Cambiar espacio de trabajo",
     "switchTo": "Cambiar a {{name}}"
@@ -12,48 +12,56 @@
   "fields": {
     "key": "Clave",
     "name": "Nombre",
-    "description": "Descripcion",
+    "description": "Descripción",
     "createdAt": "Creado",
     "createdBy": "Creado por"
   },
   "form": {
-    "createTitle": "Crear workspace",
-    "editTitle": "Editar workspace",
-    "createDescription": "Cree un nuevo workspace para organizar sus features",
-    "editDescription": "Actualice la informacion del workspace",
-    "nameRequired": "El nombre es requerido",
-    "keyInvalid": "Formato invalido: use snake_case seguro con letras, numeros y guion bajo; debe comenzar con una letra (2-128 caracteres)",
-    "keyPattern": "Solo letras minusculas, numeros y guion bajo; el key se normaliza automaticamente a snake_case seguro y debe comenzar con una letra",
-    "success": "Workspace guardado exitosamente",
-    "error": "Error al guardar workspace"
+    "createTitle": "Crear espacio de trabajo",
+    "editTitle": "Editar espacio de trabajo",
+    "createDescription": "Crea un espacio para organizar tus funciones.",
+    "editDescription": "Actualiza el nombre o la descripción del espacio.",
+    "nameRequired": "Ingresa un nombre.",
+    "keyInvalid": "Usa entre 2 y 128 caracteres. Empieza con una letra minúscula y usa solo minúsculas, números y guiones bajos.",
+    "keyPattern": "La clave se genera a partir del nombre. Puedes cambiarla antes de guardar.",
+    "success": "Espacio guardado",
+    "error": "No se pudo guardar el espacio",
+    "keyFixed": "La clave no se puede cambiar."
   },
   "sections": {
     "active": "Activos",
     "archived": "Archivados"
   },
   "archive": {
-    "title": "Archivar workspace",
-    "description": "Esta seguro que desea archivar el workspace \"{{name}}\"? Podra restaurarlo mas adelante.",
-    "success": "Workspace archivado",
-    "error": "Error al archivar workspace"
+    "title": "Archivar espacio",
+    "description": "¿Quieres archivar «{{name}}» ({{key}})? Podrás restaurar el espacio más adelante.",
+    "success": "Espacio archivado",
+    "error": "No se pudo archivar el espacio",
+    "action": "Archivar",
+    "label": "Archivar {{name}} ({{key}})"
   },
   "restore": {
     "action": "Restaurar",
-    "success": "Workspace restaurado",
-    "error": "Error al restaurar workspace"
+    "success": "Espacio restaurado",
+    "error": "No se pudo restaurar el espacio",
+    "label": "Restaurar {{name}} ({{key}})"
   },
   "onboarding": {
-    "title": "Primero cree un workspace",
-    "description": "No hay workspaces activos. Cree uno nuevo o restaure uno archivado para empezar a usar la plataforma.",
-    "create": "Crear primer workspace",
-    "restoreDescription": "Tambien puede restaurar uno de los workspaces archivados."
+    "title": "Crea tu primer espacio de trabajo",
+    "description": "En cada espacio puedes definir funciones, reglas, packs y permisos por separado.",
+    "create": "Crear primer espacio",
+    "restoreDescription": "También puedes restaurar un espacio archivado."
   },
   "empty": {
-    "title": "Sin workspaces",
-    "description": "Cree un workspace para comenzar",
-    "activeTitle": "Sin workspaces activos",
-    "activeDescription": "Archive y restore no aplican hasta que exista al menos un workspace activo.",
-    "archivedTitle": "Sin workspaces archivados",
-    "archivedDescription": "Cuando archive workspaces apareceran aqui."
+    "title": "Sin espacios de trabajo",
+    "description": "Crea un espacio para empezar.",
+    "activeTitle": "Sin espacios activos",
+    "activeDescription": "Crea un espacio o restaura uno archivado.",
+    "archivedTitle": "Sin espacios archivados",
+    "archivedDescription": "Aquí aparecerán los espacios que archives."
+  },
+  "edit": {
+    "action": "Editar",
+    "label": "Editar {{name}} ({{key}})"
   }
 }

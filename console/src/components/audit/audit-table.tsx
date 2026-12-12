@@ -10,17 +10,17 @@ interface AuditTableProps {
 }
 
 function AuditMobileCard({ error }: { error: AuditError }) {
-  const { formatDate } = useLocaleFormatters();
+  const { formatDateTime } = useLocaleFormatters();
 
   return (
-    <div className="space-y-2 rounded-lg border p-4">
-      <div className="flex items-center justify-between">
+    <div className="space-y-2 rounded-lg border p-4 wrap-anywhere">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <Badge variant="destructive">{error.errorType}</Badge>
-        <span className="text-muted-foreground text-xs">{formatDate(error.createdAt)}</span>
+        <span className="text-muted-foreground text-xs">{formatDateTime(error.createdAt)}</span>
       </div>
       <p className="text-sm font-medium">{error.featureKey}</p>
       <p className="text-muted-foreground text-sm">{error.message}</p>
-      <div className="text-muted-foreground flex gap-3 text-xs">
+      <div className="text-muted-foreground flex flex-wrap gap-3 text-xs">
         {error.tenantId ? <span>tenant: {error.tenantId}</span> : null}
         {error.ruleId ? <span>rule: {error.ruleId}</span> : null}
       </div>
@@ -29,16 +29,16 @@ function AuditMobileCard({ error }: { error: AuditError }) {
 }
 
 function AuditDesktopRow({ error }: { error: AuditError }) {
-  const { formatDate } = useLocaleFormatters();
+  const { formatDateTime } = useLocaleFormatters();
 
   return (
     <tr className="border-b last:border-0">
-      <td className="px-4 py-3 text-sm">{formatDate(error.createdAt)}</td>
+      <td className="px-4 py-3 text-sm">{formatDateTime(error.createdAt)}</td>
       <td className="px-4 py-3 text-sm font-medium">{error.featureKey}</td>
       <td className="px-4 py-3">
         <Badge variant="destructive">{error.errorType}</Badge>
       </td>
-      <td className="max-w-xs truncate px-4 py-3 text-sm">{error.message}</td>
+      <td className="min-w-64 max-w-md wrap-anywhere px-4 py-3 text-sm">{error.message}</td>
       <td className="px-4 py-3 text-sm">{error.tenantId || '—'}</td>
       <td className="text-muted-foreground px-4 py-3 text-xs">{error.requestId}</td>
     </tr>

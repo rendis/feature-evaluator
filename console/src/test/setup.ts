@@ -28,6 +28,9 @@ Object.defineProperty(window, 'localStorage', {
   value: memoryStorage,
 });
 
+// Radix Select scrolls the focused option into view. jsdom has no layout or scrolling.
+Element.prototype.scrollIntoView ??= () => undefined;
+
 // Polyfill ResizeObserver for jsdom (used by Radix UI components)
 globalThis.ResizeObserver = class ResizeObserver {
   observe() {

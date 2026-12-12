@@ -1,22 +1,21 @@
 import { Building2, RotateCcw } from 'lucide-react';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { Workspace } from '@/api/workspaces';
 
 import { Button } from '@/components/ui/button';
-import { WorkspaceFormDialog } from '@/components/workspaces/workspace-form-dialog';
+import { WorkspaceFormButton } from '@/components/workspaces/workspace-form-dialog';
 import { useRestoreWorkspace } from '@/mutations/workspace-mutations';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 
 interface WorkspaceOnboardingProps {
   archivedWorkspaces: Workspace[];
+  canCreate: boolean;
 }
 
-export function WorkspaceOnboarding({ archivedWorkspaces }: WorkspaceOnboardingProps) {
+export function WorkspaceOnboarding({ archivedWorkspaces, canCreate }: WorkspaceOnboardingProps) {
   const { t } = useTranslation('workspaces');
-  const [open, setOpen] = useState(false);
   const restoreWorkspace = useRestoreWorkspace();
   const setWorkspace = useWorkspaceStore((state) => state.setWorkspace);
 
@@ -33,16 +32,20 @@ export function WorkspaceOnboarding({ archivedWorkspaces }: WorkspaceOnboardingP
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
       <div className="w-full max-w-3xl space-y-6">
-        <section className="bg-background space-y-6 rounded-xl border px-6 py-10 shadow-sm">
-          <div className="flex flex-col items-center text-center">
-            <Building2 className="text-primary h-12 w-12" />
-            <h1 className="mt-4 text-2xl font-semibold">{t('onboarding.title')}</h1>
-            <p className="text-muted-foreground mt-2 max-w-2xl">{t('onboarding.description')}</p>
-          </div>
-          <div className="flex justify-center">
-            <Button onClick={() => setOpen(true)}>{t('onboarding.create')}</Button>
-          </div>
-        </section>
+        {canCreate ? (
+          <section className="bg-background space-y-6 rounded-xl border px-6 py-10 shadow-sm">
+            <div className="flex flex-col items-center text-center">
+              <Building2 className="text-primary h-12 w-12" />
+              <h1 className="mt-4 text-2xl font-semibold">{t('onboarding.title')}</h1>
+              <p className="text-muted-foreground mt-2 max-w-2xl">{t('onboarding.description')}</p>
+            </div>
+            <div className="flex justify-center">
+              <WorkspaceFormButton onSuccess={(workspace) => setWorkspace(workspace.key)}>
+                <Button disabled={restoreWorkspace.isPending}>{t('onboarding.create')}</Button>
+              </WorkspaceFormButton>
+            </div>
+          </section>
+        ) : null}
 
         {archivedWorkspaces.length > 0 ? (
           <section className="bg-background space-y-4 rounded-xl border px-6 py-6 shadow-sm">
@@ -54,14 +57,15 @@ export function WorkspaceOnboarding({ archivedWorkspaces }: WorkspaceOnboardingP
               {archivedWorkspaces.map((workspace) => (
                 <div
                   key={workspace.key}
-                  className="flex items-center justify-between rounded-md border p-4"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-4"
                 >
-                  <div>
+                  <div className="min-w-0 flex-1 basis-52 wrap-anywhere">
                     <p className="font-medium">{workspace.name}</p>
                     <p className="text-muted-foreground text-sm">{workspace.key}</p>
                   </div>
                   <Button
                     variant="outline"
+                    aria-label={t('restore.label', { name: workspace.name, key: workspace.key })}
                     onClick={() => handleRestore(workspace.key)}
                     disabled={restoreWorkspace.isPending}
                   >
@@ -73,12 +77,6 @@ export function WorkspaceOnboarding({ archivedWorkspaces }: WorkspaceOnboardingP
             </div>
           </section>
         ) : null}
-
-        <WorkspaceFormDialog
-          open={open}
-          onOpenChange={setOpen}
-          onSuccess={(workspace) => setWorkspace(workspace.key)}
-        />
       </div>
     </div>
   );

@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/select';
 
 interface RoleSelectProps {
+  label: string;
   value: MemberRole;
   onValueChange: (value: MemberRole) => void;
   disabled?: boolean;
@@ -19,13 +20,19 @@ interface RoleSelectProps {
 
 const ROLES: MemberRole[] = ['owner', 'admin', 'editor', 'viewer'];
 
-export function RoleSelect({ value, onValueChange, disabled, excludeOwner }: RoleSelectProps) {
+export function RoleSelect({
+  label,
+  value,
+  onValueChange,
+  disabled,
+  excludeOwner,
+}: RoleSelectProps) {
   const { t } = useTranslation('settings');
   const roles = excludeOwner ? ROLES.filter((r) => r !== 'owner') : ROLES;
 
   return (
     <Select value={value} onValueChange={(v) => onValueChange(v as MemberRole)} disabled={disabled}>
-      <SelectTrigger className="w-[140px]">
+      <SelectTrigger aria-label={label} className="min-w-0 max-w-44">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

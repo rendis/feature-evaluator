@@ -15,9 +15,9 @@ export interface UpdateTagRequest {
 }
 
 export const tagsApi = {
-  list: (search?: string) => {
+  list: (search?: string, signal?: AbortSignal) => {
     const qs = search ? `?search=${encodeURIComponent(search)}` : '';
-    return api.get<{ data: Tag[] }>(`${BASE}${qs}`).then((res) => res.data);
+    return api.get<{ data: Tag[] }>(`${BASE}${qs}`, signal).then((res) => res.data);
   },
   create: (data: CreateTagRequest) => api.post<Tag>(BASE, data),
   update: (key: string, data: UpdateTagRequest) => api.put<Tag>(`${BASE}/${key}`, data),

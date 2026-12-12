@@ -44,8 +44,10 @@ export interface DashboardOperations {
   metrics: {
     evaluationsToday: number;
     errorsToday: number;
+    cacheAccesses: number;
     cacheHitRatio: number;
     rateLimitRejectsToday: number;
+    externalLatencySamples: number;
     externalP50Ms: number;
     externalP95Ms: number;
     circuitBreakerOpenEvents: number;
@@ -63,14 +65,19 @@ export type ReasonBreakdown = Record<string, number>;
 export type EnvironmentMetric = Record<string, number>;
 
 export const dashboardApi = {
-  stats: () => api.get<DashboardStats>('/admin/dashboard/stats'),
-  activity: () => api.get<RecentActivity[]>('/admin/dashboard/activity'),
-  errorSummary: () => api.get<ErrorSummary>('/admin/dashboard/error-summary'),
-  operations: () => api.get<DashboardOperations>('/admin/dashboard/operations'),
-  metricsOverview: (days?: number) =>
-    api.get<MetricsOverview>(`/admin/dashboard/metrics/overview?days=${days ?? 7}`),
-  metricsFeatures: (limit?: number) =>
-    api.get<TopFeature[]>(`/admin/dashboard/metrics/features?limit=${limit ?? 10}`),
-  metricsReasons: () => api.get<ReasonBreakdown>('/admin/dashboard/metrics/reasons'),
-  metricsEnvironments: () => api.get<EnvironmentMetric>('/admin/dashboard/metrics/environments'),
+  stats: (signal?: AbortSignal) => api.get<DashboardStats>('/admin/dashboard/stats', signal),
+  activity: (signal?: AbortSignal) =>
+    api.get<RecentActivity[]>('/admin/dashboard/activity', signal),
+  errorSummary: (signal?: AbortSignal) =>
+    api.get<ErrorSummary>('/admin/dashboard/error-summary', signal),
+  operations: (signal?: AbortSignal) =>
+    api.get<DashboardOperations>('/admin/dashboard/operations', signal),
+  metricsOverview: (days?: number, signal?: AbortSignal) =>
+    api.get<MetricsOverview>(`/admin/dashboard/metrics/overview?days=${days ?? 7}`, signal),
+  metricsFeatures: (limit?: number, signal?: AbortSignal) =>
+    api.get<TopFeature[]>(`/admin/dashboard/metrics/features?limit=${limit ?? 10}`, signal),
+  metricsReasons: (signal?: AbortSignal) =>
+    api.get<ReasonBreakdown>('/admin/dashboard/metrics/reasons', signal),
+  metricsEnvironments: (signal?: AbortSignal) =>
+    api.get<EnvironmentMetric>('/admin/dashboard/metrics/environments', signal),
 };
