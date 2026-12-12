@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { Switch } from '@/components/ui/switch';
+import { usePermissions } from '@/hooks/use-permissions';
 import { useToggleFeature } from '@/mutations/feature-mutations';
 
 interface FeatureToggleProps {
@@ -12,6 +13,7 @@ interface FeatureToggleProps {
 export function FeatureToggle({ featureKey, enabled }: FeatureToggleProps) {
   const { t } = useTranslation('features');
   const toggle = useToggleFeature();
+  const { can } = usePermissions();
 
   const handleToggle = () => {
     const newEnabled = !enabled;
@@ -26,5 +28,12 @@ export function FeatureToggle({ featureKey, enabled }: FeatureToggleProps) {
     );
   };
 
-  return <Switch checked={enabled} onCheckedChange={handleToggle} disabled={toggle.isPending} />;
+  return (
+    <Switch
+      checked={enabled}
+      onCheckedChange={handleToggle}
+      aria-label={t('toggle.ariaLabel', { key: featureKey })}
+      disabled={toggle.isPending || !can('features.write')}
+    />
+  );
 }

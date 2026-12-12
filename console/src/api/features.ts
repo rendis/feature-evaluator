@@ -1,4 +1,5 @@
 import { api } from './client';
+import { buildQuery } from './query-string';
 
 import type {
   Feature,
@@ -44,6 +45,7 @@ export interface CreateFeatureRequest {
 }
 
 export interface UpdateFeatureRequest {
+  expectedUpdatedAt?: string;
   name?: string;
   description?: string;
   defaultValue?: unknown;
@@ -64,33 +66,16 @@ export interface UpdateFeatureRequest {
 export type FeatureListResponse<T extends Feature | FeatureSummary = Feature> =
   PaginatedResponse<T>;
 
-function buildQuery(params: ListFeaturesParams): string {
-  const p = new URLSearchParams();
-  if (params.page) p.set('page', String(params.page));
-  if (params.pageSize) p.set('pageSize', String(params.pageSize));
-  if (params.search) p.set('search', params.search);
-  if (params.enabled !== undefined) p.set('enabled', String(params.enabled));
-  if (params.valueType) p.set('valueType', params.valueType);
-  if (params.tags && params.tags.length > 0) {
-    for (const tag of params.tags) {
-      p.append('tags', tag);
-    }
-  }
-  if (params.sort) p.set('sort', params.sort);
-  if (params.environment) p.set('environment', params.environment);
-  if (params.view) p.set('view', params.view);
-  const qs = p.toString();
-  return qs ? `?${qs}` : '';
-}
-
 export const featuresApi = {
-  list: <T extends Feature | FeatureSummary = Feature>(params: ListFeaturesParams = {}) =>
-    api.get<FeatureListResponse<T>>(`${BASE}${buildQuery(params)}`),
-  get: (key: string) => api.get<Feature>(`${BASE}/${key}`),
+  list: <T extends Feature | FeatureSummary = Feature>(
+    params: ListFeaturesParams = {},
+    signal?: AbortSignal,
+  ) => api.get<FeatureListResponse<T>>(`${BASE}${buildQuery(params)}`, signal),
+  get: (key: string, signal?: AbortSignal) => api.get<Feature>(`${BASE}/${key}`, signal),
   create: (data: CreateFeatureRequest) => api.post<Feature>(BASE, data),
   update: (key: string, data: UpdateFeatureRequest) => api.put<Feature>(`${BASE}/${key}`, data),
   remove: (key: string) => api.delete<undefined>(`${BASE}/${key}`),
   toggle: (key: string, enabled: boolean) =>
     api.patch<ToggleFeatureResponse>(`${BASE}/${key}/toggle`, { enabled }),
-  environments: () => api.get<string[]>('/admin/environments'),
+  environments: (signal?: AbortSignal) => api.get<string[]>('/admin/environments', signal),
 };

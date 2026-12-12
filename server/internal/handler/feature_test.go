@@ -58,11 +58,11 @@ func (m *mockFeatureHandlerRepo) UpdateRule(_ context.Context, _ string, _ *feat
 	return nil
 }
 
-func (m *mockFeatureHandlerRepo) DeleteRule(_ context.Context, _, _ string) error {
+func (m *mockFeatureHandlerRepo) DeleteRule(_ context.Context, _, _ string, _ *time.Time) error {
 	return nil
 }
 
-func (m *mockFeatureHandlerRepo) ReorderRules(_ context.Context, _ string, _ []string) error {
+func (m *mockFeatureHandlerRepo) ReorderRules(_ context.Context, _ string, _ []string, _ *time.Time) error {
 	return nil
 }
 
@@ -242,6 +242,35 @@ func TestFeatureHandlerListSummary_ReturnsLightweightPayload(t *testing.T) {
 	for _, unexpected := range []string{`"defaultValue"`, `"inputContract"`, `"metadata"`, `"packs"`, `"rolloutSalt"`} {
 		if strings.Contains(body, unexpected) {
 			t.Fatalf("response body unexpectedly contains %s: %s", unexpected, body)
+		}
+	}
+}
+
+func TestFeatureUpdateValidatesMergedTrial(t *testing.T) {
+	t.Parallel()
+	end := time.Now().UTC().Add(time.Hour)
+	repo := &mockFeatureHandlerRepo{stored: &featuredomain.Feature{
+		Key: "checkout", Name: "Checkout", AccessPolicy: featuredomain.AccessPolicyPublic,
+		ValueType: featuredomain.ValueTypeBoolean, DefaultValue: false, TrialValue: false, TrialUntil: &end,
+	}}
+	handler := NewFeatureHandler(featuredomain.NewService(repo), nil, nil, nil)
+	r := gin.New()
+	r.PUT("/features/:key", handler.Update)
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"name":"Checkout","trialUntil":"2031-01-01T00:00:00Z"}`, http.StatusOK},
+		{`{"name":"Checkout","trialValue":null}`, http.StatusBadRequest},
+		{`{"name":"Checkout","trialValue":"false"}`, http.StatusBadRequest},
+		{`{"name":"Checkout","trialUntil":null,"trialValue":null}`, http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodPut, "/features/checkout", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("update %s: got %d %s", tc.body, w.Code, w.Body.String())
 		}
 	}
 }

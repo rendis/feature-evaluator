@@ -7,7 +7,7 @@ export const securityPolicyQueries = {
   detail: () =>
     queryOptions({
       queryKey: [...securityPolicyQueries.all(), 'detail'],
-      queryFn: () => securityPoliciesApi.get(),
+      queryFn: ({ signal }) => securityPoliciesApi.get(signal),
       staleTime: 30_000,
     }),
 };

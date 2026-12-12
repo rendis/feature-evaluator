@@ -2,142 +2,33 @@
 
 [< Back to Overview](../UI-FLOW.md)
 
----
+## List and details
 
-## Flow Diagram
+Open `/segments` to search by name or key and page through segments. Select a name in the table or a card on mobile to open `/segments/:key`. Reading segments requires `segments.read`. Creating, editing, importing and deleting require `segments.write`.
 
-```mermaid
-flowchart TD
-  SLIST["/segments -- Segment List"]
-  SFORM{{"Create Segment Dialog (Modal)"}}
-  SDET["/segments/:key -- Detail"]
-  SEDIT{{"Edit Segment Dialog (Modal)"}}
-  IMP["Import Wizard (inline)"]
-  SDEL{{"Delete Segment Dialog"}}
-  BDEL{{"Bulk Delete Members Dialog"}}
+- **Create segment** opens a dialog. Enter a name and optionally a description. Review the generated snake_case key before saving. The key must start with a letter and contain 2–128 lowercase letters, digits or underscores. Saving posts to `/features/admin/segments` and opens the new segment.
+- **Edit segment** opens the same dialog with the saved settings. The key stays fixed. Saving sends a PUT to `/features/admin/segments/{key}` and preserves imported data. Cancel discards unsaved changes.
+- **Cache** settings control membership checks and record lookups independently. Each enabled cache accepts a TTL of 30–3600 seconds and defaults to 300 seconds.
+- **Delete segment** requires confirmation, deletes the segment and its records, and returns to the list.
 
-  SLIST -- "'+ Create Segment'" --> SFORM
-  SFORM -- "Save" --> SDET
-  SFORM -- "Cancel / close" --> SLIST
-  SLIST -- "Click segment name" --> SDET
+The detail page shows the segment name, key and record count. **Schema** shows the key path, source, inferred fields and JSON schema. **Data** lists records in pages of 20. Search by record key, select a row or activate its key with the keyboard to inspect the JSON attributes. If loading records fails, use Retry.
 
-  SDET -- "Back arrow" --> SLIST
-  SDET -- "'Edit'" --> SEDIT
-  SEDIT -- "Save" --> SDET
-  SEDIT -- "Cancel / close" --> SDET
-  SDET -- "Delete icon" --> SDEL
-  SDEL -- "Confirm" --> SLIST
-  SDET -- "'Import'" --> IMP
-  IMP -- "Close / Back" --> SDET
-  SDET -- "Select members + 'Remove'" --> BDEL
-  BDEL -- "Confirm" --> SDET
+## Importing records
+
+**Import data** replaces the entire dataset and schema. Include all records you want to keep in one import. The console keeps the revision from when you opened the editor. If someone else changes the segment before you confirm, your import stays on the review step. Keep a copy of your input and reopen the segment to inspect the new data before replacing it.
+
+1. **Upload data.** Choose a CSV or JSON file or paste its contents. CSV supports automatic delimiter detection, comma, semicolon, tab and pipe. Give each column a unique header. Avoid combining object fields and array entries under the same path, such as `items.name` and `items[0]`. Dotted headers such as `user.id` create nested fields. JSON must be an array of objects. Use strings for identifiers with leading zeros or more digits than JavaScript can represent safely. Large inputs are analyzed in a background worker. Cancel this step to edit the input without starting an import.
+2. **Choose key.** Review the suggested field and the five-row preview. Quote long numeric identifiers in JSON. The key path must resolve to a non-empty string or a number strictly between −2^53 and 2^53 in every record and be unique across the dataset. Fields with repeated values are excluded. Select a duplicate field to see the affected rows or download a CSV report.
+3. **Review schema.** Inspect the inferred types and raw schema. Go back to correct the source or key if needed.
+4. **Confirm.** Check the target segment, record count, key path and source. Start the import only when you intend to replace the dataset. The server accepts up to 1 MiB for the complete JSON request, including records and schema. A CSV can expand beyond that limit when converted.
+5. **Results.** Check the inserted count and dataset version. Close the wizard to return to the detail page. After a successful replacement the records filter clears and pagination returns to page one.
+
+For example, both rows in this CSV have distinct keys when you select `user.id`.
+
+```csv
+user.id,plan
+0001,basic
+1,pro
 ```
 
----
-
-## Screens
-
-### `/segments` -- Segment List
-
-| Element                   | Type   | Action                                                     |
-| ------------------------- | ------ | ---------------------------------------------------------- |
-| "+ Create Segment" button | Button | Opens Create Segment modal dialog (perm: `segments.write`) |
-| Search input              | Filter | Text search, resets page                                   |
-| Segment name (row/card)   | Link   | → `/segments/:key`                                         |
-| Pagination                | State  | Previous / Next                                            |
-| Empty state CTA           | Button | Opens Create Segment modal dialog                          |
-
-> **Mobile**: renders `SegmentCard` list.
-
----
-
-### Create Segment -- Modal Dialog
-
-Create and Edit Segment use a **modal dialog** (`Dialog` component), not a separate route page. The dialog is opened from the segment list (create) or segment detail (edit).
-
-| Element     | Type   | Action                               |
-| ----------- | ------ | ------------------------------------ |
-| Key input   | Field  | Monospace, regex-validated, required |
-| Name input  | Field  | Required                             |
-| Description | Field  | Optional                             |
-| "Cancel"    | Button | Closes dialog                        |
-| "Save"      | Submit | POST → navigates to `/segments/:key` |
-
-> Dialog width: `sm:max-w-md`
-
----
-
-### `/segments/:key` -- Segment Detail
-
-#### Header (`SegmentDetailHeader`)
-
-| Element         | Type     | Action                                                   |
-| --------------- | -------- | -------------------------------------------------------- |
-| Back arrow      | Navigate | → `/segments`                                            |
-| Segment name    | Display  | Bold, 2xl                                                |
-| Key (monospace) | Display  | Muted, mono text                                         |
-| "Import" button | Button   | Opens import wizard inline (perm: `segments.write`)      |
-| "Edit" button   | Button   | Opens Edit Segment modal dialog (perm: `segments.write`) |
-| Delete icon     | Button   | Opens delete ConfirmDialog (perm: `segments.write`)      |
-
-#### Members Section
-
-| Element                  | Type      | Action                                            |
-| ------------------------ | --------- | ------------------------------------------------- |
-| Members heading          | Display   |                                                   |
-| Member filters: userId   | Filter    | Filter by userId                                  |
-| Member filters: tenantId | Filter    | Filter by tenantId                                |
-| Select-all checkbox      | Selection | Toggles all visible                               |
-| Row checkbox             | Selection | Toggles individual                                |
-| Bulk "Remove" button     | Modal     | Opens bulk delete dialog (perm: `segments.write`) |
-| Pagination               | State     | Server-side, Previous / Next                      |
-| Empty members state      | Display   |                                                   |
-
-### Dialogs
-
-| Dialog              | Trigger               | Action                            |
-| ------------------- | --------------------- | --------------------------------- |
-| Edit Segment        | Edit button on header | Modal dialog → PATCH on save      |
-| Delete Segment      | Trash icon on header  | Confirm → DELETE → `/segments`    |
-| Bulk Delete Members | "Remove" in bulk bar  | Confirm → DELETE selected members |
-
----
-
-### Edit Segment -- Modal Dialog
-
-Same modal dialog as Create. Key field **disabled**. Save → PATCH → refreshes segment detail.
-
----
-
-### Import Wizard (inline on Segment Detail)
-
-Replaces segment detail view. 5 steps:
-
-```mermaid
-flowchart LR
-  S1["1. Upload"] --> S2["2. Mapping"]
-  S2 --> S3["3. Mode"]
-  S3 --> S4["4. Confirm"]
-  S4 --> S5["5. Results"]
-  S5 -- "Close" --> DET["Segment Detail"]
-```
-
-| Step       | Screen        | Elements                                                                                                                           |
-| ---------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Upload  | `StepUpload`  | Drag&drop CSV or textarea paste. Web Worker parsing. CSV Format guide box (column descriptions + example). "Next"                  |
-| 2. Mapping | `StepMapping` | Map columns → fields (userId, tenantId, attributes, expiresAt, skip). Preview 50 rows. Summary: X valid, Y errors. "Back" / "Next" |
-| 3. Mode    | `StepMode`    | Select: Merge (append) or Replace (with warning). "Back" / "Next"                                                                  |
-| 4. Confirm | `StepConfirm` | Review summary: mode, valid count, error count. "Back" / "Import"                                                                  |
-| 5. Results | `StepResults` | Inserted/updated/errors. Download error report CSV. "Close"                                                                        |
-
-Back arrow at top returns to segment detail at any step.
-
-#### Upload Step CSV Guide
-
-The upload step includes a bordered info box with:
-
-- Title: "CSV Format"
-- Column descriptions: userId (required), tenantId, attributes (JSON), expiresAt (ISO date)
-- Example CSV data in a `<pre>` block
-
-> **Replace mode warning**: Non-atomic. If fails mid-import, segment may be partial.
+The console sends one POST to `/features/admin/segments/{key}/data/import` with `mode` set to `replace`. PostgreSQL inserts the new version, updates the schema and active version, and removes old records in a single transaction. Validation failures leave the previous dataset in place. If the connection drops, check the current dataset before retrying.

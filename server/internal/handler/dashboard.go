@@ -6,14 +6,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rendis/feature-evaluator/internal/domain/audit"
-	"github.com/rendis/feature-evaluator/internal/domain/feature"
-	"github.com/rendis/feature-evaluator/internal/domain/segment"
+	"github.com/rendis/feature-evaluator/internal/domain/dashboard"
+	evalmetrics "github.com/rendis/feature-evaluator/internal/domain/metrics"
 	"github.com/rendis/feature-evaluator/internal/dto"
 )
-
-// swagger type resolution
-var _ dto.DashboardStatsResponse
 
 type dashboardMetricsReader interface {
 	DailyCount(ctx context.Context, day string) int64
@@ -21,34 +17,28 @@ type dashboardMetricsReader interface {
 	CacheHits(ctx context.Context, day string) int64
 	CacheMisses(ctx context.Context, day string) int64
 	RateLimitRejects(ctx context.Context, day string) int64
-	ExternalLatencyPercentiles(ctx context.Context, day string) (float64, float64)
+	ExternalLatencyPercentiles(ctx context.Context, day string) (float64, float64, int)
 	CircuitBreakerCounts(ctx context.Context, day string) (int64, int64)
 }
 
 // DashboardHandler handles dashboard aggregate endpoints.
 type DashboardHandler struct {
-	featureSvc *feature.Service
-	segmentSvc *segment.Service
-	auditSvc   *audit.Service
-	metrics    dashboardMetricsReader
-	probe      *dependencyProbe
+	reader  dashboard.Reader
+	metrics dashboardMetricsReader
+	probe   *dependencyProbe
 }
 
 // NewDashboardHandler creates a new DashboardHandler.
 func NewDashboardHandler(
-	featureSvc *feature.Service,
-	segmentSvc *segment.Service,
-	auditSvc *audit.Service,
+	reader dashboard.Reader,
 	metrics dashboardMetricsReader,
 	postgres postgresPinger,
 	redis redisDependencyChecker,
 ) *DashboardHandler {
 	return &DashboardHandler{
-		featureSvc: featureSvc,
-		segmentSvc: segmentSvc,
-		auditSvc:   auditSvc,
-		metrics:    metrics,
-		probe:      newDependencyProbe(postgres, redis),
+		reader:  reader,
+		metrics: metrics,
+		probe:   newDependencyProbe(postgres, redis),
 	}
 }
 
@@ -57,40 +47,19 @@ func NewDashboardHandler(
 // @Description Returns aggregate counts of features, active features, segments, and segment members
 // @Tags dashboard
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DashboardStatsResponse
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/stats [get]
 func (h *DashboardHandler) Stats(c *gin.Context) {
-	ctx := c.Request.Context()
-
-	allFeatures, err := h.featureSvc.List(ctx, feature.ListParams{Page: 1, PageSize: 1})
+	stats, err := h.reader.Stats(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to count features"})
+		dto.RespondError(c, err)
 		return
 	}
-
-	enabled := true
-	activeFeatures, err := h.featureSvc.List(ctx, feature.ListParams{Page: 1, PageSize: 1, Enabled: &enabled})
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to count active features"})
-		return
-	}
-
-	allSegments, err := h.segmentSvc.List(ctx, segment.ListParams{Page: 1, PageSize: 1})
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to count segments"})
-		return
-	}
-
-	var totalMembers int64
-
-	c.JSON(http.StatusOK, gin.H{
-		"totalFeatures":       allFeatures.Total,
-		"activeFeatures":      activeFeatures.Total,
-		"totalSegments":       allSegments.Total,
-		"totalSegmentMembers": totalMembers,
-	})
+	c.JSON(http.StatusOK, dto.DashboardStatsResponse(stats))
 }
 
 // Activity godoc
@@ -98,25 +67,21 @@ func (h *DashboardHandler) Stats(c *gin.Context) {
 // @Description Returns the 10 most recently updated features for the activity feed
 // @Tags dashboard
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {array} dto.DashboardActivityItem
+// @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/activity [get]
 func (h *DashboardHandler) Activity(c *gin.Context) {
-	ctx := c.Request.Context()
-
-	recentFeatures, err := h.featureSvc.List(ctx, feature.ListParams{
-		Page:      1,
-		PageSize:  10,
-		SortBy:    "updatedAt",
-		SortOrder: "desc",
-	})
+	recentFeatures, err := h.reader.RecentFeatures(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusOK, []any{})
+		dto.RespondError(c, err)
 		return
 	}
 
-	activities := make([]gin.H, 0, len(recentFeatures.Data))
-	for _, f := range recentFeatures.Data {
+	activities := make([]gin.H, 0, len(recentFeatures))
+	for _, f := range recentFeatures {
 		activities = append(activities, gin.H{
 			"id":          f.ID,
 			"type":        "feature_updated",
@@ -135,25 +100,23 @@ func (h *DashboardHandler) Activity(c *gin.Context) {
 // @Description Returns aggregated evaluation error counts for the dashboard
 // @Tags dashboard
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DashboardErrorSummaryResponse
+// @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/error-summary [get]
 func (h *DashboardHandler) ErrorSummary(c *gin.Context) {
-	ctx := c.Request.Context()
-
-	errors, err := h.auditSvc.List(ctx, audit.ListParams{Page: 1, PageSize: 1})
+	counts, err := h.reader.ErrorsByType(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"total":  0,
-			"byType": []any{},
-		})
+		dto.RespondError(c, err)
 		return
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"total":  errors.Total,
-		"byType": []any{},
-	})
+	summary := dto.DashboardErrorSummaryResponse{ByType: counts}
+	for _, item := range counts {
+		summary.Total += item.Count
+	}
+	c.JSON(http.StatusOK, summary)
 }
 
 // Operations godoc
@@ -161,22 +124,27 @@ func (h *DashboardHandler) ErrorSummary(c *gin.Context) {
 // @Description Returns the current system status, dependency health, and runtime metrics snapshot
 // @Tags dashboard
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DashboardOperationsResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/operations [get]
 func (h *DashboardHandler) Operations(c *gin.Context) {
 	ctx := c.Request.Context()
 	snapshot := h.probe.Check(ctx)
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
 	today := time.Now().UTC().Format("2006-01-02")
 
 	hits := h.metrics.CacheHits(ctx, today)
 	misses := h.metrics.CacheMisses(ctx, today)
 	cacheHitRatio := 0.0
-	if totalCacheAccess := hits + misses; totalCacheAccess > 0 {
+	totalCacheAccess := hits + misses
+	if totalCacheAccess > 0 {
 		cacheHitRatio = float64(hits) / float64(totalCacheAccess)
 	}
 
-	externalP50, externalP95 := h.metrics.ExternalLatencyPercentiles(ctx, today)
+	externalP50, externalP95, externalSamples := h.metrics.ExternalLatencyPercentiles(ctx, today)
 	cbOpenEvents, cbCloseEvents := h.metrics.CircuitBreakerCounts(ctx, today)
 	reasons := h.metrics.ReasonBreakdown(ctx, today)
 
@@ -187,15 +155,17 @@ func (h *DashboardHandler) Operations(c *gin.Context) {
 			"postgresql": snapshot.PostgreSQL,
 			"redis":      snapshot.Redis,
 		},
-		"metrics": gin.H{
-			"evaluationsToday":          h.metrics.DailyCount(ctx, today),
-			"errorsToday":               reasons["error"],
-			"cacheHitRatio":             cacheHitRatio,
-			"rateLimitRejectsToday":     h.metrics.RateLimitRejects(ctx, today),
-			"externalP50Ms":             externalP50,
-			"externalP95Ms":             externalP95,
-			"circuitBreakerOpenEvents":  cbOpenEvents,
-			"circuitBreakerCloseEvents": cbCloseEvents,
+		"metrics": dto.DashboardOperationsMetrics{
+			CacheAccesses:             totalCacheAccess,
+			ExternalLatencySamples:    externalSamples,
+			EvaluationsToday:          h.metrics.DailyCount(ctx, today),
+			ErrorsToday:               evalmetrics.EvaluationErrors(reasons),
+			CacheHitRatio:             cacheHitRatio,
+			RateLimitRejectsToday:     h.metrics.RateLimitRejects(ctx, today),
+			ExternalP50Ms:             externalP50,
+			ExternalP95Ms:             externalP95,
+			CircuitBreakerOpenEvents:  cbOpenEvents,
+			CircuitBreakerCloseEvents: cbCloseEvents,
 		},
 	})
 }

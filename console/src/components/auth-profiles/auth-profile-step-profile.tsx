@@ -1,9 +1,9 @@
 import { Check } from 'lucide-react';
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { DraftState, UseCaseCard } from './auth-profile-builder-utils';
 import { getUseCaseCards } from './auth-profile-builder-utils';
+
+import type { DraftState, UseCaseCard } from './auth-profile-builder-utils';
 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,7 +14,6 @@ interface StepProfileProps {
   draft: DraftState;
   derivedKey: string;
   isEditing: boolean;
-  hasSecret: boolean;
   onChange: React.Dispatch<React.SetStateAction<DraftState>>;
   onTypeChange: (type: DraftState['type']) => void;
 }
@@ -23,14 +22,10 @@ export function StepProfile({
   draft,
   derivedKey,
   isEditing,
-  hasSecret: _hasSecret,
   onChange,
   onTypeChange,
 }: StepProfileProps) {
   const { t } = useTranslation('settings');
-  const useCaseCards = useMemo(() => getUseCaseCards(t), [t]);
-  const currentUseCase =
-    useCaseCards.find((option) => option.type === draft.type) ?? useCaseCards[0];
 
   return (
     <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-1">
@@ -41,9 +36,7 @@ export function StepProfile({
               <span className="inline-flex">
                 <Switch
                   id="auth-profile-active"
-                  aria-label={
-                    draft.active ? t('authProfiles.active') : t('authProfiles.inactive')
-                  }
+                  aria-label={draft.active ? t('authProfiles.active') : t('authProfiles.inactive')}
                   checked={draft.active}
                   onCheckedChange={(checked) =>
                     onChange((current) => ({ ...current, active: checked }))
@@ -64,9 +57,7 @@ export function StepProfile({
           <Input
             id="auth-profile-name"
             value={draft.name}
-            onChange={(event) =>
-              onChange((current) => ({ ...current, name: event.target.value }))
-            }
+            onChange={(event) => onChange((current) => ({ ...current, name: event.target.value }))}
             placeholder={t('authProfiles.namePlaceholder')}
           />
           <div className="h-4" />
@@ -83,54 +74,70 @@ export function StepProfile({
         </div>
       </div>
 
-      <section className="space-y-4">
-        {isEditing ? (
-          <div className="space-y-3">
-            <div>
-              <p className="text-sm font-semibold">{t('authProfiles.currentTypeTitle')}</p>
-              <p className="text-muted-foreground text-sm">
-                {t('authProfiles.currentTypeDescription')}
-              </p>
-            </div>
-            <ReadOnlyUseCaseCard option={currentUseCase} />
-          </div>
-        ) : (
-          <>
-            <div>
-              <p className="text-sm font-semibold">{t('authProfiles.useCaseTitle')}</p>
-              <p className="text-muted-foreground text-sm">
-                {t('authProfiles.useCaseDescription')}
-              </p>
-            </div>
-            <div className="grid gap-3 md:grid-cols-3">
-              {useCaseCards.map((option) => {
-                const Icon = option.icon;
-                const selected = draft.type === option.type;
-                return (
-                  <button
-                    key={option.type}
-                    type="button"
-                    className={`rounded-xl border px-4 py-4 text-left transition ${
-                      selected
-                        ? 'border-primary bg-primary/5 shadow-sm'
-                        : 'border-border hover:border-primary/40'
-                    }`}
-                    onClick={() => onTypeChange(option.type)}
-                  >
-                    <div className="mb-3 flex items-center justify-between">
-                      <Icon className="text-muted-foreground h-4 w-4" />
-                      {selected ? <Check className="text-primary h-4 w-4" /> : null}
-                    </div>
-                    <p className="text-sm font-medium">{option.title}</p>
-                    <p className="text-muted-foreground mt-1 text-sm">{option.description}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </section>
+      <ProfileType type={draft.type} isEditing={isEditing} onTypeChange={onTypeChange} />
     </div>
+  );
+}
+
+function ProfileType({
+  type,
+  isEditing,
+  onTypeChange,
+}: {
+  type: DraftState['type'];
+  isEditing: boolean;
+  onTypeChange: StepProfileProps['onTypeChange'];
+}) {
+  const { t } = useTranslation('settings');
+  const useCaseCards = getUseCaseCards(t);
+  const currentUseCase = useCaseCards.find((option) => option.type === type) ?? useCaseCards[0];
+
+  return (
+    <section className="space-y-4">
+      {isEditing ? (
+        <div className="space-y-3">
+          <div>
+            <p className="text-sm font-semibold">{t('authProfiles.currentTypeTitle')}</p>
+            <p className="text-muted-foreground text-sm">
+              {t('authProfiles.currentTypeDescription')}
+            </p>
+          </div>
+          <ReadOnlyUseCaseCard option={currentUseCase} />
+        </div>
+      ) : (
+        <>
+          <div>
+            <p className="text-sm font-semibold">{t('authProfiles.useCaseTitle')}</p>
+            <p className="text-muted-foreground text-sm">{t('authProfiles.useCaseDescription')}</p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            {useCaseCards.map((option) => {
+              const Icon = option.icon;
+              const selected = type === option.type;
+              return (
+                <button
+                  key={option.type}
+                  type="button"
+                  className={`rounded-xl border px-4 py-4 text-left transition ${
+                    selected
+                      ? 'border-primary bg-primary/5 shadow-sm'
+                      : 'border-border hover:border-primary/40'
+                  }`}
+                  onClick={() => onTypeChange(option.type)}
+                >
+                  <div className="mb-3 flex items-center justify-between">
+                    <Icon className="text-muted-foreground h-4 w-4" />
+                    {selected ? <Check className="text-primary h-4 w-4" /> : null}
+                  </div>
+                  <p className="text-sm font-medium">{option.title}</p>
+                  <p className="text-muted-foreground mt-1 text-sm">{option.description}</p>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

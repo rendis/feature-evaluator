@@ -1,6 +1,6 @@
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { ToggleLeft } from 'lucide-react';
+import { Plus, ToggleLeft } from 'lucide-react';
 import { Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -20,14 +20,12 @@ import { dashboardQueries } from '@/queries/dashboard-queries';
 export const Route = createFileRoute('/_authenticated/')({
   component: DashboardPage,
   pendingComponent: () => <LoadingSkeleton rows={6} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function StatsSkeleton() {
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {Array.from({ length: 4 }).map((_, i) => (
         <Skeleton key={i} className="h-24 w-full rounded-lg" />
       ))}
@@ -35,17 +33,27 @@ function StatsSkeleton() {
   );
 }
 
-function ContentSkeleton() {
-  return <Skeleton className="h-48 w-full rounded-lg" />;
-}
-
-export function DashboardContent() {
+function DashboardContent() {
   const { t } = useTranslation('dashboard');
   const { data } = useSuspenseQuery(dashboardQueries.stats());
 
   return (
     <>
-      <StatsGrid />
+      <PageHeader
+        title={t('title')}
+        description={t('description')}
+        actions={
+          data.totalFeatures > 0 ? (
+            <PermissionButton permission="features.write" asChild>
+              <Link to="/features/new">
+                <Plus aria-hidden="true" />
+                {t('empty.cta')}
+              </Link>
+            </PermissionButton>
+          ) : undefined
+        }
+      />
+      <StatsGrid data={data} />
       <SystemOperationsPanel />
       {data.totalFeatures === 0 ? (
         <EmptyState
@@ -60,19 +68,11 @@ export function DashboardContent() {
         />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <div className="lg:col-span-2">
-              <Suspense fallback={<ContentSkeleton />}>
-                <ActivityFeed />
-              </Suspense>
-            </div>
-            <div>
-              <Suspense fallback={<ContentSkeleton />}>
-                <ErrorSummaryCard />
-              </Suspense>
-            </div>
-          </div>
           <MetricsSection />
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
+            <ActivityFeed />
+            <ErrorSummaryCard />
+          </div>
         </>
       )}
     </>
@@ -80,11 +80,8 @@ export function DashboardContent() {
 }
 
 function DashboardPage() {
-  const { t } = useTranslation('dashboard');
-
   return (
-    <div className="space-y-6">
-      <PageHeader title={t('title')} description={t('description')} />
+    <div className="space-y-5">
       <Suspense fallback={<StatsSkeleton />}>
         <DashboardContent />
       </Suspense>

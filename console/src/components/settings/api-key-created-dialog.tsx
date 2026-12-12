@@ -1,19 +1,17 @@
-import { AlertTriangle, Check, Copy } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Button } from '@/components/ui/button';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-
-// eslint-disable-next-line @typescript-eslint/no-empty-function
-const noop = () => {};
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
 
 interface ApiKeyCreatedDialogProps {
   open: boolean;
@@ -23,45 +21,60 @@ interface ApiKeyCreatedDialogProps {
 
 export function ApiKeyCreatedDialog({ open, rawKey, onDismiss }: ApiKeyCreatedDialogProps) {
   const { t } = useTranslation('settings');
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const field = useRef<HTMLTextAreaElement>(null);
 
-  const handleCopy = useCallback(async () => {
-    await navigator.clipboard.writeText(rawKey);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }, [rawKey]);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(rawKey);
+      setCopyStatus('copied');
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+      setCopyStatus('failed');
+    }
+  };
 
   return (
-    <Dialog open={open} onOpenChange={noop}>
-      <DialogContent
+    <AlertDialog open={open}>
+      <AlertDialogContent
         className="sm:max-w-md"
-        onPointerDownOutside={(e) => e.preventDefault()}
-        onEscapeKeyDown={(e) => e.preventDefault()}
-        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          field.current?.focus();
+        }}
       >
-        <DialogHeader>
-          <DialogTitle>{t('apiKeys.keyCreated')}</DialogTitle>
-          <DialogDescription>{t('apiKeys.keyWarning')}</DialogDescription>
-        </DialogHeader>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t('apiKeys.keyCreated')}</AlertDialogTitle>
+          <AlertDialogDescription>{t('apiKeys.keyWarning')}</AlertDialogDescription>
+        </AlertDialogHeader>
 
-        <div className="bg-warning/10 border-warning/30 flex items-start gap-2 rounded-md border p-3">
-          <AlertTriangle className="text-warning mt-0.5 h-4 w-4 shrink-0" />
-          <p className="text-sm">{t('apiKeys.keyWarning')}</p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <code className="bg-muted flex-1 overflow-x-auto rounded-md p-3 font-mono text-sm break-all">
-            {rawKey}
-          </code>
-          <Button variant="outline" size="icon" onClick={handleCopy} className="shrink-0">
-            {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+        <div className="flex min-w-0 items-center gap-2">
+          <textarea
+            ref={field}
+            readOnly
+            rows={4}
+            aria-label={t('apiKeys.keyCreated')}
+            className="bg-muted min-w-0 flex-1 rounded-md p-3 font-mono text-sm break-all"
+            value={rawKey}
+          />
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={t('apiKeys.copyKey')}
+            onClick={handleCopy}
+          >
+            {copyStatus === 'copied' ? <Check /> : <Copy />}
           </Button>
         </div>
+        {copyStatus === 'failed' ? <p role="alert">{t('apiKeys.copyFailed')}</p> : null}
+        {copyStatus === 'copied' ? <p role="status">{t('apiKeys.copySuccess')}</p> : null}
 
-        <DialogFooter>
-          <Button onClick={onDismiss}>{t('apiKeys.keyCopied')}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <AlertDialogFooter>
+          <AlertDialogAction onClick={onDismiss}>{t('apiKeys.keyCopied')}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

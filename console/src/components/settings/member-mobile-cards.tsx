@@ -33,10 +33,12 @@ export function MemberMobileCards(props: MemberMobileCardsProps) {
         const isOwner = member.role === 'owner';
         return (
           <div key={member.id} className="rounded-lg border p-4">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="font-medium">{member.displayName || member.email}</p>
-                <p className="text-muted-foreground text-xs">{member.email}</p>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 wrap-anywhere">
+                {member.displayName ? <p className="font-medium">{member.displayName}</p> : null}
+                <p className={member.displayName ? 'text-muted-foreground text-xs' : 'font-medium'}>
+                  {member.email}
+                </p>
               </div>
               <Badge variant={roleBadgeVariant(member.role)}>
                 {t(`members.roles.${member.role}`)}
@@ -45,11 +47,13 @@ export function MemberMobileCards(props: MemberMobileCardsProps) {
             {canManage && !isOwner && !isSelf ? (
               <div className="mt-3 flex gap-2">
                 <RoleSelect
+                  label={t('members.roleFor', { email: member.email })}
                   value={member.role}
                   onValueChange={(role) => handleRoleChange(member, role)}
                   excludeOwner
                 />
                 <Button
+                  aria-label={t('members.removeFor', { email: member.email })}
                   variant="outline"
                   size="sm"
                   className="text-destructive"

@@ -1,26 +1,27 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"log/slog"
+	"net/mail"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rendis/feature-evaluator/internal/config"
 	"github.com/rendis/feature-evaluator/internal/domain/apikey"
+	"github.com/rendis/feature-evaluator/internal/domain/background"
 	"github.com/rendis/feature-evaluator/internal/domain/member"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
 // Context keys for auth information.
 const (
-	CtxUserEmail         = "userEmail"
-	CtxUserRole          = "userRole"
-	CtxAuthenticated     = "authenticated"
-	CtxAuthMethod        = "authMethod"
-	CtxBearerToken       = "bearerToken"
-	CtxRawAPIKey         = "rawApiKey"
-	CtxAPIKeyID          = "apiKeyID"
+	CtxUserEmail = "userEmail"
+	CtxUserRole  = "userRole"
+
+	CtxAuthMethod = "authMethod"
+
 	CtxAPIKeyPermissions = "apiKeyPermissions"
 )
 
@@ -30,54 +31,27 @@ const (
 	AuthMethodAPIKey = "apikey"
 )
 
-// Auth validates the Authorization header or dev mode mock.
-// In dev mode (AUTH_DISABLED=true), it uses DEV_USER_EMAIL and DEV_USER_ROLE.
-// In prod mode, it validates the JWT token against the OIDC provider,
-// looks up the member by email, and auto-claims ownership if the workspace is empty.
-func Auth(cfg config.AuthConfig, memberSvc *member.Service, jwtValidator *JWTValidator) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if cfg.Disabled {
-			c.Set(CtxUserEmail, cfg.DevUserEmail)
-			c.Set(CtxUserRole, member.Role(cfg.DevUserRole))
-			c.Set(CtxAuthenticated, true)
-			c.Set(CtxAuthMethod, AuthMethodJWT)
-			c.Next()
-			return
+// The identity used for workspace membership must have a usable email.
+// A provider may omit email_verified, but an explicit negative claim is binding.
+func workspaceIdentity(c *gin.Context, validator *JWTValidator, token string) *JWTClaims {
+	claims, err := validator.ValidateContext(c.Request.Context(), token)
+	if err == nil {
+		email, parseErr := mail.ParseAddress(claims.Email)
+		if parseErr == nil && email.Address == claims.Email && (claims.EmailVerified == nil || *claims.EmailVerified) {
+			return claims
 		}
-
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-			apiErr := apierror.NewUnauthorized("missing or invalid authorization header", "error.unauthorized")
-			apiErr.RequestID = GetRequestID(c)
-			c.AbortWithStatusJSON(apiErr.HTTPStatus, apierror.ErrorResponse{Error: apiErr})
-			return
-		}
-
-		token := strings.TrimPrefix(authHeader, "Bearer ")
-		claims, err := jwtValidator.Validate(token)
-		if err != nil {
-			slog.Warn("admin JWT validation failed", "error", err)
-			apiErr := apierror.NewUnauthorized("invalid bearer token", "error.invalidToken")
-			apiErr.RequestID = GetRequestID(c)
-			c.AbortWithStatusJSON(apiErr.HTTPStatus, apierror.ErrorResponse{Error: apiErr})
-			return
-		}
-
-		email := claims.Email
-		displayName := claims.Name
-
-		m := LookupOrClaimMember(c, memberSvc, email, displayName)
-		if m == nil {
-			return // response already sent by LookupOrClaimMember
-		}
-
-		c.Set(CtxUserEmail, m.Email)
-		c.Set(CtxUserRole, m.Role)
-		c.Set(CtxAuthenticated, true)
-		c.Set(CtxAuthMethod, AuthMethodJWT)
-		c.Set(CtxBearerToken, token)
-		c.Next()
 	}
+	apiErr := apierror.NewUnauthorized("invalid bearer token or workspace identity", "error.invalidToken")
+	apiErr.RequestID = GetRequestID(c)
+	c.AbortWithStatusJSON(apiErr.HTTPStatus, apierror.ErrorResponse{Error: apiErr})
+	return nil
+}
+
+func developmentIdentity(c *gin.Context, cfg config.AuthConfig) {
+	c.Set(CtxUserEmail, cfg.DevUserEmail)
+	c.Set(CtxUserRole, member.Role(cfg.DevUserRole))
+	c.Set(CtxAuthMethod, AuthMethodJWT)
+	c.Next()
 }
 
 // AdminAuth validates authentication for admin endpoints.
@@ -85,44 +59,43 @@ func Auth(cfg config.AuthConfig, memberSvc *member.Service, jwtValidator *JWTVal
 // JWT path: validates token, looks up member, sets role.
 // API key path: validates key, checks type==admin, sets permissions context.
 func AdminAuth(cfg config.AuthConfig, memberSvc *member.Service, jwtValidator *JWTValidator, apiKeySvc *apikey.Service) gin.HandlerFunc {
+	return workspaceAuth(cfg, memberSvc, jwtValidator, apiKeySvc, true)
+}
+
+// ConversionAuth requires existing workspace membership or an admin API key.
+// Recording an event must never claim ownership of an empty workspace.
+func ConversionAuth(cfg config.AuthConfig, memberSvc *member.Service, jwtValidator *JWTValidator, apiKeySvc *apikey.Service) gin.HandlerFunc {
+	return workspaceAuth(cfg, memberSvc, jwtValidator, apiKeySvc, false)
+}
+
+func workspaceAuth(cfg config.AuthConfig, memberSvc *member.Service, jwtValidator *JWTValidator, apiKeySvc *apikey.Service, allowClaim bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if cfg.Disabled {
-			c.Set(CtxUserEmail, cfg.DevUserEmail)
-			c.Set(CtxUserRole, member.Role(cfg.DevUserRole))
-			c.Set(CtxAuthenticated, true)
-			c.Set(CtxAuthMethod, AuthMethodJWT)
-			c.Next()
+			developmentIdentity(c, cfg)
 			return
 		}
 
 		authHeader := c.GetHeader("Authorization")
-		apiKeyHeader := getAPIKeyHeader(c)
+		apiKeyHeader := c.GetHeader("X-Api-Key")
 
 		// JWT path.
 		if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
 			token := strings.TrimPrefix(authHeader, "Bearer ")
-			claims, err := jwtValidator.Validate(token)
-			if err != nil {
-				slog.Warn("admin JWT validation failed", "error", err)
-				apiErr := apierror.NewUnauthorized("invalid bearer token", "error.invalidToken")
-				apiErr.RequestID = GetRequestID(c)
-				c.AbortWithStatusJSON(apiErr.HTTPStatus, apierror.ErrorResponse{Error: apiErr})
+			claims := workspaceIdentity(c, jwtValidator, token)
+			if claims == nil {
 				return
 			}
 
-			email := claims.Email
-			displayName := claims.Name
-
-			m := LookupOrClaimMember(c, memberSvc, email, displayName)
+			m := lookupMember(c, memberSvc, claims.Email, claims.Name, allowClaim)
 			if m == nil {
 				return
 			}
 
 			c.Set(CtxUserEmail, m.Email)
 			c.Set(CtxUserRole, m.Role)
-			c.Set(CtxAuthenticated, true)
+
 			c.Set(CtxAuthMethod, AuthMethodJWT)
-			c.Set(CtxBearerToken, token)
+
 			c.Next()
 			return
 		}
@@ -147,16 +120,15 @@ func AdminAuth(cfg config.AuthConfig, memberSvc *member.Service, jwtValidator *J
 				return
 			}
 
-			c.Set(CtxAuthenticated, true)
 			c.Set(CtxAuthMethod, AuthMethodAPIKey)
-			c.Set(CtxRawAPIKey, apiKeyHeader)
-			c.Set(CtxAPIKeyID, key.ID)
+
 			c.Set(CtxAPIKeyPermissions, key.Permissions)
 			c.Set(CtxUserEmail, "apikey:"+key.Name)
 
-			// Fire-and-forget lastUsedAt update.
 			keyID := key.ID
-			go apiKeySvc.UpdateLastUsed(c.Request.Context(), keyID)
+			background.Go(c.Request.Context(), func(ctx context.Context) {
+				apiKeySvc.UpdateLastUsed(ctx, keyID)
+			})
 
 			c.Next()
 			return
@@ -171,10 +143,7 @@ func AdminAuth(cfg config.AuthConfig, memberSvc *member.Service, jwtValidator *J
 	}
 }
 
-// LookupOrClaimMember finds the member by email. If not found and the collection
-// is empty, it auto-creates the first user as owner (first-user auto-claim).
-// Returns the member or nil (in which case the request is already aborted).
-func LookupOrClaimMember(c *gin.Context, memberSvc *member.Service, email, displayName string) *member.Member {
+func lookupMember(c *gin.Context, memberSvc *member.Service, email, displayName string, allowClaim bool) *member.Member {
 	m, err := memberSvc.GetByEmail(c.Request.Context(), email)
 	if err == nil {
 		return m
@@ -188,6 +157,13 @@ func LookupOrClaimMember(c *gin.Context, memberSvc *member.Service, email, displ
 		respErr := apierror.NewInternal("member lookup failed", "error.internal")
 		respErr.RequestID = GetRequestID(c)
 		c.AbortWithStatusJSON(respErr.HTTPStatus, apierror.ErrorResponse{Error: respErr})
+		return nil
+	}
+
+	if !allowClaim {
+		denied := apierror.NewForbidden("workspace membership required", "error.forbidden")
+		denied.RequestID = GetRequestID(c)
+		c.AbortWithStatusJSON(denied.HTTPStatus, apierror.ErrorResponse{Error: denied})
 		return nil
 	}
 
@@ -208,18 +184,6 @@ func LookupOrClaimMember(c *gin.Context, memberSvc *member.Service, email, displ
 	}
 
 	return claimed
-}
-
-// EvalAuth preserves raw eval request auth headers without validating them globally.
-// Feature-bound auth profiles decide whether the incoming request is authenticated.
-func EvalAuth(cfg config.AuthConfig, _ *JWTValidator, _ *apikey.Service) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if cfg.Disabled {
-			c.Next()
-			return
-		}
-		c.Next()
-	}
 }
 
 // GetUserEmail returns the authenticated user's email from context.
@@ -252,37 +216,4 @@ func GetAPIKeyPermissions(c *gin.Context) []string {
 		return v.([]string)
 	}
 	return nil
-}
-
-// GetBearerToken returns the validated bearer token from context.
-func GetBearerToken(c *gin.Context) string {
-	if v, ok := c.Get(CtxBearerToken); ok {
-		return v.(string)
-	}
-	return ""
-}
-
-// GetRawAPIKey returns the validated raw API key from context.
-func GetRawAPIKey(c *gin.Context) string {
-	if v, ok := c.Get(CtxRawAPIKey); ok {
-		return v.(string)
-	}
-	return ""
-}
-
-// IsAuthenticated returns whether the request is authenticated.
-func IsAuthenticated(c *gin.Context) bool {
-	if v, ok := c.Get(CtxAuthenticated); ok {
-		return v.(bool)
-	}
-	return false
-}
-
-// getAPIKeyHeader returns the API key from request headers.
-// Checks X-Api-Key first, then X-API-Key for OFREP spec compatibility.
-func getAPIKeyHeader(c *gin.Context) string {
-	if v := c.GetHeader("X-Api-Key"); v != "" {
-		return v
-	}
-	return c.GetHeader("X-API-Key")
 }

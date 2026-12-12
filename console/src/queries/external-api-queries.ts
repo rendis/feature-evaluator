@@ -7,18 +7,18 @@ export const externalApiQueries = {
   expressionProfile: () =>
     queryOptions({
       queryKey: [...externalApiQueries.all(), 'expression-profile'],
-      queryFn: externalApisApi.expressionProfile,
+      queryFn: ({ signal }) => externalApisApi.expressionProfile(signal),
       staleTime: 5 * 60 * 1000,
     }),
   list: () =>
     queryOptions({
       queryKey: [...externalApiQueries.all(), 'list'],
-      queryFn: externalApisApi.list,
+      queryFn: ({ signal }) => externalApisApi.list(signal),
     }),
   detail: (key: string) =>
     queryOptions({
       queryKey: [...externalApiQueries.all(), 'detail', key],
-      queryFn: () => externalApisApi.get(key),
+      queryFn: ({ signal }) => externalApisApi.get(key, signal),
       enabled: !!key,
     }),
 };

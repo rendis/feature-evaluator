@@ -1,4 +1,5 @@
 import { ArrowLeft } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import type { ReactNode } from 'react';
 
@@ -12,17 +13,24 @@ interface PageHeaderProps {
 }
 
 export function PageHeader({ title, description, actions, onBack }: PageHeaderProps) {
+  const { t } = useTranslation('common');
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-2">
         {onBack ? (
-          <Button variant="ghost" size="icon" onClick={onBack} className="shrink-0">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t('actions.back')}
+            onClick={onBack}
+            className="shrink-0"
+          >
             <ArrowLeft className="h-4 w-4" />
           </Button>
         ) : null}
-        <div>
+        <div className="min-w-0 wrap-anywhere">
           <h1 className="text-content-strong text-2xl font-bold tracking-tight">{title}</h1>
-          {description ? <p className="text-content-muted">{description}</p> : null}
+          {description ? <p className="text-content-muted mt-1 text-sm">{description}</p> : null}
         </div>
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}

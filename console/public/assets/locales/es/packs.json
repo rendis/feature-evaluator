@@ -1,129 +1,163 @@
 {
-  "title": "Feature Packs",
-  "description": "Gestione los packs de features y sus activaciones",
-  "createPack": "Nuevo Pack",
+  "title": "Packs",
+  "description": "Agrupa funciones, hereda las de otros packs y asigna cada plan a sus destinatarios.",
+  "createPack": "Crear pack",
   "edit": "Editar",
   "deletePack": "Eliminar",
-  "search": "Buscar packs...",
-  "featureCount": "features",
+  "search": "Buscar packs…",
+  "featureCount": "funciones",
   "enabled": "Activo",
   "disabled": "Inactivo",
   "fields": {
     "name": "Nombre",
-    "key": "Key",
-    "description": "Descripcion",
-    "features": "Features",
+    "key": "Clave",
+    "description": "Descripción",
+    "features": "Funciones",
     "enabled": "Activo",
     "created": "Creado",
     "actions": "Acciones"
   },
   "tabs": {
-    "features": "Features",
+    "features": "Funciones",
     "activations": "Activaciones"
   },
   "form": {
-    "createTitle": "Crear nuevo pack",
+    "createTitle": "Crear pack",
     "editTitle": "Editar pack",
-    "nameRequired": "El nombre es requerido",
-    "keyInvalid": "Formato invalido: use snake_case seguro con letras, numeros y guion bajo; debe comenzar con una letra (2-128 caracteres)",
-    "keyPattern": "Solo letras minusculas, numeros y guion bajo; el key se normaliza automaticamente a snake_case seguro y debe comenzar con una letra",
-    "featureSearchPlaceholder": "Buscar features para agregar...",
-    "noFeaturesFound": "No se encontraron features",
-    "success": "Pack guardado exitosamente",
-    "error": "Error al guardar pack"
+    "nameRequired": "Ingresa el nombre.",
+    "keyInvalid": "Usa entre 2 y 128 caracteres en snake_case. Empieza con una letra minúscula y usa solo letras minúsculas, números y guiones bajos.",
+    "keyPattern": "La clave se normaliza a snake_case y debe empezar con una letra.",
+    "featureSearchPlaceholder": "Buscar funciones…",
+    "noFeaturesFound": "No se encontraron funciones",
+    "success": "Pack guardado",
+    "error": "No se pudo guardar el pack",
+    "dialogDescription": "Elige las funciones y los packs de los que quieres heredar. Podrás asignar el pack en Activaciones.",
+    "enabled": "Habilitar pack",
+    "remove": "Quitar {{key}}",
+    "conflict": "El pack cambió durante la edición. Conserva tus cambios y vuelve a abrir el editor para ver la versión actual."
   },
   "toggle": {
-    "enableSuccess": "Pack activado",
-    "disableSuccess": "Pack desactivado",
-    "error": "Error al cambiar estado del pack"
+    "enableSuccess": "Pack habilitado",
+    "disableSuccess": "Pack deshabilitado",
+    "error": "No se pudo cambiar el estado del pack",
+    "label": "Habilitar pack {{key}}"
   },
   "delete": {
     "title": "Eliminar pack",
-    "description": "Esta seguro que desea eliminar el pack \"{{key}}\"? Se eliminaran el pack y todas las activaciones.",
+    "description": "¿Quieres eliminar el pack «{{key}}»? También se eliminarán sus activaciones.",
     "success": "Pack eliminado",
-    "error": "Error al eliminar pack"
+    "error": "No se pudo eliminar el pack"
   },
   "empty": {
     "title": "Sin packs",
-    "description": "Cree su primer feature pack para comenzar"
+    "description": "Crea tu primer pack para agrupar funciones."
   },
   "features": {
-    "add": "Agregar Features",
-    "removeSuccess": "Feature eliminado del pack",
-    "removeError": "Error al eliminar feature",
-    "addSuccess": "Features agregados al pack",
-    "addError": "Error al agregar features",
+    "add": "Agregar funciones",
+    "removeSuccess": "Función quitada del pack",
+    "removeError": "No se pudo quitar la función del pack",
+    "addSuccess": "Funciones agregadas al pack",
+    "addError": "No se pudieron agregar las funciones",
     "empty": {
-      "title": "Sin features en este pack",
-      "description": "Agregue features para comenzar a construir este pack"
+      "title": "Este pack aún no tiene funciones",
+      "description": "Agrega una función o selecciona un pack del que quieras heredar."
     },
     "removeConfirm": {
-      "title": "Eliminar feature",
-      "description": "Eliminar \"{{key}}\" de este pack?",
-      "confirm": "Eliminar"
+      "title": "Quitar función del pack",
+      "description": "¿Quieres quitar «{{key}}» de este pack?",
+      "confirm": "Quitar"
     },
     "addDialog": {
-      "title": "Agregar Features al Pack",
-      "search": "Buscar features...",
-      "selected": "{{count}} features seleccionados",
-      "noResults": "No se encontraron features",
-      "confirm": "Agregar Seleccionados ({{count}})"
-    }
+      "title": "Agregar funciones al pack",
+      "search": "Buscar funciones…",
+      "selected": "Selección: {{count}}",
+      "noResults": "No se encontraron funciones",
+      "confirm": "Agregar selección ({{count}})",
+      "capacity": "Puedes agregar hasta {{count}} más."
+    },
+    "direct": "Directas ({{count}})",
+    "inherited": "Heredadas ({{count}})",
+    "inheritanceHelp": "Para cambiar estas funciones, edita el pack de origen.",
+    "ruleHelp": "Usa la condición «Pack · {{key}}» en la regla de cada función para definir qué valor reciben los destinatarios."
   },
   "activations": {
+    "idButton": "ID",
+    "assignmentId": "ID de asignación de {{type}} «{{target}}»",
+    "copyId": "Copiar ID de asignación de {{type}} «{{target}}»",
+    "copyIdSuccess": "ID de asignación copiado",
+    "copyIdFailed": "No se pudo copiar el ID de asignación. Copia el texto seleccionado.",
     "activate": "Activar",
     "deactivate": "Desactivar",
-    "targetType": "Tipo de Destino",
-    "targetId": "ID de Destino",
-    "activatedBy": "Activado Por",
+    "targetType": "Tipo de destino",
+    "targetId": "ID de destino",
+    "activatedBy": "Activado por",
     "activated": "Activado",
     "expires": "Expira",
     "never": "Nunca",
-    "setExpiration": "Establecer expiracion",
-    "activateSuccess": "Pack activado",
-    "activateError": "Error al activar pack",
-    "deactivateSuccess": "Pack desactivado",
-    "deactivateError": "Error al desactivar pack",
+    "setExpiration": "Establecer fecha de vencimiento",
+    "activateSuccess": "Activación guardada",
+    "activateError": "No se pudo activar el pack",
+    "deactivateSuccess": "Activación eliminada",
+    "deactivateError": "No se pudo desactivar el pack",
     "empty": {
       "title": "Sin activaciones",
-      "description": "Active este pack para un destino para comenzar a usarlo"
+      "description": "Activa el pack para un destino."
     },
     "deactivateConfirm": {
-      "title": "Desactivar pack",
-      "description": "Desactivar \"{{pack}}\" para {{type}} \"{{target}}\"? Todos los features de este pack se desactivaran para este destino."
+      "title": "Quitar activación",
+      "description": "¿Quieres quitar la asignación de «{{pack}}» a {{type}} «{{target}}»? Se conservarán los demás packs."
     },
     "activateDialog": {
-      "title": "Activar Pack"
+      "title": "Activar pack",
+      "description": "Elige quién recibirá «{{key}}». Cada función conserva sus reglas y su valor predeterminado. La fecha de vencimiento usa tu hora local."
     },
     "targetIdLabel": {
-      "tenant": "ID de Tenant",
-      "campus": "ID de Campus",
-      "program": "ID de Programa"
+      "tenant": "ID de organización",
+      "campus": "ID de campus",
+      "program": "ID de programa"
     },
-    "targetIdPlaceholder": "Ingrese ID del destino..."
+    "keepSpaces": "Conservar los espacios al inicio y al final del ID",
+    "targetIdPlaceholder": "Ingresa el ID del destino…",
+    "invalidExpiry": "Elige una fecha y hora futuras.",
+    "expired": "Vencida",
+    "conflict": "Ya existe una activación vigente para este destino.",
+    "stale": "Esta activación cambió. Revisa la lista antes de intentarlo de nuevo.",
+    "search": "Buscar ID de destino…"
   },
   "targetTypes": {
-    "tenant": "Tenant",
+    "tenant": "Organización",
     "campus": "Campus",
     "program": "Programa"
   },
   "tier": {
-    "label": "Tier de plan",
-    "placeholder": "Seleccione un tier",
-    "none": "Sin tier"
+    "label": "Nivel del plan",
+    "placeholder": "Selecciona un nivel",
+    "none": "Sin nivel",
+    "search": "Buscar nivel…",
+    "empty": "No hay niveles con ese nombre.",
+    "categories": {
+      "entry": "Acceso inicial",
+      "growth": "Crecimiento",
+      "advanced": "Avanzados",
+      "top": "Superiores",
+      "special": "Especiales",
+      "technical": "Equipo técnico"
+    }
   },
   "inheritance": {
     "label": "Hereda de",
-    "placeholder": "Buscar packs para heredar...",
+    "placeholder": "Buscar packs para heredar…",
     "noResults": "No se encontraron packs"
   },
   "trial": {
-    "label": "Trial hasta",
-    "helper": "Mientras el trial este activo, las rules seran ignoradas"
+    "label": "Fecha de fin de la prueba",
+    "helper": "Durante la prueba, los destinatarios con una activación vigente reciben el valor de prueba definido en cada función.",
+    "clear": "Quitar fecha de fin"
   },
-  "resolvedFeatures": "{{count}} con herencia",
-  "trialActive": "Trial activo hasta {{date}}",
-  "trialExpired": "Trial finalizado",
+  "trialActive": "Prueba activa hasta {{date}}",
+  "trialExpired": "Prueba finalizada",
   "inheritsFromLabel": "Hereda de",
-  "packs": "Packs"
+  "packs": "Packs",
+  "details": "Ver detalles",
+  "inactiveNotice": "Este pack está deshabilitado. Sus activaciones se aplicarán cuando lo habilites."
 }

@@ -6,13 +6,13 @@ System design and runtime flow for the Feature Evaluator.
 
 The system has two deployable units:
 
-- `server/`: Go 1.25 API built with Gin, PostgreSQL, Redis, and `expr-lang`
+- `server/`: Go 1.26 API built with Gin, PostgreSQL, Redis, and `expr-lang`
 - `console/`: React 19 SPA built with Vite, TanStack Router, and TanStack Query
 
-The backend exposes two public API surfaces:
+The backend exposes two API surfaces:
 
 - `/features`: native evaluation and admin API
-- `/ofrep/v1`: OpenFeature Remote Evaluation Protocol endpoints
+- `/ofrep/v1` and `/features/ofrep/v1`: OpenFeature Remote Evaluation Protocol endpoints
 
 Workspace isolation is applied at request time through the `X-Workspace` header. If the header is absent, the server falls back to the `default` workspace for backward compatibility.
 
@@ -23,9 +23,9 @@ graph TD
     SDK["Client / Native SDK"] -->|POST /features/eval| GW["Gateway / Edge"]
     OFSDK["OpenFeature SDK"] -->|POST /ofrep/v1/evaluate/flags| GW
     Console["Admin Console<br/>React 19 SPA"] -->|/features/admin/*| GW
-    GW --> API["Feature Evaluator API<br/>Go 1.25 + Gin"]
+    GW --> API["Feature Evaluator API<br/>Go 1.26 + Gin"]
     API --> PG["PostgreSQL<br/>DB: feature_flags"]
-    API --> Redis["Redis 7<br/>Cache + Rate Limit"]
+    API --> Redis["Redis 7<br/>Cache, Rate Limits, Metrics"]
     API -.->|Optional| Ext["External Validation Endpoints"]
     API -.- Worker["Schedule Worker<br/>30s polling"]
     Worker --> PG
@@ -33,7 +33,7 @@ graph TD
 
 ## Backend Structure
 
-Dependency direction stays strict:
+Core evaluation and admin services use repository interfaces implemented by PostgreSQL and Redis adapters.
 
 ```text
 handlers -> domain services -> repository interfaces <- storage implementations
@@ -47,10 +47,10 @@ handlers -> domain services -> repository interfaces <- storage implementations
 | Config | `internal/config/` | env var parsing and defaults via Viper |
 | Server | `internal/server/` | route registration and middleware composition |
 | Middleware | `internal/server/middleware/` | auth, rate limit, workspace resolution, request pipeline |
-| Domain | `internal/domain/` | business rules with zero external dependencies |
+| Domain | `internal/domain/` | business rules, service orchestration, and repository interfaces |
 | Engine | `internal/engine/` | `expr-lang` compile/cache/evaluate |
 | External | `internal/external/` | outbound HTTP validation with circuit breaker |
-| Handler | `internal/handler/` | HTTP DTO translation only |
+| Handler | `internal/handler/` | HTTP input, response mapping, and route-specific access checks |
 | DTO | `internal/dto/` | request/response types and mappers |
 | Storage | `internal/storage/` | PostgreSQL and Redis adapters |
 | Errors | `pkg/apierror/` | structured API error responses |
@@ -71,7 +71,7 @@ handlers -> domain services -> repository interfaces <- storage implementations
 | `workspace` | workspace CRUD and request scoping |
 | `schedule` | scheduled feature changes and worker |
 | `experiment` | experiments, exposures, conversions, stats |
-| `metrics` | runtime metrics collection |
+| `metrics` | workspace dashboards, per-feature summaries, and trace persistence |
 
 ## Request Pipeline
 
@@ -83,7 +83,7 @@ Applied to all requests in this order:
 | --- | --- | --- |
 | 1 | `Recovery()` | panic recovery and structured error logging |
 | 2 | `RequestID()` | request correlation ID |
-| 3 | `BodySizeLimit(1<<20)` | 1 MB request cap |
+| 3 | `BodySizeLimit(1<<20)` | 1 MiB request cap |
 | 4 | `Logging()` | request/response logs via `slog` |
 | 5 | `CORS()` | origin validation and allowed headers |
 | 6 | `TenantExtractor()` | `X-Tenant-ID`, `X-Campus-ID`, `X-Program-ID` |
@@ -91,83 +91,47 @@ Applied to all requests in this order:
 
 ### Route-Level Middleware
 
-| Middleware | Routes | Responsibility |
-| --- | --- | --- |
-| `RequireActiveWorkspace()` | eval, OFREP, admin | rejects unknown or archived workspaces |
-| `EvalAuth()` | `/features/eval*`, `/ofrep/v1/*` | Bearer JWT or API key |
-| `AdminAuth()` | `/features/admin/*` | Bearer JWT or admin API key |
-| `WorkspaceReadAuth()` | workspace read routes | reads workspaces without requiring current workspace membership |
-| `WorkspaceManageAuth()` | workspace mutation routes | bootstrap-safe auth for workspace lifecycle |
-| `RequirePermission()` | admin sub-groups | per-role or per-API-key authorization |
-| `RateLimiter` | eval, OFREP, admin | Redis-backed fail-open rate limiting |
+| Routes | Authentication and authorization |
+| --- | --- |
+| `POST /features/eval`, `/features/eval/bulk`, `/features/eval/active`, and OFREP | Require an active workspace and apply the evaluation rate limiter by client IP. Each feature evaluates its own access policy and configured inbound auth profile against the request. |
+| `POST /features/eval/conversions` | Uses the evaluation rate limiter. Accepts either OIDC authentication for an existing workspace member or a workspace-scoped admin API key. Both require `experiments.write`. Conversion cannot claim an empty workspace. |
+| Most `/features/admin/*` routes | Require an active workspace and use `AdminAuth`. OIDC JWTs identify a workspace member, whose role determines permissions. Admin API keys are checked in the selected workspace and granted only their assigned permissions. The admin limiter uses the authenticated identity. |
+| `/features/admin/workspaces/*` | Uses `WorkspaceReadAuth` to authenticate OIDC identity independently of the selected workspace. Handlers enforce membership, owner, and bootstrap rules for the target workspace. |
+
+Native and OFREP evaluation use the same access policies. `public` permits anonymous evaluation. `optional` permits absent credentials and rejects attempted authentication that fails. `required` requires successful authentication. A feature with a legacy empty policy uses `required`. The inbound profile determines which credentials are read and how to validate them. Saving a public feature clears its profile. Use `optional` with a profile to accept anonymous calls and validate credentials when supplied. OIDC admin identity and feature credentials serve different roles.
 
 ## Evaluation Flow
 
-The native evaluation endpoints and OFREP endpoints both call the same `evaluation.Service`.
+The native and OFREP handlers call the same evaluation service. Workspace-wide listing preloads enabled features and omits unavailable flags. The service authorization gate runs before returning any flag value, including an inactive flag's default.
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant M as Middleware
-    participant H as Handler
-    participant S as Evaluation Service
-    participant EXP as Experiment Service
-    participant ENG as Expr Engine
-    participant SEG as Segment Service
-    participant DB as PostgreSQL
+1. Load the feature configuration for the workspace and determine availability from its enabled state, active window, and environment. An authorized single or explicitly requested flag outside that scope returns an availability reason with its default. If the stored default has the wrong type, the evaluation returns an error.
+2. For active features, resolve enabled packs containing the feature, including inherited membership. A matching unexpired tenant, campus, or program activation sets the pack grant. Rules and the simulator expose the resulting `derived.packGranted` and `derived.packs`. A grant by itself leaves the configured default unchanged.
+3. Return the trial value when a trial is active and a value is configured. The feature trial takes precedence. Each matching activation can grant a trial until the earlier of the pack's trial deadline and that activation's expiry. If several pack trials apply, use the latest valid end time.
+4. For a running experiment and a user ID, select a variant deterministically from the experiment ID and user ID. The service attempts to persist exposure before returning the assignment, with a 250 ms write deadline. A failed exposure write leaves the evaluation result intact and may prevent immediate conversion attribution. Conversions use the persisted exposure to resolve the variant and accept running or completed experiments.
+5. Resolve the segment memberships referenced by rules. In priority order, evaluate enabled rules with their segment source bindings and configured outbound API bindings. The first matching expression that passes its rollout returns the rule's value. If no rule applies, return the typed default.
 
-    C->>M: POST /features/eval or /ofrep/v1/evaluate/flags
-    M->>M: tenant headers + workspace + auth + rate limit
-    M->>H: parsed request
-    H->>S: Evaluate(featureKey, context, evalCtx)
-    S->>DB: load feature
-    S->>S: enabled / active window / environment checks
-    S->>S: resolve pack grants
-    S->>SEG: pre-resolve inSegment() memberships
-    S->>EXP: check running experiment for feature
-    alt experiment running
-        EXP-->>S: deterministic variant assignment
-        S-->>H: experiment result overrides rules and rollout
-    else no active experiment
-        loop rules by priority
-            S->>ENG: evaluate expression
-            alt expression matches
-                S->>S: scope + auth + rollout check
-                S-->>H: matched rule value
-            end
-        end
-        S-->>H: default value
-    end
-    H-->>C: JSON response
-```
+Configuration guides cover [features and rules](flows/features-flow.md) and [pack activations](flows/packs-flow.md).
 
-### Native Evaluation Order
+### Batch Evaluation
 
-1. Load feature for the current workspace.
-2. Reject disabled, not-yet-active, expired, or environment-mismatched features.
-3. Resolve pack activations; a granted pack can bypass rule scope restrictions.
-4. Pre-scan `inSegment()` calls and batch-resolve memberships.
-5. If a running experiment exists for the feature, assign a variant deterministically and return it.
-6. Otherwise evaluate rules by priority.
-7. For a matching rule, apply rollout percentage if configured.
-8. If a rule requires external validation, execute the outbound call.
-9. Fall back to `defaultValue` if no rule applies.
+- Native `/eval/bulk` evaluates the supplied list with up to 10 workers and preserves request order, including repeated keys.
+- Native `/eval/active` and OFREP bulk load enabled features and their attached rules and tags from PostgreSQL. They evaluate the list with up to 20 workers. Native `/eval/active` returns active results. OFREP bulk keeps eligible per-flag errors and omits unavailable and unauthorized flags, including flags whose profile could not be validated.
+- Native `/eval/bulk` loads each distinct feature key once per request. Every entry keeps its own context and result. A batch reuses the result of each inbound profile validation within the request. Pack lookup is shared per distinct target, and experiment assignments use one lazy batched PostgreSQL lookup. A single evaluation resolves packs directly from PostgreSQL, so revocation and expiry do not depend on the lifetime of a cached feature. A pack lookup must match both the feature ID and its revision. If another transaction edits the feature or its rules between reads, the affected evaluation fails and can be retried.
 
 ### Native Evaluation Reasons
 
-Internal responses use these reason values:
-
 | Reason | Meaning |
 | --- | --- |
-| `matched_rule` | a rule matched and returned its value |
-| `default_value` | no rule matched |
-| `experiment` | running experiment overrode rule evaluation |
+| `matched_rule` | an enabled rule matched and passed rollout |
+| `default_value` | no rule applied |
+| `trial_active` | an active trial supplied the value |
+| `experiment` | a running experiment supplied the assigned variant |
 | `feature_disabled` | feature disabled |
 | `not_yet_active` | before `activeFrom` |
 | `expired` | after `activeUntil` |
-| `environment_mismatch` | current environment not enabled |
-| `rollout_excluded` | rule matched but rollout excluded the user |
-| `error` | evaluation failed and was logged |
+| `environment_mismatch` | current environment outside the feature's scope |
+| `unauthorized` | feature access policy denied the request |
+| `error` | the evaluation failed |
 
 ## OFREP Adapter
 
@@ -175,39 +139,34 @@ Internal responses use these reason values:
 
 ### Context Mapping
 
-- `context.targetingKey` -> `context.user.id`
+Both OFREP endpoints require a nonempty `context.targetingKey`.
+
+- `context.targetingKey` fills `context.user.id` when no nested ID is set
 - `tenantId` -> `tenant.id`
 - `campusId` -> `campus.id`
 - `programId` -> `program.id`
-- other flat keys -> `user.*`
-- already namespaced nested contexts are accepted as-is
+- other flat attributes -> `user.*`, except the reserved top-level `id`
+- namespaced fields take precedence over flat attributes. Tenant, campus, and program headers fill gaps.
 
 ### OFREP Reason Mapping
 
 | Internal reason | OFREP reason |
 | --- | --- |
-| `matched_rule` | `TARGETING_MATCH` |
+| `matched_rule`, `trial_active` | `TARGETING_MATCH` |
 | `default_value` | `STATIC` |
 | `experiment` | `SPLIT` |
 | `feature_disabled`, `not_yet_active`, `expired`, `environment_mismatch` | `DISABLED` |
-| everything else | `UNKNOWN` |
+| `rollout_excluded` | `DEFAULT` |
+| `error` | `ERROR` |
+| other reasons | `UNKNOWN` |
 
-Bulk OFREP responses emit an `ETag`. Requests with a matching `If-None-Match` return `304 Not Modified`.
+OFREP bulk evaluates the request before computing an `ETag` from the serialized response. A response without per-flag errors uses `Cache-Control: private, no-cache` and returns `304 Not Modified` for a matching `If-None-Match`. A response containing per-flag errors uses `Cache-Control: no-store`.
 
 ## Workspace Isolation
 
-Every workspace-scoped entity stores `workspaceKey`, including:
+PostgreSQL repositories use the workspace from request context. Workspace-owned records include features, segments, packs, members, credentials, schedules, and experiments. Child records inherit scope through their owning entity or carry their own workspace key. Workspace-scoped unique constraints allow the same feature or pack key in different workspaces. The initial migration creates the `default` workspace used when `X-Workspace` is absent.
 
-- features
-- segments and segment members
-- packs and activations
-- tags
-- API keys
-- changelog entries
-- schedules
-- experiments, exposures, and conversions
-
-The startup migration ensures a `default` workspace exists and backfills legacy documents into that workspace. Unique indexes were widened so keys can repeat across workspaces.
+Redis feature, segment, profile, experiment, and telemetry keys also include the workspace. Tenant, campus, and program IDs are evaluation inputs for targeting within the selected workspace. Admin permissions come from workspace membership or a workspace-scoped admin key. The system CORS policy and the Redis rate-limit counters apply across workspaces. The CORS policy endpoint requires the owner's `security.manage` permission.
 
 ## Scheduled Changes
 
@@ -226,20 +185,23 @@ Runtime behavior:
 
 ## Caching and Resilience
 
-| Resource | Backend | Notes |
+| Resource | Backend | Behavior |
 | --- | --- | --- |
-| segment membership | Redis | 5 min TTL, invalidated on imports/deletes |
-| pack activations | Redis | 5 min TTL |
-| running experiment | Redis | 60 s TTL |
-| compiled expressions | in-memory | LRU cache of compiled programs |
-| JWKS | in-memory | cached and refreshed by validator |
-| external validation | Redis + circuit breaker | fail-open/fail-closed per rule behavior |
+| Feature configuration | Redis and PostgreSQL | Opt-in TTL per feature. A cache hit checks the PostgreSQL revision and current inbound profile reference. The snapshot holds configuration, rules, and tags. |
+| Segment membership and records | Redis | Configurable per-segment TTLs. Keys include the active dataset version so an import can switch datasets without reusing results from the previous version. |
+| Pack activations | PostgreSQL | Resolves membership, inheritance, and current activation expiry. Reuse is limited to the evaluation request. |
+| Running experiment | Redis and PostgreSQL | A single lookup can use an opt-in cached snapshot after verifying the running revision in PostgreSQL. Batch lookups load assignment data directly from PostgreSQL. |
+| Compiled expressions | In-memory LRU | Up to 10,000 compiled programs. Unbound rules on a feature evaluation can also reuse the prepared expression environment. |
+| Admin OIDC signing keys | In-memory | Ten-minute TTL. A new signing-key ID triggers a shared refresh while known keys remain available within their TTL. Failed refreshes and unresolved keys trigger a short retry cooldown. |
+| Custom inbound auth and outbound API results | Redis | Configured cache keys incorporate the workspace, resource identity, and revision. Outbound calls use circuit breakers. Each binding selects its result on a call failure through its fail-open or fail-closed setting. |
 
-Failure modes:
+A Redis outage bypasses the evaluation caches and rate limiter. PostgreSQL remains the source of truth for feature configurations, pack activations, experiment status, and evaluation error records. Changelog writes run as bounded background work where the server supplies a task group.
 
-- Redis is fail-open for caching and rate limiting.
-- evaluation errors are persisted to `eval_errors`.
-- changelog writes are fire-and-forget so admin mutations are not blocked by history persistence.
+## Metrics and Evaluation Traces
+
+The evaluation observer records each attempt once before filtering the response, including unauthorized or inactive candidates omitted from bulk lists. Tenant IDs go to aggregate counters and stay out of the stored trace. Dashboard metrics are scoped by workspace and grouped into UTC day buckets in Redis. The collector batches evaluation counts, reasons, tenants, environments, cache access, segment lookups, external latency, circuit breaker transitions, and rate-limit rejections. Buckets expire after seven UTC days. External latency keeps up to 1,000 samples per workspace per day.
+
+Per-feature observability is separate from the dashboard. A bounded background queue batches feature, component, rule, and external call summaries into Redis with 30-day expiry. PostgreSQL receives traces with errors, traces lasting at least 500 ms, and a deterministic sample of the remaining traces. Telemetry can be dropped if the queue fills or storage becomes unavailable. Both the dashboard metrics endpoints and per-feature observability endpoints require `audit.read`. If Redis cannot serve aggregates, the API reports HTTP 503. The trace history remains accessible through PostgreSQL.
 
 ## Frontend Structure
 
@@ -249,7 +211,9 @@ Failure modes:
 QueryClientProvider
   -> AuthProvider
     -> GlobalLoadingProvider
-      -> RouterProvider
+      -> TooltipProvider
+        -> Suspense
+          -> RouterProvider
 ```
 
 ### Frontend Patterns
@@ -276,11 +240,10 @@ The PostgreSQL schema is workspace-aware. Core tables include:
 - `tags`
 - `feature_rules`
 - `feature_tags`
-- `api_keys`
+- `api_keys`, `auth_profiles`, and `external_apis`
 - `packs`
-- `pack_features`
-- `pack_activations`
-- `eval_errors`
+- `pack_features`, `pack_activations`, and `pack_inheritance`
+- `evaluation_errors` and `evaluation_traces`
 - `changelog`
 - `workspaces`
 - `schedules`
@@ -292,4 +255,4 @@ The PostgreSQL schema is workspace-aware. Core tables include:
 
 - startup runs PostgreSQL migrations automatically
 - the HTTP server sets `ReadHeaderTimeout` to 5 seconds
-- graceful shutdown stops the metrics collector and schedule worker before closing infra clients
+- graceful shutdown stops the schedule and policy workers, drains HTTP handlers, then drains accepted telemetry and background writes before closing PostgreSQL and Redis. The process applies the configured shutdown deadline.

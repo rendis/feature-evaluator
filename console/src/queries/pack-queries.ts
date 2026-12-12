@@ -6,21 +6,27 @@ import { packsApi } from '@/api/packs';
 
 export const packQueries = {
   all: () => ['packs'] as const,
+  tiers: () =>
+    queryOptions({
+      queryKey: ['tiers'],
+      queryFn: ({ signal }) => packsApi.tiers(signal),
+      staleTime: Infinity,
+    }),
   list: (params: ListPacksParams = {}) =>
     queryOptions({
       queryKey: [...packQueries.all(), 'list', params],
-      queryFn: () => packsApi.list(params),
+      queryFn: ({ signal }) => packsApi.list(params, signal),
     }),
   detail: (key: string) =>
     queryOptions({
       queryKey: [...packQueries.all(), 'detail', key],
-      queryFn: () => packsApi.getByKey(key),
+      queryFn: ({ signal }) => packsApi.getByKey(key, signal),
       enabled: !!key,
     }),
-  activations: (key: string) =>
+  activations: (key: string, params: ListPacksParams) =>
     queryOptions({
-      queryKey: [...packQueries.all(), 'activations', key],
-      queryFn: () => packsApi.listActivations(key),
+      queryKey: [...packQueries.all(), 'activations', key, params],
+      queryFn: ({ signal }) => packsApi.listActivations(key, params, signal),
       enabled: !!key,
     }),
 };

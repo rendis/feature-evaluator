@@ -23,7 +23,8 @@ export function normalizeSecurityPolicy(
 }
 
 export const securityPoliciesApi = {
-  get: () => api.get<SecurityPolicy>(BASE).then(normalizeSecurityPolicy),
+  get: (signal?: AbortSignal) =>
+    api.get<SecurityPolicy>(BASE, signal).then(normalizeSecurityPolicy),
   update: (data: UpdateSecurityPolicyRequest) =>
     api.put<SecurityPolicy>(BASE, data).then(normalizeSecurityPolicy),
 };

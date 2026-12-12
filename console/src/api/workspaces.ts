@@ -1,5 +1,7 @@
 import { api } from './client';
 
+import type { MemberRole } from './types';
+
 export interface Workspace {
   id: string;
   key: string;
@@ -11,6 +13,25 @@ export interface Workspace {
   createdBy: string;
   archivedAt?: string | null;
   archivedBy?: string;
+  membershipRole?: MemberRole;
+  bootstrapAvailable?: boolean;
+}
+
+interface WorkspaceAccessResponse {
+  data: Workspace[];
+  canBootstrap: boolean;
+}
+
+export function chooseActiveWorkspace(
+  workspaces: Workspace[],
+  currentKey: string,
+): Workspace | undefined {
+  const active = workspaces.filter((workspace) => !workspace.archivedAt);
+  return (
+    active.find((workspace) => workspace.key === currentKey) ??
+    active.find((workspace) => !!workspace.membershipRole) ??
+    active[0]
+  );
 }
 
 export interface CreateWorkspaceRequest {
@@ -20,21 +41,17 @@ export interface CreateWorkspaceRequest {
 }
 
 export interface UpdateWorkspaceRequest {
+  expectedUpdatedAt?: string;
   name: string;
   description?: string;
 }
 
 const BASE = '/admin/workspaces';
 
-function buildQuery(params?: { includeArchived?: boolean }) {
-  if (!params?.includeArchived) return '';
-  return '?includeArchived=true';
-}
-
 export const workspacesApi = {
-  list: (params?: { includeArchived?: boolean }) =>
-    api.get<{ data: Workspace[] }>(`${BASE}${buildQuery(params)}`).then((r) => r.data),
-  get: (key: string) => api.get<Workspace>(`${BASE}/${key}`),
+  access: (signal?: AbortSignal) =>
+    api.get<WorkspaceAccessResponse>(`${BASE}?includeArchived=true`, signal),
+  get: (key: string, signal?: AbortSignal) => api.get<Workspace>(`${BASE}/${key}`, signal),
   create: (data: CreateWorkspaceRequest) => api.post<Workspace>(BASE, data),
   update: (key: string, data: UpdateWorkspaceRequest) => api.put<Workspace>(`${BASE}/${key}`, data),
   archive: (key: string) => api.post<undefined>(`${BASE}/${key}/archive`),

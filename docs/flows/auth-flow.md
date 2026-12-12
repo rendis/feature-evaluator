@@ -1,63 +1,29 @@
-# Auth Flow
+# Authentication Flow
 
 [< Back to Overview](../UI-FLOW.md)
-
----
 
 ## Flow Diagram
 
 ```mermaid
 flowchart TD
-  LOGIN["/login"]
-  CB["/auth/callback"]
-  DENIED["/auth/access-denied"]
-  DASH["/ (Dashboard)"]
-
-  LOGIN -- "Click 'Sign in'" --> CB
-  LOGIN -- "Already authenticated" --> DASH
-  CB -- "Success: member found" --> DASH
-  CB -- "Forbidden: not a member" --> DENIED
-  CB -- "Error: service unavailable" --> RETRY["Retry once"]
-  RETRY -- "Still fails" --> ERROR["Service Unavailable page"]
-  DENIED -- "'Back to login'" --> LOGIN
+  PAGE["Protected page"] -- "Signed out" --> LOGIN["/login"]
+  LOGIN -- "Sign in" --> OIDC["Identity provider"]
+  OIDC --> CALLBACK["/auth/callback"]
+  CALLBACK -- "Retry after failure" --> LOGIN
+  CALLBACK -- "Success" --> ACCESS["Check workspace access"]
+  PAGE -- "Signed in" --> ACCESS
+  ACCESS -- "Active membership" --> APP["Requested page or dashboard"]
+  ACCESS -- "First setup or archived workspace" --> SETUP["Workspace onboarding"]
+  ACCESS -- "No access" --> DENIED["/auth/access-denied"]
+  DENIED -- "Back to login" --> LOGIN
 ```
 
----
+## Sign in
 
-## Screens
+A protected page sends signed-out visitors to `/login` with a return path. Choose **Sign in** to continue with the identity provider. The callback exchanges the authorization code and returns you to the requested local page or `/`. If the callback fails, retry from login.
 
-### `/login` -- Login Page
+The console checks [workspace access](workspaces-flow.md) and loads your role before showing the page. If either request fails, use **Retry**. On the access denied page, **Back to login** signs out the current account so you can use another one.
 
-| Element          | Type     | Action                                      |
-| ---------------- | -------- | ------------------------------------------- |
-| "Sign in" button | Button   | Calls `login()` → OIDC redirect (PKCE S256) |
-| _(auto)_         | Redirect | If already authenticated → `/`              |
+## Session handling
 
-> **Dev mode**: Auth disabled, mock user injected via env vars. Login page auto-redirects.
-
----
-
-### `/auth/callback` -- Auth Callback
-
-| Element  | Type     | Action                                              |
-| -------- | -------- | --------------------------------------------------- |
-| _(auto)_ | Handler  | Exchanges OAuth code → tokens (sessionStorage)      |
-| _(auto)_ | API call | GET `/admin/members/me` → member found → dashboard  |
-| _(auto)_ | Redirect | Not found → `/auth/access-denied`                   |
-| _(auto)_ | Retry    | Error → retry once → "service unavailable" fallback |
-
----
-
-### `/auth/access-denied` -- Access Denied
-
-| Element                | Type | Action                |
-| ---------------------- | ---- | --------------------- |
-| "Back to login" button | Link | Navigates to `/login` |
-
----
-
-## Token Lifecycle
-
-- `automaticSilentRenew` for refresh
-- Token expired → modal "session expired" → re-auth → return to same URL
-- Backend: JWT validated via JWKS (cached 1hr in-memory)
+The console tries to renew the session silently. If it expires, the console clears local access and cached queries and redirects protected pages to login. In development with authentication disabled, the console skips the identity provider and uses the configured development identity.

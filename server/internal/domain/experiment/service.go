@@ -53,18 +53,10 @@ func (s *Service) Create(ctx context.Context, exp *Experiment) error {
 	if exp.FeatureKey == "" {
 		return apierror.NewBadRequest("feature key is required", "error.featureKeyRequired")
 	}
-	if len(exp.Variants) < 2 {
-		return apierror.NewBadRequest("at least 2 variants are required", "error.experimentMinVariants")
-	}
-	if err := validateVariants(exp.Variants); err != nil {
+	if err := s.validateExperimentVariants(ctx, exp.FeatureKey, exp.Variants); err != nil {
 		return err
 	}
 	exp.NormalizeCacheConfig()
-
-	// Verify feature exists.
-	if _, err := s.featureSvc.GetByKey(ctx, exp.FeatureKey); err != nil {
-		return err
-	}
 
 	// Check no running experiment for this feature.
 	existing, err := s.repo.FindRunningByFeatureKey(ctx, exp.FeatureKey)
@@ -110,16 +102,16 @@ func (s *Service) Update(ctx context.Context, exp *Experiment) error {
 	if err != nil {
 		return err
 	}
+	if !exp.UpdatedAt.IsZero() && !exp.UpdatedAt.Equal(existing.UpdatedAt) {
+		return apierror.NewConflict("experiment changed since it was loaded", "error.experimentConflict")
+	}
 	if existing.Status != StatusDraft {
 		return apierror.NewBadRequest("only draft experiments can be updated", "error.experimentNotDraft")
 	}
 	if exp.Name == "" {
 		return apierror.NewBadRequest("experiment name is required", "error.experimentNameRequired")
 	}
-	if len(exp.Variants) < 2 {
-		return apierror.NewBadRequest("at least 2 variants are required", "error.experimentMinVariants")
-	}
-	if err := validateVariants(exp.Variants); err != nil {
+	if err := s.validateExperimentVariants(ctx, existing.FeatureKey, exp.Variants); err != nil {
 		return err
 	}
 
@@ -133,9 +125,11 @@ func (s *Service) Update(ctx context.Context, exp *Experiment) error {
 		existing.Metrics = []Metric{}
 	}
 	existing.NormalizeCacheConfig()
-	existing.UpdatedAt = time.Now().UTC()
-
-	return s.repo.Update(ctx, existing)
+	if err := s.repo.Update(ctx, existing); err != nil {
+		return err
+	}
+	*exp = *existing
+	return nil
 }
 
 // Start transitions an experiment from draft/paused to running.
@@ -151,16 +145,33 @@ func (s *Service) Start(ctx context.Context, id string) error {
 		)
 	}
 
-	// Check no other running experiment for this feature.
+	// The feature lock protects the empty set of running experiments. Update
+	// also checks the draft/paused revision read above, including during a wait.
+	err = s.repo.WithFeatureLock(ctx, exp.FeatureKey, func(txCtx context.Context) error {
+		return s.startLocked(txCtx, exp)
+	})
+	if err != nil {
+		return err
+	}
+	s.invalidateCache(ctx, exp.FeatureKey)
+	return nil
+}
+
+func (s *Service) startLocked(ctx context.Context, exp *Experiment) error {
 	running, err := s.repo.FindRunningByFeatureKey(ctx, exp.FeatureKey)
 	if err != nil {
 		return fmt.Errorf("checking running experiments: %w", err)
 	}
-	if running != nil && running.ID != id {
+	if running != nil {
 		return apierror.NewConflict(
 			fmt.Sprintf("feature %q already has a running experiment", exp.FeatureKey),
 			"error.experimentAlreadyRunning",
 		)
+	}
+
+	// Revalidate persisted drafts and paused experiments against the current feature type.
+	if err := s.validateExperimentVariants(ctx, exp.FeatureKey, exp.Variants); err != nil {
+		return err
 	}
 
 	now := time.Now().UTC()
@@ -168,13 +179,7 @@ func (s *Service) Start(ctx context.Context, id string) error {
 	if exp.StartedAt == nil {
 		exp.StartedAt = &now
 	}
-	exp.UpdatedAt = now
-
-	if err := s.repo.Update(ctx, exp); err != nil {
-		return err
-	}
-	s.invalidateCache(ctx, exp.FeatureKey)
-	return nil
+	return s.repo.Update(ctx, exp)
 }
 
 // Pause transitions a running experiment to paused.
@@ -188,7 +193,6 @@ func (s *Service) Pause(ctx context.Context, id string) error {
 	}
 
 	exp.Status = StatusPaused
-	exp.UpdatedAt = time.Now().UTC()
 
 	if err := s.repo.Update(ctx, exp); err != nil {
 		return err
@@ -210,7 +214,6 @@ func (s *Service) Complete(ctx context.Context, id string) error {
 	now := time.Now().UTC()
 	exp.Status = StatusCompleted
 	exp.CompletedAt = &now
-	exp.UpdatedAt = now
 
 	if err := s.repo.Update(ctx, exp); err != nil {
 		return err
@@ -257,7 +260,6 @@ func (s *Service) DeclareWinner(ctx context.Context, id, variantKey string) erro
 		}
 
 		exp.WinnerKey = variantKey
-		exp.UpdatedAt = time.Now().UTC()
 		featureKey = exp.FeatureKey
 
 		return s.repo.Update(txCtx, exp)
@@ -357,11 +359,6 @@ func (s *Service) GetResults(ctx context.Context, id string) (*Results, error) {
 		return nil, err
 	}
 
-	exposureCounts, err := s.expRepo.CountByVariant(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("counting exposures: %w", err)
-	}
-
 	// Use the first metric for conversion counting. If no metrics, use exposures only.
 	var conversionCounts map[string]int64
 	if len(exp.Metrics) > 0 {
@@ -369,6 +366,12 @@ func (s *Service) GetResults(ctx context.Context, id string) (*Results, error) {
 		if err != nil {
 			return nil, fmt.Errorf("counting conversions: %w", err)
 		}
+	}
+
+	// Read exposures last so newly converted users are included in the denominator.
+	exposureCounts, err := s.expRepo.CountByVariant(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("counting exposures: %w", err)
 	}
 
 	var totalExposures, totalConversions int64
@@ -401,41 +404,55 @@ func (s *Service) GetResults(ctx context.Context, id string) (*Results, error) {
 		})
 	}
 
-	// Simple significance check: do any two variant CIs not overlap?
-	significant := false
-	for i := 0; i < len(variants); i++ {
-		for j := i + 1; j < len(variants); j++ {
-			if variants[i].ConfidenceHigh < variants[j].ConfidenceLow ||
-				variants[j].ConfidenceHigh < variants[i].ConfidenceLow {
-				significant = true
-				break
-			}
-		}
-		if significant {
-			break
-		}
-	}
-
 	return &Results{
 		ExperimentID:     id,
 		TotalExposures:   totalExposures,
 		TotalConversions: totalConversions,
 		Variants:         variants,
-		IsSignificant:    significant,
+		IsSignificant:    hasSignificantDifference(variants),
 	}, nil
 }
 
+// Only compare confidence intervals for variants that have observations.
+func hasSignificantDifference(variants []VariantStats) bool {
+	for i, a := range variants {
+		if a.Exposures == 0 {
+			continue
+		}
+		for _, b := range variants[i+1:] {
+			if b.Exposures > 0 && (a.ConfidenceHigh < b.ConfidenceLow || b.ConfidenceHigh < a.ConfidenceLow) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// FindRunningByFeatureKeys loads a single workspace snapshot for bulk evaluation.
+func (s *Service) FindRunningByFeatureKeys(ctx context.Context, keys []string) (map[string]*AssignmentConfig, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	return s.repo.FindRunningByFeatureKeys(ctx, keys)
+}
+
 // FindRunningByFeatureKey returns the running experiment for a feature, if any.
-// Uses Redis cache to avoid hitting the database on every evaluation.
+// A verified Redis hit avoids loading the experiment's full configuration.
 func (s *Service) FindRunningByFeatureKey(ctx context.Context, featureKey string) (*Experiment, error) {
 	trace, _ := observability.TraceRecorderFromContext(ctx)
 	stepStart := time.Now()
 	wsKey := workspace.KeyFromContext(ctx)
-	if exp, found := s.cachedRunningExperiment(ctx, wsKey, featureKey, trace, stepStart); found {
+	exp, err := s.cachedRunningExperiment(ctx, wsKey, featureKey)
+	if err != nil {
+		s.recordExperimentLookupTrace(trace, featureKey, true, 0, stepStart, "error")
+		return nil, err
+	}
+	if exp != nil {
+		s.recordExperimentLookupTrace(trace, featureKey, true, experimentLookupTTL(exp), stepStart, "cached")
 		return exp, nil
 	}
 
-	exp, err := s.repo.FindRunningByFeatureKey(ctx, featureKey)
+	exp, err = s.repo.FindRunningByFeatureKey(ctx, featureKey)
 	if err != nil {
 		s.recordExperimentLookupTrace(trace, featureKey, s.cache != nil, 0, stepStart, "error")
 		return nil, err
@@ -446,21 +463,26 @@ func (s *Service) FindRunningByFeatureKey(ctx context.Context, featureKey string
 	return exp, nil
 }
 
-func (s *Service) cachedRunningExperiment(
-	ctx context.Context,
-	wsKey, featureKey string,
-	trace observability.TraceRecorder,
-	stepStart time.Time,
-) (*Experiment, bool) {
+func (s *Service) cachedRunningExperiment(ctx context.Context, wsKey, featureKey string) (*Experiment, error) {
 	if s.cache == nil {
-		return nil, false
+		return nil, nil
 	}
 	exp, found := s.cache.GetRunning(ctx, wsKey, featureKey)
-	if !found || !canUseCachedRunningExperiment(exp) {
-		return nil, false
+	if !found {
+		return nil, nil
 	}
-	s.recordExperimentLookupTrace(trace, featureKey, true, experimentLookupTTL(exp), stepStart, "cached")
-	return exp, true
+	if canCacheRunningExperiment(exp) && exp.FeatureKey == featureKey {
+		current, err := s.repo.RunningSnapshotCurrent(ctx, exp)
+		if err != nil {
+			return nil, err
+		}
+		if current {
+			return exp, nil
+		}
+	}
+	// A cold evaluation may have written this snapshot after the transition's DEL.
+	s.cache.Invalidate(ctx, wsKey, featureKey)
+	return nil, nil
 }
 
 func (s *Service) cacheRunningExperiment(ctx context.Context, wsKey, featureKey string, exp *Experiment) {
@@ -501,12 +523,8 @@ func (s *Service) recordExperimentLookupTrace(
 	})
 }
 
-func canUseCachedRunningExperiment(exp *Experiment) bool {
-	return exp == nil || (exp.LookupCacheEnabled && exp.LookupCacheTTLSeconds > 0)
-}
-
 func canCacheRunningExperiment(exp *Experiment) bool {
-	return exp != nil && exp.LookupCacheEnabled && exp.LookupCacheTTLSeconds > 0
+	return exp != nil && exp.Status == StatusRunning && exp.LookupCacheEnabled && exp.LookupCacheTTLSeconds > 0
 }
 
 func experimentLookupTTL(exp *Experiment) int {
@@ -521,6 +539,28 @@ func (s *Service) invalidateCache(ctx context.Context, featureKey string) {
 		wsKey := workspace.KeyFromContext(ctx)
 		s.cache.Invalidate(ctx, wsKey, featureKey)
 	}
+}
+
+func (s *Service) validateExperimentVariants(ctx context.Context, featureKey string, variants []Variant) error {
+	if len(variants) < 2 {
+		return apierror.NewBadRequest("at least 2 variants are required", "error.experimentMinVariants")
+	}
+	if err := validateVariants(variants); err != nil {
+		return err
+	}
+	f, err := s.featureSvc.GetByKey(ctx, featureKey)
+	if err != nil {
+		return err
+	}
+	for _, v := range variants {
+		if !f.ValueType.Accepts(v.Value) {
+			return apierror.NewBadRequest(
+				fmt.Sprintf("variant %q requires a %s value", v.Key, f.ValueType),
+				"error.invalidValueType",
+			)
+		}
+	}
+	return nil
 }
 
 func validateVariants(variants []Variant) error {

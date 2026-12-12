@@ -1,78 +1,74 @@
 {
   "title": "Panel",
-  "description": "Vista general del sistema",
+  "description": "Actividad y rendimiento de este espacio",
   "stats": {
-    "totalFeatures": "Total features",
-    "activeFeatures": "Features activos",
-    "totalSegments": "Total segmentos",
-    "totalMembers": "Total miembros"
+    "totalFeatures": "Features",
+    "activeFeatures": "Habilitadas",
+    "totalSegments": "Segmentos",
+    "totalMembers": "Membresías"
   },
   "activity": {
-    "title": "Actividad reciente",
-    "empty": "Sin actividad reciente",
-    "types": {
-      "feature_created": "Creado",
-      "feature_updated": "Actualizado",
-      "feature_toggled": "Alternado",
-      "rule_created": "Regla creada",
-      "rule_updated": "Regla actualizada"
-    }
+    "title": "Últimas features modificadas",
+    "empty": "Aún no hay cambios"
   },
   "errors": {
-    "title": "Resumen de errores",
-    "empty": "Sin errores recientes",
-    "viewAll": "Ver auditoria completa"
+    "title": "Errores registrados",
+    "empty": "No hay errores registrados",
+    "viewAll": "Ver auditoría",
+    "types": {
+      "expression_error": "Expresión de regla",
+      "external_call_error": "Llamada externa",
+      "timeout": "Tiempo de espera agotado",
+      "internal_error": "Error interno",
+      "circuit_open": "Circuito abierto"
+    }
   },
   "operations": {
-    "title": "Estado del sistema",
+    "title": "Servicios",
     "globalLabel": "Global",
-    "globalScope": "Estado operativo global de PostgreSQL, Redis y métricas de runtime.",
-    "lastChecked": "Ultima revision: {{time}}",
+    "globalScope": "Este espacio · Hoy (UTC)",
+    "lastChecked": "Revisado a las {{time}}",
     "refresh": "Actualizar estado",
     "latency": "Latencia",
+    "noSamples": "Sin muestras",
     "unavailable": "No disponible",
     "error": "No se pudo cargar el estado del sistema.",
     "circuitOpenUntil": "Circuito abierto hasta {{time}}",
     "status": {
-      "healthy": "Saludable",
-      "degraded": "Degradado",
-      "unhealthy": "No saludable"
+      "healthy": "En línea",
+      "unhealthy": "Sin servicio",
+      "degraded": "Degradado"
     },
     "services": {
       "postgresql": "PostgreSQL",
       "redis": "Redis"
     },
     "metrics": {
-      "evaluationsToday": "Evaluaciones hoy",
-      "errorsToday": "Errores hoy",
-      "cacheHitRatio": "Cache hit ratio",
-      "rateLimitRejectsToday": "Rechazos por rate limit",
+      "evaluationsToday": "Evaluaciones",
+      "errorsToday": "Errores",
+      "cacheHitRatio": "Aciertos de caché",
+      "rateLimitRejectsToday": "Rechazos por límite",
       "externalLatency": "Latencia externa",
-      "circuitBreakerEvents": "Eventos del circuit breaker"
-    }
+      "circuitBreakerEvents": "Aperturas / cierres"
+    },
+    "degradedMetrics": "Las métricas no están disponibles temporalmente."
   },
   "empty": {
-    "title": "Sin features",
-    "description": "Comience creando su primer feature flag",
+    "title": "Crea tu primera feature",
+    "description": "Define su valor predeterminado y las reglas que controlarán el acceso.",
     "cta": "Crear feature"
   },
   "metrics": {
-    "title": "Metricas de Evaluacion",
-    "totalEvals": "Evaluaciones Hoy",
-    "errorRate": "Tasa de Error",
-    "cacheHitRatio": "Cache Hit Ratio",
-    "topFeatures": "Top Features",
-    "reasonsTitle": "Razones de Evaluacion",
-    "environments": "Por Ambiente",
-    "empty": "Sin datos de evaluacion",
-    "reasons": {
-      "matched_rule": "Regla aplicada",
-      "default_value": "Valor por defecto",
-      "feature_disabled": "Feature deshabilitado",
-      "error": "Error",
-      "not_yet_active": "Aun no activo",
-      "expired": "Expirado",
-      "environment_mismatch": "Ambiente no coincide"
-    }
+    "title": "Últimos 7 días · UTC",
+    "totalEvals": "{{total}} evaluaciones",
+    "errorRate": "Errores {{errors}} ({{rate}})",
+    "reasonsTitle": "Motivos",
+    "empty": "Aún no hay datos de evaluación",
+    "featuresTitle": "Features",
+    "environmentsTitle": "Entornos",
+    "refresh": "Actualizar panel",
+    "distribution": "Desglose de evaluaciones",
+    "trend": "Evaluaciones por día",
+    "selectDay": "Selecciona un día para ver las evaluaciones y los errores"
   }
 }

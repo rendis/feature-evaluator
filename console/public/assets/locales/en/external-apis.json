@@ -24,6 +24,12 @@
     "requestSent": "Request sent",
     "responseReceived": "Response received"
   },
+  "a11y": {
+    "fieldInRow": "{{name}} for {{path}}",
+    "removeField": "Remove field {{path}}",
+    "toggleTemplate": "Use placeholder in {{path}}",
+    "removeHeader": "Remove header {{name}}"
+  },
   "fields": {
     "name": "Name",
     "key": "Key",
@@ -155,6 +161,14 @@
     "params": "{{count}} params",
     "headers": "{{count}} headers",
     "version": "v{{version}}"
+  },
+  "editConflict": {
+    "message": "This record changed after you opened it. Your draft is still here.",
+    "reload": "Reload current version",
+    "discardMessage": "Loading the current version will discard your draft.",
+    "discardAndReload": "Discard and reload",
+    "reloading": "Loading the current version",
+    "reloadError": "Could not load the current version. Your draft was kept."
   },
   "delete": {
     "title": "Delete External API",

@@ -11,18 +11,18 @@ import { ApiErrorState } from '@/components/shared/error-state';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PageHeader } from '@/components/shared/page-header';
 import { PermissionButton } from '@/components/shared/permission-button';
+import { usePermissions } from '@/hooks/use-permissions';
 import { memberQueries } from '@/queries/member-queries';
 
 export const Route = createFileRoute('/_authenticated/settings/members')({
   component: MembersPage,
   pendingComponent: () => <LoadingSkeleton rows={5} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function MembersPage() {
   const { t } = useTranslation('settings');
+  const { can } = usePermissions();
   const [formOpen, setFormOpen] = useState(false);
   const { data: members } = useSuspenseQuery(memberQueries.list());
 
@@ -45,7 +45,7 @@ function MembersPage() {
         <MemberTable members={members} />
       )}
 
-      <MemberForm open={formOpen} onOpenChange={setFormOpen} />
+      {formOpen && can('members.manage') ? <MemberForm open onOpenChange={setFormOpen} /> : null}
     </div>
   );
 }

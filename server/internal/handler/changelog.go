@@ -28,13 +28,16 @@ func NewChangelogHandler(svc *changelog.Service) *ChangelogHandler {
 // @Param entityKey query string false "Filter by entity key"
 // @Param actor query string false "Filter by actor"
 // @Param action query string false "Filter by action"
-// @Param from query string false "Start date (RFC3339)"
-// @Param to query string false "End date (RFC3339)"
+// @Param from query string false "Inclusive start (RFC3339 or UTC YYYY-MM-DD)"
+// @Param to query string false "Inclusive end (RFC3339 or UTC YYYY-MM-DD)"
 // @Param page query int false "Page number (default 1)"
 // @Param pageSize query int false "Page size (default 20)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ListResponse[dto.ChangeEntryResponse]
+// @Failure 400 {object} dto.ErrorResponse
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/changelog [get]
 func (h *ChangelogHandler) List(c *gin.Context) {
 	params := changelog.ListParams{
@@ -70,13 +73,16 @@ func (h *ChangelogHandler) List(c *gin.Context) {
 // @Param entityKey path string true "Entity key"
 // @Param actor query string false "Filter by actor"
 // @Param action query string false "Filter by action"
-// @Param from query string false "Start date (RFC3339)"
-// @Param to query string false "End date (RFC3339)"
+// @Param from query string false "Inclusive start (RFC3339 or UTC YYYY-MM-DD)"
+// @Param to query string false "Inclusive end (RFC3339 or UTC YYYY-MM-DD)"
 // @Param page query int false "Page number (default 1)"
 // @Param pageSize query int false "Page size (default 20)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ListResponse[dto.ChangeEntryResponse]
+// @Failure 400 {object} dto.ErrorResponse
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/changelog/{entityType}/{entityKey} [get]
 func (h *ChangelogHandler) ListByEntity(c *gin.Context) {
 	entityType := c.Param("entityType")

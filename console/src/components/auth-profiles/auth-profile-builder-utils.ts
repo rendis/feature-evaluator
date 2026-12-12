@@ -1,7 +1,8 @@
+import { KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
+
+import type { CreateAuthProfileRequest } from '@/api/authprofiles';
 import type { AuthProfile, AuthProfileType } from '@/api/types';
 import type { TFunction } from 'i18next';
-
-import { KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
 
 export type UseCase = AuthProfileType;
 export type MappingSourceType = 'request_header' | 'request_body';
@@ -12,7 +13,8 @@ export interface StaticHeader {
   key: string;
   value: string;
 }
-export type SuccessRuleType = 'any_2xx' | 'status' | 'json_field' | 'response_header' | 'text_contains';
+export type SuccessRuleType =
+  'any_2xx' | 'status' | 'json_field' | 'response_header' | 'text_contains';
 
 export interface MappingRow {
   id: string;
@@ -68,8 +70,7 @@ export interface DraftState {
 }
 
 export function serializeSnapshot(draft: DraftState) {
-  const stripIds = <T extends { id: string }>(rows: T[]) =>
-    rows.map(({ id: _, ...rest }) => rest);
+  const stripIds = <T extends { id: string }>(rows: T[]) => rows.map(({ id: _, ...rest }) => rest);
   return JSON.stringify({
     name: draft.name,
     active: draft.active,
@@ -89,21 +90,30 @@ export function serializeSnapshot(draft: DraftState) {
 }
 
 export function createDraft(profile?: AuthProfile | null): DraftState {
-  const type = profile?.type ?? 'api_key';
-  const config = profile?.config ?? {};
-  const headers = parseMappingRows((config.headers as unknown[]) ?? [], 'header');
-  const body = parseMappingRows((config.body as unknown[]) ?? [], 'body');
-  const requestHeaders = parseStaticHeaders((config.requestHeaders as unknown[]) ?? []);
-
+  const saved: Partial<AuthProfile> = profile ?? {};
+  const type = saved.type ?? 'api_key';
+  const config = saved.config ?? {};
   return {
-    name: profile?.name ?? '',
-    key: profile?.key ?? '',
-    active: profile?.active ?? true,
+    name: saved.name ?? '',
+    key: saved.key ?? '',
+    active: saved.active ?? true,
     type,
-    cacheEnabled: profile?.cacheEnabled ?? (profile?.cacheTTLSeconds ?? 0) > 0,
-    cacheTTLSeconds: profile?.cacheTTLSeconds ? String(profile.cacheTTLSeconds) : '300',
+    cacheEnabled: saved.cacheEnabled ?? (saved.cacheTTLSeconds ?? 0) > 0,
+    cacheTTLSeconds: saved.cacheTTLSeconds ? String(saved.cacheTTLSeconds) : '300',
+    ...createConfigurationDraft(config),
+    test: {
+      bearerToken: defaultTestBearerToken(type),
+      headers: JSON.stringify(defaultTestHeaders(type, config), null, 2),
+      query: JSON.stringify(defaultTestQuery(type, config), null, 2),
+      body: JSON.stringify(defaultTestBody(type), null, 2),
+    },
+  };
+}
+
+function createConfigurationDraft(config: Record<string, unknown>) {
+  return {
     apiKey: {
-      location: (config.location as 'header' | 'query') ?? 'header',
+      location: (config.location as DraftState['apiKey']['location']) ?? 'header',
       name: (config.name as string) ?? 'X-Api-Key',
       prefix: (config.prefix as string) ?? '',
       secret: '',
@@ -112,23 +122,21 @@ export function createDraft(profile?: AuthProfile | null): DraftState {
       issuer: (config.issuer as string) ?? '',
       audience: (config.audience as string) ?? '',
     },
-    custom: {
-      url: (config.url as string) ?? '',
-      method: (config.method as 'GET' | 'POST') ?? 'POST',
-      timeout: config.timeout ? String(config.timeout) : '5000',
-      outboundAuthHeaderName: (config.outboundAuthHeaderName as string) ?? '',
-      outboundApiKey: '',
-      requestHeaders,
-      headerMappings: headers,
-      bodyMappings: body,
-      successRule: parseSuccessRule(config.successRule as Record<string, unknown> | undefined),
-    },
-    test: {
-      bearerToken: defaultTestBearerToken(type),
-      headers: JSON.stringify(defaultTestHeaders(type, config), null, 2),
-      query: JSON.stringify(defaultTestQuery(type, config), null, 2),
-      body: JSON.stringify(defaultTestBody(type), null, 2),
-    },
+    custom: createCustomDraft(config),
+  };
+}
+
+function createCustomDraft(config: Record<string, unknown>): DraftState['custom'] {
+  return {
+    url: (config.url as string) ?? '',
+    method: (config.method as DraftState['custom']['method']) ?? 'POST',
+    timeout: config.timeout ? String(config.timeout) : '5000',
+    outboundAuthHeaderName: (config.outboundAuthHeaderName as string) ?? '',
+    outboundApiKey: '',
+    requestHeaders: parseStaticHeaders((config.requestHeaders as unknown[]) ?? []),
+    headerMappings: parseMappingRows((config.headers as unknown[]) ?? [], 'header'),
+    bodyMappings: parseMappingRows((config.body as unknown[]) ?? [], 'body'),
+    successRule: parseSuccessRule(config.successRule as Record<string, unknown> | undefined),
   };
 }
 
@@ -142,7 +150,7 @@ export function slugifyName(value: string) {
     .replace(/_+/g, '_');
 }
 
-export function buildPayload(draft: DraftState, key: string) {
+export function buildPayload(draft: DraftState, key: string): CreateAuthProfileRequest {
   const cacheTTLSeconds =
     draft.cacheEnabled && draft.type !== 'api_key' && draft.type !== 'oidc_standard'
       ? normalizePositiveInt(draft.cacheTTLSeconds, 300)
@@ -207,33 +215,34 @@ export function buildPayload(draft: DraftState, key: string) {
   };
 }
 
-export function validateDraft(draft: DraftState, t: TFunction<'settings'>) {
+export function validateDraft(
+  draft: DraftState,
+  t: TFunction<'settings'>,
+  hasStoredSecret = false,
+) {
   if (!draft.name.trim()) {
     return t('authProfiles.nameRequired');
   }
-  if (!slugifyName(draft.name)) {
+  if (!draft.key && !slugifyName(draft.name)) {
     return t('authProfiles.validation.invalidGeneratedKey');
   }
-  if (draft.type === 'api_key') {
-    if (!draft.apiKey.name.trim()) return t('authProfiles.validation.apiKeyNameRequired');
-    if (!draft.apiKey.secret.trim() && draft.active) {
-      return t('authProfiles.validation.apiKeySecretRequired');
-    }
-  }
-  if (draft.type === 'oidc_standard' && !draft.oidc.issuer.trim()) {
-    return t('authProfiles.validation.oidcIssuerRequired');
-  }
-  if (draft.type === 'oidc_standard' && !draft.oidc.audience.trim()) {
-    return t('authProfiles.validation.oidcAudienceRequired');
-  }
-  if (draft.type === 'custom') {
-    if (!draft.custom.url.trim()) return t('authProfiles.validation.customUrlRequired');
-    if (
-      !draft.custom.headerMappings.some(isMappingComplete) &&
-      !draft.custom.bodyMappings.some(isMappingComplete)
-    ) {
-      return t('authProfiles.validation.mappingRequired');
-    }
+  switch (draft.type) {
+    case 'api_key':
+      if (!draft.apiKey.name.trim()) return t('authProfiles.validation.apiKeyNameRequired');
+      if (!draft.apiKey.secret.trim() && !hasStoredSecret) {
+        return t('authProfiles.validation.apiKeySecretRequired');
+      }
+      break;
+    case 'oidc_standard':
+      if (!draft.oidc.issuer.trim()) return t('authProfiles.validation.oidcIssuerRequired');
+      if (!draft.oidc.audience.trim()) return t('authProfiles.validation.oidcAudienceRequired');
+      break;
+    case 'custom':
+      if (!draft.custom.url.trim()) return t('authProfiles.validation.customUrlRequired');
+      if (![...draft.custom.headerMappings, ...draft.custom.bodyMappings].some(isMappingComplete)) {
+        return t('authProfiles.validation.mappingRequired');
+      }
+      break;
   }
   return null;
 }

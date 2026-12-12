@@ -1,18 +1,13 @@
 import { useTranslation } from 'react-i18next';
 
-import type { RuleDraft } from './rule-builder-utils';
+import { MAX_RULE_PRIORITY, validPriority, type RuleDraft } from './rule-builder-utils';
+
 import type { ValueType } from '@/api/types';
 import type { Dispatch, SetStateAction } from 'react';
 
+import { FeatureValueInput } from '@/components/features/feature-step-value';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 
 interface StepRuleProps {
@@ -23,6 +18,7 @@ interface StepRuleProps {
 
 export function StepRule({ draft, valueType, onChange }: StepRuleProps) {
   const { t } = useTranslation('rules');
+  const invalidPriority = !validPriority(draft.priority, draft.legacyPriority);
 
   return (
     <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-1">
@@ -50,70 +46,33 @@ export function StepRule({ draft, valueType, onChange }: StepRuleProps) {
           <Input
             id="priority"
             type="number"
-            min={1}
-            max={10000}
-            value={draft.priority}
+            min={draft.legacyPriority === draft.priority ? undefined : 0}
+            max={draft.legacyPriority === draft.priority ? undefined : MAX_RULE_PRIORITY}
+            value={Number.isFinite(draft.priority) ? draft.priority : ''}
+            aria-invalid={invalidPriority}
+            aria-describedby={invalidPriority ? 'priority-error' : undefined}
             onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) onChange((c) => ({ ...c, priority: v }));
+              const priority = e.currentTarget.valueAsNumber;
+              onChange((c) => ({ ...c, priority }));
             }}
           />
+          {invalidPriority && (
+            <p id="priority-error" className="text-destructive text-sm" role="alert">
+              {t('form.invalidPriority')}
+            </p>
+          )}
         </div>
       </div>
 
       <div className="space-y-2">
         <Label htmlFor="value">{t('fields.value')}</Label>
-        <RuleValueInput
+        <FeatureValueInput
+          id="value"
           value={draft.value}
           valueType={valueType}
           onChange={(v) => onChange((c) => ({ ...c, value: v }))}
         />
       </div>
-
     </div>
   );
 }
-
-function RuleValueInput({
-  value,
-  valueType,
-  onChange,
-}: {
-  value: string;
-  valueType: ValueType;
-  onChange: (value: string) => void;
-}) {
-  if (valueType === 'boolean') {
-    return (
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger id="value">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="true">true</SelectItem>
-          <SelectItem value="false">false</SelectItem>
-        </SelectContent>
-      </Select>
-    );
-  }
-  if (valueType === 'json') {
-    return (
-      <textarea
-        id="value"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        rows={4}
-        className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      />
-    );
-  }
-  return (
-    <Input
-      id="value"
-      type={valueType === 'number' ? 'number' : 'text'}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    />
-  );
-}
-

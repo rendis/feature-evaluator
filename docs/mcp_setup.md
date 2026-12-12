@@ -1,227 +1,81 @@
-# MCP Setup — mcp-openapi-proxy
+# Feature Evaluator over MCP
 
-This guide explains how to configure the MCP server for the Feature Evaluator API using `mcp-openapi-proxy`.
+The repository's [`.mcp.json`](../.mcp.json) starts [mcp-openapi-proxy](https://github.com/rendis/mcp-openapi-proxy) over stdio. It reads the local [OpenAPI 3 specification](../server/docs/openapi.yaml) at startup. Discovery works offline. Executing an operation sends a real HTTP request to the configured server.
 
-## What Is mcp-openapi-proxy?
+## Start locally
 
-A Go binary that reads the OpenAPI/Swagger spec and auto-generates MCP tools — one per API endpoint. Each tool executes real HTTP calls against the backend, so AI agents can manage feature flags, segments, packs, and everything else directly.
+1. Install the tested proxy version with Go 1.26.1 or newer and make the executable available on the MCP client's `PATH`.
 
-Tool naming pattern: `{prefix}_{method}_{sanitized_path}`
-
-Examples:
-- `fe_list_features` — List all features
-- `fe_create_feature` — Create a feature
-- `fe_get_feature` — Get feature by key
-- `fe_evaluate` — Evaluate a single feature
-- `fe_bulk_evaluate` — Bulk evaluate features
-- `fe_get_feature_observability_overview` — Feature-level observability summary
-- `fe_get_feature_observability_traces` — Persisted evaluation traces for audit
-
-## Prerequisites
-
-1. **Go 1.21+** installed
-2. **Install the binary:**
-
-   ```bash
-   go install github.com/rendis/mcp-openapi-proxy/cmd/mcp-openapi-proxy@latest
+   ```sh
+   go install github.com/rendis/mcp-openapi-proxy/cmd/mcp-openapi-proxy@v0.0.0-20260429174508-dd166a0c6178
+   command -v mcp-openapi-proxy
    ```
 
-3. **Swagger spec generated** (if modifying handlers):
+2. Start the [local backend](../README.md) and check `curl -fsS http://localhost:8080/features/healthz`. Adjust the port for your instance.
+3. Launch the MCP server from the repository root. Clients that load project `.mcp.json` can use the checked-in entry. For clients starting elsewhere, use an absolute path for `MCP_SPEC` in your local config. Keep `/features` at the end of `MCP_BASE_URL`.
 
-   ```bash
-   make swagger
-   ```
-
-## Environment Variables
-
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `MCP_SPEC` | URL or path to the OpenAPI spec | `https://raw.githubusercontent.com/rendis/feature-evaluator/main/server/docs/openapi.yaml` |
-| `MCP_BASE_URL` | Base URL for API calls | `http://localhost:8080/features` |
-| `MCP_AUTH_TOKEN` | Static auth token (dev mode) | `dev-token` |
-| `MCP_TOOL_PREFIX` | Prefix for tool names | `fe` |
-| `MCP_OIDC_ISSUER` | OIDC issuer URL (for production auth) | `https://auth.example.com` |
-| `MCP_OIDC_CLIENT_ID` | OIDC client ID | `my-client-id` |
-| `MCP_EXTRA_HEADERS` | Additional headers (comma-separated `Key:Value`) | `X-Workspace:default` |
-
-## Configuration by Agent
-
-### Claude Code (CLI)
-
-The project includes a `.mcp.json` that configures the MCP server automatically. Just open the project in Claude Code — it auto-detects the config.
-
-To add manually:
-
-```bash
-# Project scope (shared via .mcp.json in repo)
-claude mcp add feature-evaluator -s project -- mcp-openapi-proxy
-
-# User scope (available in all projects)
-claude mcp add feature-evaluator -s user -- mcp-openapi-proxy
-```
-
-Set env vars in `.mcp.json` or export them before launching Claude Code.
-
-**Verify installation:**
-
-```bash
-claude mcp list
-claude mcp get feature-evaluator
-```
-
-**Remove if needed:**
-
-```bash
-claude mcp remove feature-evaluator
-```
-
----
-
-### OpenAI Codex
-
-Edit `~/.codex/config.toml`:
+For Codex, use the equivalent entry in your local `config.toml`, replacing the example path.
 
 ```toml
 [mcp_servers.feature-evaluator]
 command = "mcp-openapi-proxy"
-args = []
 
 [mcp_servers.feature-evaluator.env]
-MCP_SPEC = "https://raw.githubusercontent.com/rendis/feature-evaluator/main/server/docs/openapi.yaml"
+MCP_SPEC = "/absolute/path/to/feature-evaluator/server/docs/openapi.yaml"
 MCP_BASE_URL = "http://localhost:8080/features"
-MCP_AUTH_TOKEN = "dev-token"
 MCP_TOOL_PREFIX = "fe"
 ```
 
----
+For Gemini CLI, merge the `feature-evaluator` entry from `.mcp.json` into `mcpServers` in your local settings. Use the same executable and environment in other stdio clients.
 
-### Gemini CLI
+## Check the connection
 
-Edit `~/.gemini/settings.json` (global) or `.gemini/settings.json` (project):
+With the configured `fe` prefix, MCP `tools/list` returns three tools. Try these arguments in order. The first two calls inspect the local specification. Only the third contacts the API.
+
+| MCP tool | Arguments | Expected result |
+|---|---|---|
+| `fe_list_endpoints` | `{"method":"GET","path_prefix":"/healthz"}` | An item with `toolName` equal to `fe_get_healthz` |
+| `fe_describe_endpoint` | `{"toolName":"fe_get_healthz"}` | `GET /healthz`, no authentication, and the configured `baseURLHint` |
+| `fe_call_endpoint` | `{"toolName":"fe_get_healthz"}` | HTTP `status` 200 with `body.status` equal to `ok` |
+
+The `toolName` in a result identifies an operation. Pass it as an argument to the describe and call tools. Use `q`, `tag`, `method` or `path_prefix` to narrow the list. For more results pass `nextCursor` back as `cursor`.
+
+After [creating the example flag](../README.md#create-a-feature-and-a-rule) in `default`, try the [public evaluation example](../skills/feature-evaluator/SKILL.md#diagnose-an-evaluation). The enterprise user should receive `true`.
+
+Reading the configuration requires a [bearer token or admin key](#authentication-and-workspaces) with `features.read`. Even with `AUTH_DISABLED=true` on the server, the proxy checks for credentials before sending the request. Discover `GET /admin/features/{key}`, inspect its parameters and pass these arguments to `fe_call_endpoint`.
 
 ```json
 {
-  "mcpServers": {
-    "feature-evaluator": {
-      "command": "mcp-openapi-proxy",
-      "args": [],
-      "env": {
-        "MCP_SPEC": "https://raw.githubusercontent.com/rendis/feature-evaluator/main/server/docs/openapi.yaml",
-        "MCP_BASE_URL": "http://localhost:8080/features",
-        "MCP_AUTH_TOKEN": "dev-token",
-        "MCP_TOOL_PREFIX": "fe"
-      }
-    }
-  }
+  "toolName": "fe_get_admin_features_key",
+  "path": { "key": "checkout_v2" },
+  "headers": { "X-Workspace": "default" }
 }
 ```
 
-> **Note:** Restart Gemini CLI after modifying the configuration.
+Use `query` for query parameters and `body` for the request payload. The proxy also accepts `cookies`. Omit unused fields.
 
----
+The proxy forwards only the `headers` declared for the operation. Copy their exact names from `fe_describe_endpoint`. To test a feature that declares `X-Region` in its [input contract](rule-engine.md#context-variables), add `"input": {"headers": {"X-Region": "CL"}}` inside the native evaluation body. This supplies rule inputs. Authentication still uses actual request credentials. For a fixed HTTP header, `MCP_EXTRA_HEADERS=X-Region:CL` applies to **every request** from that proxy.
 
-## OIDC Authentication
+## Authentication and workspaces
 
-For production backends that require OIDC authentication (instead of a static `MCP_AUTH_TOKEN`):
+Check the target server and workspace before sending credentials. Use HTTPS for remote servers. Keep credentials in your client's private environment or token store, outside tracked configuration and tool arguments.
 
-```bash
-# Login (opens browser for OIDC PKCE flow)
-mcp-openapi-proxy login
+- `GET /healthz` and `GET /readyz` need no credentials. For other operations inspect `securityRequirements`. The proxy selects the first alternative it can satisfy. An anonymous alternative still leaves the feature's access policy in force.
+- For a bearer token, supply `MCP_AUTH_BEARERAUTH_TOKEN` or the fallback `MCP_AUTH_TOKEN` to the proxy process. Provide the token without the `Bearer ` prefix.
+- For operations that accept `ApiKeyAuth`, use `MCP_AUTH_APIKEYAUTH_KEY` with an API key scoped to the operation and workspace.
+- Public evaluation and OFREP can run without credentials. Recording conversions at `POST /eval/conversions` requires `experiments.write` through a workspace member's bearer token or an admin API key.
+- For OIDC, register a public client that allows the loopback callback `http://127.0.0.1:<port>/callback` with a dynamically allocated port. The console's callback URLs alone do not cover this login. The access token must include the API's configured [audience](configuration.md#oidc).
+- Configure `MCP_OIDC_ISSUER` and `MCP_OIDC_CLIENT_ID` privately. Use a separate `MCP_AUTH_PROFILE` per environment. Run `mcp-openapi-proxy login feature-evaluator` from the project root or `mcp-openapi-proxy login --codex-server feature-evaluator` for the Codex entry. Use the same profile when running the server, `status` or `logout`.
+- Set `X-Workspace` per request. Without this header the server defaults to `default`. For a single fixed workspace, the proxy also supports `MCP_EXTRA_HEADERS=X-Workspace:default`.
 
-# Check auth status
-mcp-openapi-proxy status
+## Regenerating the specification
 
-# Logout (clear stored tokens)
-mcp-openapi-proxy logout
-```
+Run `make swagger` from the repository root with Go, Node.js and npm available. The first run downloads the pinned tools. It generates Swagger 2 for the server UI, converts it to OpenAPI 3, then validates the result with kin-openapi before replacing `server/docs/openapi.yaml`. Restart the proxy to reload it.
 
-Set `MCP_OIDC_ISSUER` and `MCP_OIDC_CLIENT_ID` in your env or `.mcp.json` for OIDC to work. Remove `MCP_AUTH_TOKEN` when using OIDC — the proxy will use the OIDC token automatically.
-
-## New Observability + Cache Configuration Surface
-
-After regenerating Swagger, MCP will expose tools for:
-
-- `GET /admin/features/{key}/observability/overview`
-- `GET /admin/features/{key}/observability/rules`
-- `GET /admin/features/{key}/observability/rules/{ruleId}`
-- `GET /admin/features/{key}/observability/traces`
-
-The admin DTOs also now include user-configurable cache settings for:
-
-- features: `evalCacheEnabled`, `evalCacheTTLSeconds`
-- rule external bindings: `cacheEnabled`, `cacheTTL`
-- auth profiles: `cacheEnabled`, `cacheTTLSeconds`
-- segments: `membershipCacheEnabled`, `membershipCacheTTLSeconds`, `recordCacheEnabled`, `recordCacheTTLSeconds`
-- experiments: `lookupCacheEnabled`, `lookupCacheTTLSeconds`
-
-Recommended validation loop for agents:
-
-1. Read the feature and rule config.
-2. Confirm cache settings are enabled where expected.
-3. Evaluate traffic or reproduce with the eval endpoints.
-4. Inspect observability overview/rules.
-5. Use the traces endpoint filters (`ruleId`, `search`, `cacheStatus`, `usedRedis`) for request-level audit.
+Keep handler annotations in sync with route permissions. [The OpenAPI conversion step](../scripts/openapi.mjs) adds HTTP bearer authentication, anonymous evaluation alternatives and request constraints enforced outside Go binding tags.
 
 ## Troubleshooting
 
-### Binary Not Found
-
-1. Verify `mcp-openapi-proxy` is in PATH:
-
-   ```bash
-   which mcp-openapi-proxy
-   ```
-
-2. If missing, install it:
-
-   ```bash
-   go install github.com/rendis/mcp-openapi-proxy/cmd/mcp-openapi-proxy@latest
-   ```
-
-3. Ensure `$GOPATH/bin` (or `$HOME/go/bin`) is in your `PATH`.
-
-### Tools Not Available
-
-1. For Claude Code, verify with:
-
-   ```bash
-   claude mcp list
-   ```
-
-2. Ensure the server shows as "Connected"
-
-3. Restart the agent/CLI after configuration changes
-
-### Spec Not Loading
-
-1. If using a URL, verify it resolves:
-
-   ```bash
-   curl -s -o /dev/null -w "%{http_code}" "$MCP_SPEC"
-   ```
-
-2. If using a local path, verify the file exists:
-
-   ```bash
-   ls -la server/docs/openapi.yaml
-   ```
-
-3. Regenerate if missing:
-
-   ```bash
-   make swagger
-   ```
-
-### API Calls Failing
-
-1. Verify the backend is running: `curl http://localhost:8080/features/healthz`
-2. Check `MCP_BASE_URL` matches the running server
-3. Check `MCP_AUTH_TOKEN` is correct (dev mode) or run `mcp-openapi-proxy status` (OIDC mode)
-
-## References
-
-- [mcp-openapi-proxy](https://github.com/rendis/mcp-openapi-proxy) — The MCP proxy binary
-- [Claude Code MCP Docs](https://code.claude.com/docs/en/mcp)
-- [OpenAI Codex MCP](https://developers.openai.com/codex/mcp/)
-- [Gemini CLI MCP](https://geminicli.com/docs/tools/mcp-server/)
-- [Model Context Protocol](https://modelcontextprotocol.io/) — Official MCP specification
+- **No tools or stale endpoints.** Verify the executable, working directory and `MCP_SPEC`. Use the generated OpenAPI 3 file `server/docs/openapi.yaml`. The intermediate Swagger 2 file is incompatible with the proxy.
+- **`status: 0`.** Read `proxy_error`. This indicates a proxy failure, such as missing credentials or an unreachable server. The proxy checks the declared security requirements even if the local backend has authentication disabled.
+- **HTTP error.** Inspect `status` and `body`, including any request ID. A 404 on the health check usually means the base URL or port is wrong. An authorization failure warrants checking the selected workspace, authentication scheme and permissions.

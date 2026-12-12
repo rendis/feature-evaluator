@@ -16,8 +16,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useDeadline } from '@/hooks/use-deadline';
+import { useSubmissionLoadingModal } from '@/hooks/use-global-loading';
 import { useLocaleFormatters } from '@/hooks/use-locale-formatters';
 import { usePermissions } from '@/hooks/use-permissions';
+import { getVisibleErrorMessage } from '@/lib/display-error';
 import { useRevokeApiKey, useRotateApiKey } from '@/mutations/api-key-mutations';
 
 interface ApiKeyTableProps {
@@ -26,15 +29,13 @@ interface ApiKeyTableProps {
 
 type ApiKeyStatus = 'active' | 'expired' | 'revoked' | 'expiring_soon';
 
-function getStatus(key: ApiKey): ApiKeyStatus {
+function useKeyStatus(key: ApiKey): ApiKeyStatus {
+  const expiresAt = key.revoked ? null : key.expiresAt;
+  const expired = useDeadline(expiresAt);
+  const expiring = useDeadline(expiresAt, 30 * 24 * 60 * 60 * 1000);
   if (key.revoked) return 'revoked';
-  if (key.expiresAt) {
-    const expires = new Date(key.expiresAt);
-    if (expires < new Date()) return 'expired';
-    const thirtyDays = 30 * 24 * 60 * 60 * 1000;
-    if (expires.getTime() - Date.now() < thirtyDays) return 'expiring_soon';
-  }
-  return 'active';
+  if (expired) return 'expired';
+  return expiring ? 'expiring_soon' : 'active';
 }
 
 function statusBadgeVariant(status: ApiKeyStatus) {
@@ -50,6 +51,23 @@ function statusBadgeVariant(status: ApiKeyStatus) {
   }
 }
 
+function ApiKeyDates({ value }: { value: ApiKey }) {
+  const { formatDate, formatRelativeTime } = useLocaleFormatters();
+  return (
+    <>
+      <td className="text-muted-foreground hidden px-4 py-3 lg:table-cell">
+        {formatDate(value.createdAt)}
+      </td>
+      <td className="text-muted-foreground hidden px-4 py-3 lg:table-cell">
+        {value.lastUsedAt ? formatRelativeTime(value.lastUsedAt) : '-'}
+      </td>
+      <td className="text-muted-foreground hidden px-4 py-3 sm:table-cell">
+        {value.expiresAt ? formatDate(value.expiresAt) : '-'}
+      </td>
+    </>
+  );
+}
+
 function ApiKeyRow({
   canManage,
   onRevoke,
@@ -63,21 +81,20 @@ function ApiKeyRow({
   t: ReturnType<typeof useTranslation<'settings'>>['t'];
   value: ApiKey;
 }) {
-  const { formatDate, formatRelativeTime } = useLocaleFormatters();
-  const status = getStatus(value);
+  const status = useKeyStatus(value);
 
   return (
     <tr className="border-b last:border-0">
       <td className="px-4 py-3">
-        <p className="font-medium">{value.name}</p>
+        <p className="font-medium wrap-anywhere">{value.name}</p>
         <p className="text-muted-foreground text-xs">{value.prefix}...</p>
       </td>
-      <td className="px-4 py-3">
+      <td className="hidden px-4 py-3 sm:table-cell">
         <Badge variant="default">{t('apiKeys.typeAdmin')}</Badge>
       </td>
       <td className="hidden px-4 py-3 md:table-cell">
         <div className="flex flex-wrap gap-1">
-          {value.permissions.length > 0
+          {value.permissions?.length > 0
             ? value.permissions.map((permission) => (
                 <Badge key={permission} variant="secondary" className="text-xs">
                   {t(`apiKeys.perm.${permission}`)}
@@ -86,15 +103,7 @@ function ApiKeyRow({
             : '-'}
         </div>
       </td>
-      <td className="text-muted-foreground hidden px-4 py-3 lg:table-cell">
-        {formatDate(value.createdAt)}
-      </td>
-      <td className="text-muted-foreground hidden px-4 py-3 lg:table-cell">
-        {value.lastUsedAt ? formatRelativeTime(value.lastUsedAt) : '-'}
-      </td>
-      <td className="text-muted-foreground hidden px-4 py-3 sm:table-cell">
-        {value.expiresAt ? formatDate(value.expiresAt) : '-'}
-      </td>
+      <ApiKeyDates value={value} />
       <td className="px-4 py-3">
         <Badge variant={statusBadgeVariant(status)}>{t(`apiKeys.status.${status}`)}</Badge>
       </td>
@@ -103,15 +112,24 @@ function ApiKeyRow({
           {!value.revoked ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t('apiKeys.actionsFor', {
+                    name: value.name,
+                    defaultValue: t('apiKeys.actions'),
+                  })}
+                >
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => onRotate(value)}>
-                  <RefreshCw className="mr-2 h-4 w-4" />
-                  {t('apiKeys.rotate')}
-                </DropdownMenuItem>
+                {status !== 'expired' ? (
+                  <DropdownMenuItem onClick={() => onRotate(value)}>
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    {t('apiKeys.rotate')}
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem className="text-destructive" onClick={() => onRevoke(value)}>
                   <XCircle className="mr-2 h-4 w-4" />
                   {t('apiKeys.revoke')}
@@ -125,105 +143,34 @@ function ApiKeyRow({
   );
 }
 
-function ApiKeyTableDialogs({
-  isRevoking,
-  isRotating,
-  onRevoke,
-  onRotate,
-  newRawKey,
-  revokeTarget,
-  rotateTarget,
-  setNewRawKey,
-  setRevokeTarget,
-  setRotateTarget,
-}: {
-  isRevoking: boolean;
-  isRotating: boolean;
-  newRawKey: string | null;
-  onRevoke: () => void;
-  onRotate: () => void;
-  revokeTarget: ApiKey | null;
-  rotateTarget: ApiKey | null;
-  setNewRawKey: (value: string | null) => void;
-  setRevokeTarget: (value: ApiKey | null) => void;
-  setRotateTarget: (value: ApiKey | null) => void;
-}) {
+function ApiKeyTableHeader({ canManage }: { canManage: boolean }) {
   const { t } = useTranslation('settings');
-
   return (
-    <>
-      <ConfirmDialog
-        open={!!revokeTarget}
-        onOpenChange={(open) => !open && setRevokeTarget(null)}
-        title={t('apiKeys.revokeConfirm.title')}
-        description={t('apiKeys.revokeConfirm.description', { name: revokeTarget?.name })}
-        variant="destructive"
-        onConfirm={onRevoke}
-        loading={isRevoking}
-      />
-
-      <ConfirmDialog
-        open={!!rotateTarget}
-        onOpenChange={(open) => !open && setRotateTarget(null)}
-        title={t('apiKeys.rotateConfirm.title')}
-        description={t('apiKeys.rotateConfirm.description', { name: rotateTarget?.name })}
-        onConfirm={onRotate}
-        loading={isRotating}
-      />
-
-      {newRawKey ? (
-        <ApiKeyCreatedDialog
-          open={!!newRawKey}
-          rawKey={newRawKey}
-          onDismiss={() => setNewRawKey(null)}
-        />
-      ) : null}
-    </>
+    <thead>
+      <tr className="border-b bg-muted/50">
+        <th className="px-4 py-3 text-left font-medium">{t('apiKeys.name')}</th>
+        <th className="hidden px-4 py-3 text-left font-medium sm:table-cell">
+          {t('apiKeys.type')}
+        </th>
+        <th className="hidden px-4 py-3 text-left font-medium md:table-cell">
+          {t('apiKeys.permissions')}
+        </th>
+        <th className="hidden px-4 py-3 text-left font-medium lg:table-cell">
+          {t('apiKeys.created')}
+        </th>
+        <th className="hidden px-4 py-3 text-left font-medium lg:table-cell">
+          {t('apiKeys.lastUsed')}
+        </th>
+        <th className="hidden px-4 py-3 text-left font-medium sm:table-cell">
+          {t('apiKeys.expires')}
+        </th>
+        <th className="px-4 py-3 text-left font-medium">{t('apiKeys.statusLabel')}</th>
+        {canManage ? (
+          <th className="px-4 py-3 text-right font-medium">{t('apiKeys.actions')}</th>
+        ) : null}
+      </tr>
+    </thead>
   );
-}
-
-function useApiKeyActions({
-  revokeApiKey,
-  revokeTarget,
-  rotateApiKey,
-  rotateTarget,
-  setNewRawKey,
-  setRevokeTarget,
-  setRotateTarget,
-  t,
-}: {
-  revokeApiKey: ReturnType<typeof useRevokeApiKey>;
-  revokeTarget: ApiKey | null;
-  rotateApiKey: ReturnType<typeof useRotateApiKey>;
-  rotateTarget: ApiKey | null;
-  setNewRawKey: (value: string | null) => void;
-  setRevokeTarget: (value: ApiKey | null) => void;
-  setRotateTarget: (value: ApiKey | null) => void;
-  t: ReturnType<typeof useTranslation<'settings'>>['t'];
-}) {
-  const handleRevoke = () => {
-    if (!revokeTarget) return;
-    revokeApiKey.mutate(revokeTarget.id, {
-      onSuccess: () => {
-        setRevokeTarget(null);
-        toast.success(t('apiKeys.revokeSuccess'));
-      },
-      onError: () => toast.error(t('apiKeys.revokeError')),
-    });
-  };
-
-  const handleRotate = () => {
-    if (!rotateTarget) return;
-    rotateApiKey.mutate(rotateTarget.id, {
-      onSuccess: (response) => {
-        setRotateTarget(null);
-        setNewRawKey(response.key);
-      },
-      onError: () => toast.error(t('apiKeys.rotateError')),
-    });
-  };
-
-  return { handleRevoke, handleRotate };
 }
 
 export function ApiKeyTable({ apiKeys }: ApiKeyTableProps) {
@@ -233,53 +180,41 @@ export function ApiKeyTable({ apiKeys }: ApiKeyTableProps) {
   const rotateApiKey = useRotateApiKey();
   const canManage = can('members.manage');
 
-  const [revokeTarget, setRevokeTarget] = useState<ApiKey | null>(null);
-  const [rotateTarget, setRotateTarget] = useState<ApiKey | null>(null);
-  const [newRawKey, setNewRawKey] = useState<string | null>(null);
-  const { handleRevoke, handleRotate } = useApiKeyActions({
-    revokeApiKey,
-    revokeTarget,
-    rotateApiKey,
-    rotateTarget,
-    setNewRawKey,
-    setRevokeTarget,
-    setRotateTarget,
-    t,
-  });
+  const [action, setAction] = useState<{ id: string; kind: 'rotate' | 'revoke' } | null>(null);
+  const target = apiKeys.find((key) => key.id === action?.id);
+  const rotating = action?.kind === 'rotate';
+  const expired = useDeadline(target?.expiresAt);
+  const pending = revokeApiKey.isPending || rotateApiKey.isPending;
+  const available = canManage && target && !target.revoked && !(rotating && expired);
+  useSubmissionLoadingModal(pending, 'update');
+
+  const confirm = () => {
+    if (!available || pending) return;
+    if (rotating) {
+      rotateApiKey.mutate(target.id, {
+        onError: (error) => toast.error(getVisibleErrorMessage(error, t('apiKeys.rotateError'))),
+      });
+    } else {
+      revokeApiKey.mutate(target.id, {
+        onSuccess: () => toast.success(t('apiKeys.revokeSuccess')),
+        onError: (error) => toast.error(getVisibleErrorMessage(error, t('apiKeys.revokeError'))),
+      });
+    }
+    setAction(null);
+  };
 
   return (
     <>
-      <div className="rounded-md border">
+      <div className="max-w-full overflow-x-auto rounded-md border">
         <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium">{t('apiKeys.name')}</th>
-              <th className="px-4 py-3 text-left font-medium">{t('apiKeys.type')}</th>
-              <th className="hidden px-4 py-3 text-left font-medium md:table-cell">
-                {t('apiKeys.permissions')}
-              </th>
-              <th className="hidden px-4 py-3 text-left font-medium lg:table-cell">
-                {t('apiKeys.created')}
-              </th>
-              <th className="hidden px-4 py-3 text-left font-medium lg:table-cell">
-                {t('apiKeys.lastUsed')}
-              </th>
-              <th className="hidden px-4 py-3 text-left font-medium sm:table-cell">
-                {t('apiKeys.expires')}
-              </th>
-              <th className="px-4 py-3 text-left font-medium">{t('apiKeys.statusLabel')}</th>
-              {canManage ? (
-                <th className="px-4 py-3 text-right font-medium">{t('apiKeys.actions')}</th>
-              ) : null}
-            </tr>
-          </thead>
+          <ApiKeyTableHeader canManage={canManage} />
           <tbody>
             {apiKeys.map((key) => (
               <ApiKeyRow
                 key={key.id}
                 canManage={canManage}
-                onRevoke={setRevokeTarget}
-                onRotate={setRotateTarget}
+                onRevoke={({ id }) => setAction({ id, kind: 'revoke' })}
+                onRotate={({ id }) => setAction({ id, kind: 'rotate' })}
                 t={t}
                 value={key}
               />
@@ -288,18 +223,28 @@ export function ApiKeyTable({ apiKeys }: ApiKeyTableProps) {
         </table>
       </div>
 
-      <ApiKeyTableDialogs
-        isRevoking={revokeApiKey.isPending}
-        isRotating={rotateApiKey.isPending}
-        newRawKey={newRawKey}
-        onRevoke={handleRevoke}
-        onRotate={handleRotate}
-        revokeTarget={revokeTarget}
-        rotateTarget={rotateTarget}
-        setNewRawKey={setNewRawKey}
-        setRevokeTarget={setRevokeTarget}
-        setRotateTarget={setRotateTarget}
-      />
+      {available ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setAction(null);
+          }}
+          title={t(rotating ? 'apiKeys.rotateConfirm.title' : 'apiKeys.revokeConfirm.title')}
+          description={t(
+            rotating ? 'apiKeys.rotateConfirm.description' : 'apiKeys.revokeConfirm.description',
+            {
+              name: [target.name, target.prefix].join(' · '),
+            },
+          )}
+          variant="destructive"
+          onConfirm={confirm}
+          loading={pending}
+        />
+      ) : null}
+
+      {canManage && rotateApiKey.data?.key ? (
+        <ApiKeyCreatedDialog open rawKey={rotateApiKey.data.key} onDismiss={rotateApiKey.reset} />
+      ) : null}
     </>
   );
 }

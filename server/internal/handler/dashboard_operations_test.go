@@ -37,15 +37,16 @@ func (f fakeRedisChecker) CircuitState() redisclient.CircuitState {
 }
 
 type fakeDashboardMetrics struct {
-	dailyCount    int64
-	reasons       map[string]int64
-	cacheHits     int64
-	cacheMisses   int64
-	rateLimitHits int64
-	externalP50   float64
-	externalP95   float64
-	cbOpen        int64
-	cbClose       int64
+	dailyCount      int64
+	reasons         map[string]int64
+	cacheHits       int64
+	cacheMisses     int64
+	rateLimitHits   int64
+	externalP50     float64
+	externalP95     float64
+	externalSamples int
+	cbOpen          int64
+	cbClose         int64
 }
 
 func (f fakeDashboardMetrics) DailyCount(_ context.Context, _ string) int64 {
@@ -68,8 +69,8 @@ func (f fakeDashboardMetrics) RateLimitRejects(_ context.Context, _ string) int6
 	return f.rateLimitHits
 }
 
-func (f fakeDashboardMetrics) ExternalLatencyPercentiles(_ context.Context, _ string) (float64, float64) {
-	return f.externalP50, f.externalP95
+func (f fakeDashboardMetrics) ExternalLatencyPercentiles(_ context.Context, _ string) (float64, float64, int) {
+	return f.externalP50, f.externalP95, f.externalSamples
 }
 
 func (f fakeDashboardMetrics) CircuitBreakerCounts(_ context.Context, _ string) (int64, int64) {
@@ -94,8 +95,10 @@ type operationsResponse struct {
 	Metrics struct {
 		EvaluationsToday          int64   `json:"evaluationsToday"`
 		ErrorsToday               int64   `json:"errorsToday"`
+		CacheAccesses             *int64  `json:"cacheAccesses"`
 		CacheHitRatio             float64 `json:"cacheHitRatio"`
 		RateLimitRejectsToday     int64   `json:"rateLimitRejectsToday"`
+		ExternalLatencySamples    *int    `json:"externalLatencySamples"`
 		ExternalP50Ms             float64 `json:"externalP50Ms"`
 		ExternalP95Ms             float64 `json:"externalP95Ms"`
 		CircuitBreakerOpenEvents  int64   `json:"circuitBreakerOpenEvents"`
@@ -113,11 +116,9 @@ func TestDashboardOperationsHealthy(t *testing.T) {
 
 	handler := NewDashboardHandler(
 		nil,
-		nil,
-		nil,
 		fakeDashboardMetrics{
 			dailyCount:    120,
-			reasons:       map[string]int64{"error": 3},
+			reasons:       map[string]int64{"error": 3, "unauthorized": 2},
 			cacheHits:     90,
 			cacheMisses:   30,
 			rateLimitHits: 4,
@@ -154,8 +155,8 @@ func TestDashboardOperationsHealthy(t *testing.T) {
 	if response.Metrics.EvaluationsToday != 120 {
 		t.Fatalf("evaluationsToday = %d, want 120", response.Metrics.EvaluationsToday)
 	}
-	if response.Metrics.ErrorsToday != 3 {
-		t.Fatalf("errorsToday = %d, want 3", response.Metrics.ErrorsToday)
+	if response.Metrics.ErrorsToday != 5 {
+		t.Fatalf("errorsToday = %d, want 5", response.Metrics.ErrorsToday)
 	}
 	if response.Metrics.CacheHitRatio != 0.75 {
 		t.Fatalf("cacheHitRatio = %v, want 0.75", response.Metrics.CacheHitRatio)
@@ -173,8 +174,6 @@ func TestDashboardOperationsDegradedWhenRedisCircuitIsOpen(t *testing.T) {
 
 	openUntil := time.Now().Add(30 * time.Second).UTC()
 	handler := NewDashboardHandler(
-		nil,
-		nil,
 		nil,
 		fakeDashboardMetrics{dailyCount: 10},
 		fakePostgresPinger{},
@@ -218,8 +217,6 @@ func TestDashboardOperationsUnhealthyWhenPostgresFails(t *testing.T) {
 
 	handler := NewDashboardHandler(
 		nil,
-		nil,
-		nil,
 		fakeDashboardMetrics{},
 		fakePostgresPinger{err: errors.New("postgres down")},
 		fakeRedisChecker{},
@@ -250,8 +247,6 @@ func TestDashboardOperationsWithoutMetricsData(t *testing.T) {
 
 	handler := NewDashboardHandler(
 		nil,
-		nil,
-		nil,
 		fakeDashboardMetrics{},
 		fakePostgresPinger{},
 		fakeRedisChecker{},
@@ -267,6 +262,39 @@ func TestDashboardOperationsWithoutMetricsData(t *testing.T) {
 	}
 	if response.Metrics.ExternalP50Ms != 0 || response.Metrics.ExternalP95Ms != 0 {
 		t.Fatalf("expected zero latencies, got p50=%v p95=%v", response.Metrics.ExternalP50Ms, response.Metrics.ExternalP95Ms)
+	}
+}
+
+func TestDashboardOperationsSampleCounts(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		hits, misses int64
+		latencies    int
+	}{
+		{name: "no samples despite evaluations"},
+		{name: "only misses", misses: 5},
+		{name: "zero millisecond call", latencies: 1},
+		{name: "independent counts", hits: 2, misses: 3, latencies: 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics := fakeDashboardMetrics{
+				dailyCount: 100, cacheHits: tc.hits, cacheMisses: tc.misses, externalSamples: tc.latencies,
+			}
+			handler := NewDashboardHandler(nil, metrics, fakePostgresPinger{}, fakeRedisChecker{})
+			var response operationsResponse
+			decodeResponse(t, performRequest(t, handler.Operations), &response)
+			got := response.Metrics
+			if got.CacheAccesses == nil || *got.CacheAccesses != tc.hits+tc.misses {
+				t.Errorf("expected %d cache accesses including misses, got %+v", tc.hits+tc.misses, got)
+			}
+			if got.ExternalLatencySamples == nil || *got.ExternalLatencySamples != tc.latencies {
+				t.Errorf("expected %d latency samples including zeroes, got %+v", tc.latencies, got)
+			}
+			if got.EvaluationsToday != 100 || (tc.hits == 0 && got.CacheHitRatio != 0) ||
+				got.ExternalP50Ms != 0 || got.ExternalP95Ms != 0 {
+				t.Errorf("unexpected metric values: %+v", got)
+			}
+		})
 	}
 }
 

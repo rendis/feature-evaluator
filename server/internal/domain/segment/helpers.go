@@ -28,7 +28,7 @@ func ValidateNormalizedKey(key string) error {
 }
 
 // ExtractRecordKey resolves and canonicalizes the configured record key from a JSON object.
-func ExtractRecordKey(record map[string]any, path string) (string, error) { //nolint:cyclop // type switch for key extraction
+func ExtractRecordKey(record map[string]any, path string) (string, error) {
 	value, ok := ResolvePath(record, path)
 	if !ok {
 		return "", apierror.NewBadRequest(
@@ -37,41 +37,49 @@ func ExtractRecordKey(record map[string]any, path string) (string, error) { //no
 		)
 	}
 
-	switch v := value.(type) {
-	case string:
-		if strings.TrimSpace(v) == "" {
-			return "", apierror.NewBadRequest("record key cannot be empty", "error.segmentRecordKeyInvalid")
-		}
-		return v, nil
-	case int:
-		return strconv.Itoa(v), nil
-	case int8:
-		return strconv.FormatInt(int64(v), 10), nil
-	case int16:
-		return strconv.FormatInt(int64(v), 10), nil
-	case int32:
-		return strconv.FormatInt(int64(v), 10), nil
-	case int64:
-		return strconv.FormatInt(v, 10), nil
-	case uint:
-		return strconv.FormatUint(uint64(v), 10), nil
-	case uint8:
-		return strconv.FormatUint(uint64(v), 10), nil
-	case uint16:
-		return strconv.FormatUint(uint64(v), 10), nil
-	case uint32:
-		return strconv.FormatUint(uint64(v), 10), nil
-	case uint64:
-		return strconv.FormatUint(v, 10), nil
-	case float32:
-		return strconv.FormatFloat(float64(v), 'f', -1, 32), nil
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64), nil
-	default:
+	if !ValidIdentifier(value) {
 		return "", apierror.NewBadRequest(
-			fmt.Sprintf("record key path %q must resolve to string or number", path),
+			fmt.Sprintf("record key path %q must resolve to text or a safe number. Quote long identifiers", path),
 			"error.segmentRecordKeyInvalid",
 		)
+	}
+	key := FormatLookupKey(value)
+	if strings.TrimSpace(key) == "" {
+		return "", apierror.NewBadRequest("record key cannot be empty", "error.segmentRecordKeyInvalid")
+	}
+	return key, nil
+}
+
+// ValidIdentifier rejects ambiguous numeric IDs before looking up another
+// record. JSON decoded into any uses float64, which loses integer precision
+// at 2^53. Strings and values held in exact integer types remain opaque.
+func ValidIdentifier(value any) bool {
+	switch v := value.(type) {
+	case string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return true
+	case float64:
+		return v > -(1<<53) && v < 1<<53
+	case float32:
+		return v > -(1<<24) && v < 1<<24
+	default:
+		return false
+	}
+}
+
+// FormatLookupKey keeps numeric lookups in the same decimal form as imported
+// record keys. Strings are opaque identifiers and null represents no key.
+func FormatLookupKey(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case float32:
+		return strconv.FormatFloat(float64(v), 'f', -1, 32)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	default:
+		return fmt.Sprint(v)
 	}
 }
 
@@ -82,19 +90,18 @@ func ResolvePath(record map[string]any, path string) (any, bool) {
 	}
 
 	current := any(record)
-	parts := strings.Split(path, ".")
-	for _, part := range parts {
-		obj, ok := current.(map[string]any)
-		if !ok {
+	for part := range strings.SplitSeq(path, ".") {
+		var found bool
+		switch fields := current.(type) {
+		case map[string]any:
+			current, found = fields[part]
+		case map[string]bool: // derived.packs
+			current, found = fields[part]
+		}
+		if !found {
 			return nil, false
 		}
-		next, exists := obj[part]
-		if !exists {
-			return nil, false
-		}
-		current = next
 	}
-
 	return current, true
 }
 

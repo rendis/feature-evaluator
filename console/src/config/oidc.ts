@@ -10,6 +10,6 @@ export const oidcConfig: UserManagerSettings = {
   post_logout_redirect_uri: env.oidcPostLogoutRedirectUri,
   response_type: 'code',
   scope: 'openid profile email',
-  automaticSilentRenew: true,
-  userStore: undefined,
+  // AuthProvider starts and stops renewal together with its subscriptions.
+  automaticSilentRenew: false,
 };

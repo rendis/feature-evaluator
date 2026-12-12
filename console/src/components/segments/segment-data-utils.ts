@@ -1,5 +1,7 @@
-import { inferSchema } from '@jsonhero/schema-infer';
-import { csv2json, json2csv } from 'csv42';
+import { csv2json, json2csv, parsePath, parseValue, setIn } from 'csv42';
+
+import { inferSampleSchema } from '@/lib/infer-json-schema';
+import { isUnsafeNumber, parseJsonWithSafeIntegers } from '@/lib/json-numbers';
 
 export type JsonRecord = Record<string, unknown>;
 export type CsvDelimiter = 'auto' | ',' | ';' | '\t' | '|';
@@ -47,9 +49,9 @@ export function isJsonRecord(value: unknown): value is JsonRecord {
 
 export function detectCsvDelimiter(text: string): Exclude<CsvDelimiter, 'auto'> {
   const headerLine = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
+    .trimStart()
+    .split(/\r?\n/, 1)[0]
+    ?.replace(/"(?:[^"]|"")*"/g, '');
 
   if (!headerLine) {
     return ',';
@@ -81,11 +83,57 @@ export function parseCsvRecords(
   text: string,
   delimiter: Exclude<CsvDelimiter, 'auto'> = ',',
 ): JsonRecord[] {
-  return csv2json<JsonRecord>(text, { delimiter, nested: true }) as JsonRecord[];
+  return csv2json<JsonRecord>(text.replace(/^\uFEFF/, ''), {
+    delimiter,
+    // csv42 otherwise renames duplicate headers and silently ignores excess cells.
+    fields(names) {
+      const shapes = new Map<string, 'value' | 'array' | 'object'>();
+      const fields = names.map((name, index) => {
+        const path = parsePath(name);
+        if (!path.length) throw new Error('Empty column');
+        // A row is always an object. Numeric parts below it are array indices.
+        path[0] = String(path[0]);
+        for (const [i, part] of path.entries()) {
+          if (!String(part).trim() || Object.hasOwn(Object.prototype, part)) {
+            throw new Error('Invalid column path');
+          }
+          const prefix = JSON.stringify(path.slice(0, i + 1));
+          const next = path[i + 1];
+          const shape =
+            next === undefined ? 'value' : typeof next === 'number' ? 'array' : 'object';
+          const previous = shapes.get(prefix);
+          if (previous && (shape === 'value' || shape !== previous)) {
+            throw new Error('Duplicate or incompatible columns');
+          }
+          shapes.set(prefix, shape);
+        }
+        return {
+          index,
+          setValue: (record: JsonRecord, value: unknown) => setIn(record, path, value),
+        };
+      });
+      return [
+        ...fields,
+        {
+          index: names.length,
+          setValue: () => {
+            throw new Error('Extra column');
+          },
+        },
+      ];
+    },
+    parseValue(value, quoted) {
+      const parsed = parseValue(value, quoted);
+      // The record key is chosen after parsing. Avoid losing digits before that choice.
+      if (typeof parsed === 'number' && (/^-?0\d/.test(value) || isUnsafeNumber(parsed)))
+        return value;
+      return parsed;
+    },
+  }) as JsonRecord[];
 }
 
 export function parseJsonRecords(text: string): JsonRecord[] {
-  const parsed = JSON.parse(text) as unknown;
+  const parsed = parseJsonWithSafeIntegers(text.replace(/^\uFEFF/, ''));
   if (!Array.isArray(parsed)) {
     throw new Error('JSON input must be an array of objects');
   }
@@ -96,70 +144,69 @@ export function parseJsonRecords(text: string): JsonRecord[] {
 }
 
 export function inferSegmentSchema(records: JsonRecord[]): Record<string, unknown> {
-  const schema = inferSchema(records).toJSONSchema() as Record<string, unknown>;
-  return normalizeSchemaNode(schema, [records]) as Record<string, unknown>;
+  return inferSampleSchema(records, 'segment');
 }
 
 export function getValueAtPath(record: JsonRecord, path: string): unknown {
-  if (!path) return undefined;
-  return path.split('.').reduce<unknown>((current, part) => {
-    if (!isJsonRecord(current)) return undefined;
-    return current[part];
-  }, record);
+  return path ? readPath(record, path.split('.')) : undefined;
 }
 
-export function collectFieldPaths(records: JsonRecord[]): string[] {
-  const paths = new Set<string>();
-
-  const walk = (value: unknown, prefix: string) => {
-    if (isJsonRecord(value)) {
-      for (const [key, nested] of Object.entries(value)) {
-        const next = prefix ? `${prefix}.${key}` : key;
-        walk(nested, next);
-      }
-      return;
-    }
-
-    if (Array.isArray(value)) {
-      if (prefix) paths.add(prefix);
-      return;
-    }
-
-    if (prefix) paths.add(prefix);
-  };
-
-  for (const record of records) {
-    walk(record, '');
+function readPath(record: JsonRecord, parts: string[]): unknown {
+  let value: unknown = record;
+  for (const part of parts) {
+    if (!isJsonRecord(value) || !Object.hasOwn(value, part)) return undefined;
+    value = value[part];
   }
+  return value;
+}
 
-  return [...paths].sort();
+// A usable record key must exist in every row, including the first one.
+// The server splits paths on dots and cannot address literal dots in a JSON key.
+export function collectFieldPaths(records: JsonRecord[]): string[] {
+  const paths: string[] = [];
+  const walk = (record: JsonRecord, prefix: string) => {
+    for (const [key, value] of Object.entries(record)) {
+      if (!key.trim() || key.includes('.')) continue;
+      const path = prefix ? `${prefix}.${key}` : key;
+      if (isJsonRecord(value)) walk(value, path);
+      else if (serializeKeyCandidateValue(value) !== null) paths.push(path);
+    }
+  };
+  if (records.length) walk(records[0], '');
+  return paths.sort();
+}
+
+function analyzePath(records: JsonRecord[], path: string): KeyCandidateAnalysis | null {
+  const parts = path.split('.');
+  const distinct = new Set<string>();
+  let sampleValue = '';
+  let length = 0;
+  for (const record of records) {
+    const value = serializeKeyCandidateValue(readPath(record, parts));
+    if (value === null) return null;
+    if (distinct.size === 0) sampleValue = value;
+    distinct.add(value);
+    length += value.length;
+  }
+  const duplicateCount = records.length - distinct.size;
+  const identifierWeight = getIdentifierHintWeight(path);
+  return {
+    path,
+    score: scoreKeyCandidate(path, length / records.length, duplicateCount, identifierWeight),
+    unique: duplicateCount === 0,
+    duplicateCount,
+    distinctCount: distinct.size,
+    totalCount: records.length,
+    identifierLike: identifierWeight > 0,
+    sampleValue,
+  };
 }
 
 export function analyzeKeyCandidates(records: JsonRecord[]): KeyCandidateAnalysis[] {
-  const fields = collectFieldPaths(records);
   const analyses: KeyCandidateAnalysis[] = [];
-
-  for (const path of fields) {
-    const values = collectScalarPathValues(records, path);
-    if (!values) {
-      continue;
-    }
-
-    const serializedValues = values.map((entry) => entry.value);
-    const distinctCount = new Set(serializedValues).size;
-    const duplicateCount = serializedValues.length - distinctCount;
-    const identifierWeight = getIdentifierHintWeight(path);
-    const identifierLike = identifierWeight > 0;
-    analyses.push({
-      path,
-      score: scoreKeyCandidate(path, serializedValues, duplicateCount, identifierWeight),
-      unique: duplicateCount === 0,
-      duplicateCount,
-      distinctCount,
-      totalCount: serializedValues.length,
-      identifierLike,
-      sampleValue: serializedValues[0] ?? '',
-    });
+  for (const path of collectFieldPaths(records)) {
+    const candidate = analyzePath(records, path);
+    if (candidate) analyses.push(candidate);
   }
 
   return analyses.sort((left, right) => {
@@ -189,10 +236,12 @@ export function collectScalarPathValues(
   records: JsonRecord[],
   path: string,
 ): ScalarPathValue[] | null {
+  if (!path) return null;
+  const parts = path.split('.');
   const values: ScalarPathValue[] = [];
 
   for (const [index, record] of records.entries()) {
-    const candidate = serializeKeyCandidateValue(getValueAtPath(record, path));
+    const candidate = serializeKeyCandidateValue(readPath(record, parts));
     if (candidate == null) {
       return null;
     }
@@ -235,7 +284,10 @@ export function createDuplicateReportCsv(records: JsonRecord[], path: string): s
   return json2csv(rows);
 }
 
-export function flattenSchemaFields(schema: Record<string, unknown>): SchemaFieldDescriptor[] {
+export function flattenSchemaFields(
+  schema: Record<string, unknown>,
+  includeKey?: (key: string) => boolean,
+): SchemaFieldDescriptor[] {
   const fields: SchemaFieldDescriptor[] = [];
   const root = getSchemaRoot(schema);
 
@@ -248,7 +300,7 @@ export function flattenSchemaFields(schema: Record<string, unknown>): SchemaFiel
         ? new Set(node.required.filter((v): v is string => typeof v === 'string'))
         : new Set<string>();
       for (const [key, child] of Object.entries(properties)) {
-        if (!isJsonRecord(child)) continue;
+        if (!isJsonRecord(child) || (includeKey && !includeKey(key))) continue;
         const nextPath = path ? `${path}.${key}` : key;
         walk(child, nextPath, requiredFields.has(key));
       }
@@ -285,7 +337,7 @@ function getSchemaType(typeValue: unknown): { type: string; nullable: boolean } 
     };
   }
   if (typeof typeValue === 'string') {
-    return { type: typeValue, nullable: false };
+    return { type: typeValue, nullable: typeValue === 'null' };
   }
   return { type: 'unknown', nullable: false };
 }
@@ -297,10 +349,10 @@ export function formatPreviewValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function serializeKeyCandidateValue(value: unknown): string | null {
+export function serializeKeyCandidateValue(value: unknown): string | null {
   if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    // ExtractRecordKey rejects blank strings but preserves the original value.
+    return value.trim().length > 0 ? value : null;
   }
 
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -351,227 +403,6 @@ function analyzeDuplicateField(
   };
 }
 
-function normalizeSchemaNode(
-  node: Record<string, unknown>,
-  samples: unknown[],
-): Record<string, unknown> {
-  const normalized: Record<string, unknown> = { ...node };
-  const observedTypes = collectObservedTypes(samples);
-
-  if (isJsonRecord(node.properties)) {
-    normalized.properties = Object.fromEntries(
-      Object.entries(node.properties).map(([key, child]) => [
-        key,
-        isJsonRecord(child)
-          ? normalizeSchemaNode(child, collectPropertySamples(samples, key))
-          : child,
-      ]),
-    );
-  }
-
-  if (isJsonRecord(node.items)) {
-    normalized.items = normalizeSchemaNode(node.items, collectArraySamples(samples));
-  }
-
-  if (Array.isArray(node.anyOf)) {
-    const normalizedAlternatives = dedupeSchemaAlternatives(
-      node.anyOf.map((alternative) =>
-        isJsonRecord(alternative) ? normalizeSchemaNode(alternative, samples) : alternative,
-      ),
-    );
-
-    if (observedTypes.has('null') && !alternativesAllowType(normalizedAlternatives, 'null')) {
-      normalizedAlternatives.push({ type: 'null' });
-    }
-
-    const collapsedTypes = collapseSimpleSchemaAlternatives(normalizedAlternatives);
-    if (collapsedTypes) {
-      delete normalized.anyOf;
-      normalized.type = mergeSchemaTypeDeclaration(normalized.type, collapsedTypes);
-    } else {
-      normalized.anyOf = normalizedAlternatives;
-    }
-  }
-
-  if ('type' in normalized) {
-    normalized.type = mergeSchemaTypeDeclaration(normalized.type, observedTypes);
-  }
-
-  return normalized;
-}
-
-function collectPropertySamples(samples: unknown[], key: string): unknown[] {
-  const propertySamples: unknown[] = [];
-
-  for (const sample of samples) {
-    if (!isJsonRecord(sample) || !(key in sample)) {
-      continue;
-    }
-
-    propertySamples.push(sample[key]);
-  }
-
-  return propertySamples;
-}
-
-function collectArraySamples(samples: unknown[]): unknown[] {
-  return samples.flatMap((sample) => (Array.isArray(sample) ? sample : []));
-}
-
-function collectObservedTypes(samples: unknown[]): Set<string> {
-  const types = new Set<string>();
-
-  for (const sample of samples) {
-    types.add(getJsonValueType(sample));
-  }
-
-  return types;
-}
-
-function getJsonValueType(value: unknown): string {
-  if (value === null) {
-    return 'null';
-  }
-
-  if (typeof value === 'string') {
-    return 'string';
-  }
-
-  if (typeof value === 'boolean') {
-    return 'boolean';
-  }
-
-  if (typeof value === 'number') {
-    return Number.isInteger(value) ? 'integer' : 'number';
-  }
-
-  if (Array.isArray(value)) {
-    return 'array';
-  }
-
-  if (isJsonRecord(value)) {
-    return 'object';
-  }
-
-  return 'unknown';
-}
-
-function dedupeSchemaAlternatives(alternatives: unknown[]): Record<string, unknown>[] {
-  const seen = new Set<string>();
-  const unique: Record<string, unknown>[] = [];
-
-  for (const alternative of alternatives) {
-    if (!isJsonRecord(alternative)) {
-      continue;
-    }
-
-    const serialized = stableStringify(alternative);
-    if (seen.has(serialized)) {
-      continue;
-    }
-
-    seen.add(serialized);
-    unique.push(alternative);
-  }
-
-  return unique;
-}
-
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => stableStringify(entry)).join(',')}]`;
-  }
-
-  if (isJsonRecord(value)) {
-    const keys = Object.keys(value).sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
-  }
-
-  return JSON.stringify(value);
-}
-
-function alternativesAllowType(
-  alternatives: Record<string, unknown>[],
-  expectedType: string,
-): boolean {
-  return alternatives.some((alternative) => extractSchemaTypes(alternative.type).has(expectedType));
-}
-
-function collapseSimpleSchemaAlternatives(
-  alternatives: Record<string, unknown>[],
-): Set<string> | null {
-  const types = new Set<string>();
-
-  for (const alternative of alternatives) {
-    if (Object.keys(alternative).length !== 1 || !('type' in alternative)) {
-      return null;
-    }
-
-    const alternativeTypes = extractSchemaTypes(alternative.type);
-    if (alternativeTypes.size === 0) {
-      return null;
-    }
-
-    for (const type of alternativeTypes) {
-      types.add(type);
-    }
-  }
-
-  return types.size > 0 ? types : null;
-}
-
-function mergeSchemaTypeDeclaration(
-  currentTypeValue: unknown,
-  observedTypes: Set<string>,
-): unknown {
-  const mergedTypes = extractSchemaTypes(currentTypeValue);
-  for (const observedType of observedTypes) {
-    if (observedType !== 'unknown') {
-      mergedTypes.add(observedType);
-    }
-  }
-
-  if (mergedTypes.size === 0) {
-    return currentTypeValue;
-  }
-
-  const orderedTypes = [...mergedTypes].sort(compareSchemaTypeNames);
-  return orderedTypes.length === 1 ? orderedTypes[0] : orderedTypes;
-}
-
-function extractSchemaTypes(typeValue: unknown): Set<string> {
-  const types = new Set<string>();
-
-  if (typeof typeValue === 'string') {
-    types.add(typeValue);
-    return types;
-  }
-
-  if (Array.isArray(typeValue)) {
-    for (const candidate of typeValue) {
-      if (typeof candidate === 'string') {
-        types.add(candidate);
-      }
-    }
-  }
-
-  return types;
-}
-
-function compareSchemaTypeNames(left: string, right: string): number {
-  const order = ['integer', 'number', 'string', 'boolean', 'object', 'array', 'null'];
-  const leftIndex = order.indexOf(left);
-  const rightIndex = order.indexOf(right);
-
-  if (leftIndex !== -1 || rightIndex !== -1) {
-    if (leftIndex === -1) return 1;
-    if (rightIndex === -1) return -1;
-    return leftIndex - rightIndex;
-  }
-
-  return left.localeCompare(right);
-}
-
 function getIdentifierHintWeight(path: string): number {
   const parts = path.toLowerCase().split('.');
   const last = parts.at(-1) ?? '';
@@ -597,12 +428,11 @@ function getIdentifierHintWeight(path: string): number {
 
 function scoreKeyCandidate(
   path: string,
-  values: string[],
+  averageLength: number,
   duplicateCount: number,
   identifierWeight: number,
 ): number {
   const depth = path.split('.').length - 1;
-  const averageLength = values.reduce((sum, value) => sum + value.length, 0) / values.length;
 
   let score = duplicateCount === 0 ? 1000 : Math.max(0, 400 - duplicateCount * 25);
   score += identifierWeight;

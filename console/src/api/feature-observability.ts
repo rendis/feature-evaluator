@@ -1,16 +1,14 @@
+import { api } from './client';
+import { buildQuery } from './query-string';
+
 import type {
-  FeatureObservabilityCacheBackend,
   FeatureObservabilityCacheStatus,
   FeatureObservabilityOverview,
-  FeatureObservabilityRuleDetail,
   FeatureObservabilityRuleExternalCallMetric,
   FeatureObservabilityRuleMetric,
   FeatureObservabilityTrace,
-  FeatureObservabilityTraceStep,
   PaginatedResponse,
 } from './types';
-
-import { api } from './client';
 
 const BASE = '/admin/features';
 
@@ -23,28 +21,11 @@ export interface FeatureObservabilityTraceParams {
   cacheStatus?: FeatureObservabilityCacheStatus | 'all';
 }
 
-interface RawObservabilityComponentResponse {
-  name: string;
-  cacheBackend: FeatureObservabilityCacheBackend;
-  cacheEnabled: boolean;
-  cacheStatus?: FeatureObservabilityCacheStatus;
-  ttlSeconds?: number | null;
-  count: number;
-  totalDurationMs: number;
-  hitCount: number;
-  missCount: number;
-  disabledCount: number;
-  computedCount: number;
-  notApplicableCount?: number;
-}
-
 interface RawObservabilityOverviewResponse {
-  featureKey: string;
   count: number;
   usedRedisCount: number;
   errorCount: number;
   totalDurationMs: number;
-  components: RawObservabilityComponentResponse[];
 }
 
 interface RawObservabilityExternalCallResponse {
@@ -69,62 +50,17 @@ interface RawObservabilityRuleResponse {
   externalCalls: RawObservabilityExternalCallResponse[];
 }
 
-interface RawObservabilityComponentTraceResponse {
-  name: string;
-  cacheBackend: FeatureObservabilityCacheBackend;
-  cacheEnabled: boolean;
-  cacheStatus: FeatureObservabilityCacheStatus;
-  ttlSeconds?: number | null;
-  durationMs: number;
-  outcome?: string;
-}
-
-interface RawObservabilityExternalCallTraceResponse {
-  apiKey: string;
-  durationMs: number;
-  cacheStatus: FeatureObservabilityCacheStatus;
-  passed: boolean;
-  httpStatus?: number | null;
-}
-
-interface RawObservabilityRuleTraceResponse {
-  ruleId: string;
-  priority: number;
-  matched: boolean;
-  durationMs: number;
-  expressionDurationMs: number;
-  compileCacheHit: boolean;
-  externalCalls: RawObservabilityExternalCallTraceResponse[];
-}
-
 interface RawObservabilityTraceResponse {
   id?: string;
-  featureKey: string;
   requestId: string;
-  environment?: string;
   usedRedis: boolean;
   cacheStatus?: FeatureObservabilityCacheStatus;
   totalDurationMs: number;
   resultReason?: string;
   errorCode?: string;
   createdAt: string;
-  components: RawObservabilityComponentTraceResponse[];
-  rules: RawObservabilityRuleTraceResponse[];
-}
-
-function buildQuery(params: FeatureObservabilityTraceParams = {}) {
-  const query = new URLSearchParams();
-
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null || value === '' || value === 'all') {
-      continue;
-    }
-
-    query.set(key, String(value));
-  }
-
-  const qs = query.toString();
-  return qs ? `?${qs}` : '';
+  components: { cacheStatus: FeatureObservabilityCacheStatus }[];
+  rules: { ruleId: string; matched: boolean }[];
 }
 
 function averageDuration(totalDurationMs: number, count: number) {
@@ -152,7 +88,9 @@ function deriveCacheStatusFromCounts({
   return 'computed';
 }
 
-function deriveRuleCacheStatus(rule: RawObservabilityRuleResponse): FeatureObservabilityCacheStatus {
+function deriveRuleCacheStatus(
+  rule: RawObservabilityRuleResponse,
+): FeatureObservabilityCacheStatus {
   const external = aggregateExternalCounts(rule.externalCalls);
   if (external.totalCalls > 0) {
     return deriveCacheStatusFromCounts(external);
@@ -161,16 +99,6 @@ function deriveRuleCacheStatus(rule: RawObservabilityRuleResponse): FeatureObser
     return 'hit';
   }
   return 'computed';
-}
-
-function deriveRuleCacheBackend(rule: RawObservabilityRuleResponse): FeatureObservabilityCacheBackend {
-  if (rule.externalCalls.length > 0) {
-    return 'redis';
-  }
-  if (rule.compileCacheHitCount > 0) {
-    return 'memory';
-  }
-  return 'none';
 }
 
 function aggregateExternalCounts(calls: RawObservabilityExternalCallResponse[]) {
@@ -194,9 +122,12 @@ function aggregateExternalCounts(calls: RawObservabilityExternalCallResponse[]) 
   );
 }
 
-function mapExternalCall(call: RawObservabilityExternalCallResponse): FeatureObservabilityRuleExternalCallMetric {
+function mapExternalCall(
+  call: RawObservabilityExternalCallResponse,
+): FeatureObservabilityRuleExternalCallMetric {
   const cacheStatus = deriveCacheStatusFromCounts(call);
-  const cacheEnabled = call.hitCount > 0 || call.missCount > 0 || (call.disabledCount === 0 && call.count > 0);
+  const cacheEnabled =
+    call.hitCount > 0 || call.missCount > 0 || (call.disabledCount === 0 && call.count > 0);
 
   return {
     apiKey: call.apiKey,
@@ -206,11 +137,6 @@ function mapExternalCall(call: RawObservabilityExternalCallResponse): FeatureObs
     totalCalls: call.count,
     hitCount: call.hitCount,
     missCount: call.missCount,
-    computedCount: call.computedCount,
-    ttlSeconds: null,
-    passedCount: 0,
-    failedCount: 0,
-    httpStatus: null,
   };
 }
 
@@ -222,10 +148,8 @@ function mapRule(rule: RawObservabilityRuleResponse): FeatureObservabilityRuleMe
     matchedCount: rule.matchedCount,
     totalCount: rule.count,
     averageDurationMs: averageDuration(rule.totalDurationMs, rule.count),
-    p95DurationMs: 0,
-    cacheEnabled: rule.externalCalls.length > 0,
+    cacheEnabled: rule.externalCalls.some((call) => call.hitCount > 0 || call.missCount > 0),
     cacheStatus: deriveRuleCacheStatus(rule),
-    cacheBackend: deriveRuleCacheBackend(rule),
     expressionDurationMs: averageDuration(rule.expressionDurationMs, rule.count),
     expressionCompileCacheHitCount: rule.compileCacheHitCount,
     expressionCompileCacheMissCount: Math.max(rule.count - rule.compileCacheHitCount, 0),
@@ -233,26 +157,9 @@ function mapRule(rule: RawObservabilityRuleResponse): FeatureObservabilityRuleMe
   };
 }
 
-function mapTraceStep(step: RawObservabilityComponentTraceResponse): FeatureObservabilityTraceStep {
-  return {
-    component: step.name,
-    cacheEnabled: step.cacheEnabled,
-    cacheBackend: step.cacheBackend,
-    cacheStatus: step.cacheStatus,
-    ttlSeconds: step.ttlSeconds ?? null,
-    durationMs: step.durationMs,
-    outcome: step.outcome,
-  };
-}
-
-function deriveTraceRule(trace: RawObservabilityTraceResponse) {
-  const matchedRule = trace.rules.find((rule) => rule.matched) ?? trace.rules[0];
-  return matchedRule
-    ? { ruleId: matchedRule.ruleId, ruleName: matchedRule.ruleId, matched: matchedRule.matched }
-    : { ruleId: null, ruleName: null, matched: false };
-}
-
-function deriveTraceCacheStatus(trace: RawObservabilityTraceResponse): FeatureObservabilityCacheStatus {
+function deriveTraceCacheStatus(
+  trace: RawObservabilityTraceResponse,
+): FeatureObservabilityCacheStatus {
   if (trace.cacheStatus) {
     return trace.cacheStatus;
   }
@@ -265,7 +172,7 @@ function deriveTraceCacheStatus(trace: RawObservabilityTraceResponse): FeatureOb
 }
 
 function mapTrace(trace: RawObservabilityTraceResponse): FeatureObservabilityTrace {
-  const rule = deriveTraceRule(trace);
+  const rule = trace.rules.find((candidate) => candidate.matched);
 
   return {
     id: trace.id ?? `${trace.requestId || 'trace'}-${trace.createdAt}`,
@@ -274,82 +181,43 @@ function mapTrace(trace: RawObservabilityTraceResponse): FeatureObservabilityTra
     totalDurationMs: trace.totalDurationMs,
     usedRedis: trace.usedRedis,
     cacheStatus: deriveTraceCacheStatus(trace),
-    matched: rule.matched,
-    ruleId: rule.ruleId,
-    ruleName: rule.ruleName,
+    matched: !!rule,
+    ruleId: rule?.ruleId,
     reason: trace.resultReason || trace.errorCode || '',
-    featureKey: trace.featureKey,
-    steps: trace.components.map(mapTraceStep),
-  };
-}
-
-function mapOverview(raw: RawObservabilityOverviewResponse, ruleCount = 0, matchedRuleCount = 0): FeatureObservabilityOverview {
-  return {
-    featureKey: raw.featureKey,
-    generatedAt: null,
-    summary: [],
-    components: raw.components.map((component) => ({
-      component: component.name,
-      cacheEnabled: component.cacheEnabled,
-      cacheBackend: component.cacheBackend,
-      cacheStatus: component.cacheStatus ?? deriveCacheStatusFromCounts(component),
-      ttlSeconds: component.ttlSeconds ?? null,
-      totalDurationMs: component.totalDurationMs,
-      averageDurationMs: averageDuration(component.totalDurationMs, component.count),
-      p95DurationMs: 0,
-      hitCount: component.hitCount,
-      missCount: component.missCount,
-      computedCount: component.computedCount,
-      disabledCount: component.disabledCount,
-      outcome: undefined,
-    })),
-    totalEvaluations: raw.count,
-    usedRedisCount: raw.usedRedisCount,
-    usedRedisRatio: raw.count > 0 ? raw.usedRedisCount / raw.count : 0,
-    averageDurationMs: averageDuration(raw.totalDurationMs, raw.count),
-    p95DurationMs: 0,
-    ruleCount,
-    matchedRuleCount,
-    slowEvaluations: 0,
   };
 }
 
 export const featureObservabilityApi = {
-  async overview(featureKey: string) {
+  async overview(featureKey: string, signal?: AbortSignal): Promise<FeatureObservabilityOverview> {
+    const base = `${BASE}/${featureKey}/observability`;
     const [overview, rules] = await Promise.all([
-      api.get<RawObservabilityOverviewResponse>(`${BASE}/${featureKey}/observability/overview`),
-      api.get<{ data: RawObservabilityRuleResponse[] }>(`${BASE}/${featureKey}/observability/rules`),
-    ]);
-
-    return mapOverview(
-      overview,
-      rules.data.length,
-      rules.data.reduce((sum, rule) => sum + rule.matchedCount, 0),
-    );
-  },
-  async rules(featureKey: string) {
-    const response = await api.get<{ data: RawObservabilityRuleResponse[] }>(
-      `${BASE}/${featureKey}/observability/rules`,
-    );
-    return { data: response.data.map(mapRule) };
-  },
-  async rule(featureKey: string, ruleId: string) {
-    const [ruleResponse, tracesResponse] = await Promise.all([
-      api.get<RawObservabilityRuleResponse>(`${BASE}/${featureKey}/observability/rules/${ruleId}`),
-      api.get<PaginatedResponse<RawObservabilityTraceResponse>>(
-        `${BASE}/${featureKey}/observability/traces${buildQuery({ ruleId, page: 1, pageSize: 10 })}`,
-      ),
+      api.get<RawObservabilityOverviewResponse>(`${base}/overview`, signal),
+      api.get<{ data: RawObservabilityRuleResponse[] }>(`${base}/rules`, signal),
     ]);
 
     return {
-      ...mapRule(ruleResponse),
-      generatedAt: null,
-      traces: tracesResponse.data.map(mapTrace),
-    } satisfies FeatureObservabilityRuleDetail;
+      totalEvaluations: overview.count,
+      errorCount: overview.errorCount,
+      usedRedisCount: overview.usedRedisCount,
+      averageDurationMs: averageDuration(overview.totalDurationMs, overview.count),
+      rules: rules.data.map(mapRule).sort((a, b) => a.priority - b.priority),
+    };
   },
-  async traces(featureKey: string, params: FeatureObservabilityTraceParams = {}) {
+  async rule(featureKey: string, ruleId: string, signal?: AbortSignal) {
+    const response = await api.get<RawObservabilityRuleResponse>(
+      `${BASE}/${featureKey}/observability/rules/${ruleId}`,
+      signal,
+    );
+    return mapRule(response);
+  },
+  async traces(
+    featureKey: string,
+    params: FeatureObservabilityTraceParams = {},
+    signal?: AbortSignal,
+  ) {
     const response = await api.get<PaginatedResponse<RawObservabilityTraceResponse>>(
-      `${BASE}/${featureKey}/observability/traces${buildQuery(params)}`,
+      `${BASE}/${featureKey}/observability/traces${buildQuery({ ...params, cacheStatus: params.cacheStatus === 'all' ? undefined : params.cacheStatus })}`,
+      signal,
     );
 
     return {

@@ -18,6 +18,7 @@
     "description": "Create an experiment to get started with A/B testing"
   },
   "form": {
+    "draftStatusChanged": "The experiment changed status while you were editing. Your draft is still here, but it can no longer be saved.",
     "createTitle": "Create experiment",
     "createDescription": "Configure a new A/B experiment",
     "editTitle": "Edit experiment",
@@ -29,6 +30,7 @@
     "addVariant": "Add variant",
     "variantKey": "Key",
     "variantValue": "Value",
+    "invalidValue": "Enter a value matching the feature type for “{{key}}”.",
     "weight": "Weight",
     "metrics": "Metrics",
     "addMetric": "Add metric",
@@ -38,13 +40,27 @@
     "create": "Create",
     "save": "Save",
     "success": "Experiment saved",
-    "error": "Error saving experiment"
+    "error": "Error saving experiment",
+    "draftDetails": "Draft details",
+    "noFeatures": "No features available",
+    "noFeaturesDescription": "Create a feature before configuring an experiment.",
+    "nameRequired": "Enter a name for the experiment.",
+    "variantKeysRequired": "Enter a key for each variant. At least two variants are required.",
+    "duplicateVariants": "Each variant needs a unique key.",
+    "invalidWeight": "Enter a whole-number weight from 0 to 100 for each variant.",
+    "weightSum": "Variant weights must add up to 100%.",
+    "weightTotal": "Total weight: {{total}} of 100%",
+    "metricFieldsRequired": "Enter a key and a name for each metric.",
+    "duplicateMetrics": "Each metric needs a unique key.",
+    "removeVariant": "Remove variant {{number}}",
+    "removeMetric": "Remove metric {{number}}"
   },
   "cache": {
     "lookup": {
       "enabled": "Lookup cache",
       "help": "Cache the active experiment resolution for this feature.",
-      "ttl": "Cache TTL"
+      "ttl": "Cache TTL (s)",
+      "invalidTTL": "Enter a whole-number duration from 30 to 3600 seconds."
     }
   },
   "actions": {
@@ -52,7 +68,7 @@
     "pause": "Pause",
     "complete": "Complete",
     "declareWinner": "Declare winner",
-    "declareWinnerConfirm": "Are you sure you want to declare \"{{variant}}\" as the winner?",
+    "declareWinnerConfirm": "Apply the value of “{{variant}}” as the feature’s default value?",
     "started": "Experiment started",
     "startSuccess": "Experiment started",
     "startError": "Error starting experiment",
@@ -65,23 +81,34 @@
     "winnerDeclared": "Winner declared",
     "declareWinnerSuccess": "Winner declared successfully",
     "winnerError": "Error declaring winner",
-    "declareWinnerError": "Error declaring winner"
+    "declareWinnerError": "Error declaring winner",
+    "resume": "Resume",
+    "startRequiresSave": "Save the draft changes to start the experiment."
   },
   "results": {
     "title": "Results",
     "totalExposures": "Total exposures",
     "totalConversions": "Total conversions",
-    "significant": "Significant",
+    "significant": "Statistically significant difference",
     "variant": "Variant",
     "exposures": "Exposures",
     "conversions": "Conversions",
     "conversionRate": "Conversion rate",
-    "confidence": "Confidence interval"
+    "confidence": "Confidence interval (95%)",
+    "metric": "Conversion metric: {{name}} ({{key}})",
+    "noMetric": "This experiment tracks exposures only.",
+    "noExposures": "No exposures have been recorded yet.",
+    "loading": "Loading results",
+    "error": "Could not load the results."
   },
   "confirm": {
     "start": {
       "title": "Start experiment",
       "description": "Are you sure you want to start this experiment?"
+    },
+    "resume": {
+      "title": "Resume experiment",
+      "description": "Resume this experiment?"
     },
     "pause": {
       "title": "Pause experiment",
@@ -97,5 +124,16 @@
       "selectVariant": "Winning variant",
       "selectPlaceholder": "Select variant"
     }
+  },
+  "variantCount_one": "{{count}} variant",
+  "variantCount_other": "{{count}} variants",
+  "apiErrors": {
+    "experimentConflict": "The experiment changed since you opened it. Copy your changes and reopen it to review the latest version.",
+    "experimentAlreadyRunning": "This feature already has another running experiment.",
+    "experimentInvalidTransition": "The experiment’s current status does not allow this action.",
+    "experimentNotDraft": "Only draft experiments can be edited.",
+    "experimentNotCompleted": "Complete the experiment before choosing a winner.",
+    "experimentVariantNotFound": "The selected variant is not available.",
+    "invalidValueType": "A variant value does not match the feature type."
   }
 }

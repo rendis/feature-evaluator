@@ -1,3 +1,5 @@
+import { QueryClient } from '@tanstack/react-query';
+
 import { featureQueries } from './feature-queries';
 
 import { featuresApi } from '@/api/features';
@@ -21,24 +23,23 @@ describe('featureQueries.summaryList', () => {
     });
 
     const query = featureQueries.summaryList({ page: 2, pageSize: 10, search: 'beta' });
-    const queryFn = query.queryFn;
-    if (!queryFn) {
-      throw new Error('summaryList queryFn is required');
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await queryFn({ queryKey: query.queryKey, meta: undefined, signal: new AbortController().signal } as any);
+    const client = new QueryClient();
+    await client.fetchQuery(query);
+    client.clear();
 
     expect(query.queryKey).toEqual([
       'features',
       'list',
       { page: 2, pageSize: 10, search: 'beta', view: 'summary' },
     ]);
-    expect(featuresApi.list).toHaveBeenCalledWith({
-      page: 2,
-      pageSize: 10,
-      search: 'beta',
-      view: 'summary',
-    });
+    expect(featuresApi.list).toHaveBeenCalledWith(
+      {
+        page: 2,
+        pageSize: 10,
+        search: 'beta',
+        view: 'summary',
+      },
+      expect.any(AbortSignal),
+    );
   });
 });

@@ -11,7 +11,12 @@ import { queryClient } from '@/config/query-client';
 import { routeTree } from '@/routeTree.gen';
 
 const basepath = import.meta.env.BASE_URL.replace(/\/+$/, '') || '/';
-const router = createRouter({ routeTree, basepath });
+const router = createRouter({
+  routeTree,
+  basepath,
+  scrollRestoration: true,
+  scrollToTopSelectors: ['#app-content'],
+});
 
 declare module '@tanstack/react-router' {
   interface Register {

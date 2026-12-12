@@ -28,15 +28,17 @@ func NewFeatureObservabilityHandler(svc *evalmetrics.ObservabilityService) *Feat
 // @Tags features
 // @Produce json
 // @Param key path string true "Feature key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ObservabilityOverviewResponse
-// @Failure 500 {object} dto.ErrorResponse
+// @Failure 503 {object} dto.ErrorResponse "Metrics unavailable"
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/observability/overview [get]
 func (h *FeatureObservabilityHandler) Overview(c *gin.Context) {
 	overview, err := h.svc.Overview(c.Request.Context(), c.Param("key"))
 	if err != nil {
 		slog.Error("loading feature observability overview", "error", err, "requestId", middleware.GetRequestID(c))
-		dto.RespondError(c, err)
+		metricsUnavailable(c)
 		return
 	}
 	c.JSON(http.StatusOK, dto.ToObservabilityOverviewResponse(overview))
@@ -48,15 +50,17 @@ func (h *FeatureObservabilityHandler) Overview(c *gin.Context) {
 // @Tags features
 // @Produce json
 // @Param key path string true "Feature key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DataResponse[[]dto.ObservabilityRuleResponse]
-// @Failure 500 {object} dto.ErrorResponse
+// @Failure 503 {object} dto.ErrorResponse "Metrics unavailable"
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/observability/rules [get]
 func (h *FeatureObservabilityHandler) Rules(c *gin.Context) {
 	rules, err := h.svc.Rules(c.Request.Context(), c.Param("key"))
 	if err != nil {
 		slog.Error("loading feature observability rules", "error", err, "requestId", middleware.GetRequestID(c))
-		dto.RespondError(c, err)
+		metricsUnavailable(c)
 		return
 	}
 	data := make([]dto.ObservabilityRuleResponse, 0, len(rules))
@@ -73,15 +77,17 @@ func (h *FeatureObservabilityHandler) Rules(c *gin.Context) {
 // @Produce json
 // @Param key path string true "Feature key"
 // @Param ruleId path string true "Rule ID"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ObservabilityRuleResponse
-// @Failure 500 {object} dto.ErrorResponse
+// @Failure 503 {object} dto.ErrorResponse "Metrics unavailable"
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/observability/rules/{ruleId} [get]
 func (h *FeatureObservabilityHandler) Rule(c *gin.Context) {
 	rule, err := h.svc.Rule(c.Request.Context(), c.Param("key"), c.Param("ruleId"))
 	if err != nil {
 		slog.Error("loading feature observability rule", "error", err, "requestId", middleware.GetRequestID(c))
-		dto.RespondError(c, err)
+		metricsUnavailable(c)
 		return
 	}
 	c.JSON(http.StatusOK, dto.ToObservabilityRuleResponse(*rule))
@@ -97,13 +103,16 @@ func (h *FeatureObservabilityHandler) Rule(c *gin.Context) {
 // @Param search query string false "Search request ID"
 // @Param cacheStatus query string false "Filter by cache status"
 // @Param usedRedis query bool false "Filter by Redis usage"
-// @Param from query string false "Start date (RFC3339)"
-// @Param to query string false "End date (RFC3339)"
+// @Param from query string false "Inclusive start (RFC3339 or UTC YYYY-MM-DD)"
+// @Param to query string false "Inclusive end (RFC3339 or UTC YYYY-MM-DD)"
 // @Param page query int false "Page number" default(1)
 // @Param pageSize query int false "Page size" default(20)
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ListResponse[dto.ObservabilityTraceResponse]
+// @Failure 400 {object} dto.ErrorResponse
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/observability/traces [get]
 func (h *FeatureObservabilityHandler) Traces(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))

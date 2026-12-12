@@ -17,7 +17,7 @@ import (
 func RespondError(c *gin.Context, err error) {
 	var apiErr *apierror.APIError
 	if errors.As(err, &apiErr) {
-		apiErr.RequestID = middleware.GetRequestID(c)
+		apiErr = apiErr.WithRequestID(middleware.GetRequestID(c))
 		c.JSON(apiErr.HTTPStatus, apierror.ErrorResponse{Error: apiErr})
 		return
 	}

@@ -183,18 +183,19 @@ func TestExternalAPIHandlerTestIncludesEvaluationDetails(t *testing.T) { //nolin
 			"name":"Eligibility Check",
 			"request":{
 				"method":"POST",
-				"urlTemplate":"https://example.com/check",
+				"urlTemplate":"https://192.0.2.1/check",
 				"bodyTemplate":{"user_id":"{{user_id}}"}
 			},
 			"params":[
 				{"name":"user_id","type":"string","required":true,"locations":["body"]}
 			],
+			"expressionVariables":[{"name":"expected","type":"bool","required":true}],
 			"responseValidation":{
 				"mode":"both",
 				"http":{"mode":"any_2xx"},
-				"body":{"expression":"response.body.approved == true"}
+				"body":{"expression":"response.body.approved == vars.expected"}
 			},
-			"paramValues":{"user_id":"123"}
+			"paramValues":{"user_id":"123","expected":true}
 		}`),
 	)
 	req.Header.Set("Content-Type", "application/json")
@@ -263,10 +264,6 @@ func (externalAPIRepositoryStub) Delete(_ context.Context, _ string) error {
 
 func (externalAPIRepositoryStub) List(_ context.Context) ([]domainexternalapi.ExternalAPI, error) {
 	return nil, nil
-}
-
-func (externalAPIRepositoryStub) CountRuleUsages(_ context.Context, _ string) (int64, error) {
-	return 0, nil
 }
 
 type externalAPISecretCipherStub struct{}

@@ -16,219 +16,75 @@ flowchart TD
   REDIT["/features/:key/rules/:ruleId/edit -- Edit Rule"]
   FDEL{{"Delete Feature Dialog"}}
   RDEL{{"Delete Rule Dialog"}}
-  UNSAVED{{"Unsaved Changes Dialog"}}
+  OBS["/features/:key/observability"]
 
-  FLIST -- "'+ Create Feature'" --> FNEW
-  FLIST -- "Click feature name" --> FDET
-  FLIST -- "Toggle switch" --> FLIST
-
+  FLIST -- "Create feature" --> FNEW
+  FLIST -- "Select feature" --> FDET
   FNEW -- "Save" --> FDET
-  FNEW -- "Back arrow (clean)" --> FLIST
-  FNEW -- "Back arrow (dirty)" --> UNSAVED
-  UNSAVED -- "Leave" --> FLIST
-  UNSAVED -- "Stay" --> FNEW
-
-  FDET -- "Back arrow" --> FLIST
-  FDET -- "'Edit'" --> FEDIT
-  FDET -- "Delete icon" --> FDEL
-  FDEL -- "Confirm" --> FLIST
-  FDET -- "Toggle switch" --> FDET
-  FDET -- "'+ New Rule'" --> RNEW
-  FDET -- "Rule edit icon" --> REDIT
-  FDET -- "Rule delete icon" --> RDEL
-  FDET -- "Drag rule rows" --> FDET
-
+  FDET -- "Edit" --> FEDIT
   FEDIT -- "Save" --> FDET
-  FEDIT -- "Back arrow (clean)" --> FDET
-  FEDIT -- "Back arrow (dirty)" --> UNSAVED
-
+  FDET -- "Delete" --> FDEL
+  FDEL -- "Confirm" --> FLIST
+  FDET -- "Create or clone rule" --> RNEW
   RNEW -- "Save" --> FDET
-  RNEW -- "Back arrow (clean)" --> FDET
-  RNEW -- "Back arrow (dirty)" --> UNSAVED
-
+  FDET -- "Edit rule" --> REDIT
   REDIT -- "Save" --> FDET
-  REDIT -- "Back arrow (clean)" --> FDET
-  REDIT -- "Back arrow (dirty)" --> UNSAVED
+  FDET -- "Delete rule" --> RDEL
+  RDEL -- "Confirm" --> FDET
+  FDET -- "Observability" --> OBS
 ```
 
----
+## Find a feature
 
-## Screens
+Open `/features` to search by name or key and filter by status, environment or tags. An environment filter also shows features that apply in all environments. Select a feature to open its detail page. Select **Create feature** to start a new draft. Viewing features requires `features.read`. Editing, toggling, scheduling and testing rule expressions require `features.write`.
 
-### `/features` -- Feature List
+## Create and edit
 
-| Element                         | Type   | Action                                     |
-| ------------------------------- | ------ | ------------------------------------------ |
-| "+ Create Feature" button       | Link   | → `/features/new` (perm: `features.write`) |
-| Search input                    | Filter | Debounced text search, resets page         |
-| "All / Enabled / Disabled" tabs | Filter | Filter by enabled state                    |
-| Feature name (row/card)         | Link   | → `/features/:key`                         |
-| Toggle switch (per row)         | API    | PATCH toggle + optimistic UI               |
-| Pagination                      | State  | Previous / Next                            |
-| Empty state CTA                 | Link   | → `/features/new`                          |
+The builder at `/features/new` and `/features/:key/edit` has four steps.
 
-> **Mobile**: renders `FeatureCard` list instead of table.
+1. **Feature.** Enter a name and optional description. Check the generated snake_case key. It must start with a letter and contain 2–128 lowercase letters, digits or underscores. Choose public, optional or required authentication. Required authentication needs an active auth profile. Manage profiles under `/settings/auth-profiles`.
+2. **Value.** Select boolean, string, number or JSON and enter a default of that type. The key and value type stay fixed after creation.
+3. **Inputs.** Define the headers that rules can use, including their types and whether they are required. Add a sample request body as a JSON object to make its fields available in the editor.
+4. **Configuration.** Add tags, choose environments, set optional start and end times, and configure caching or a trial. If both times are set, the start must precede the end.
 
----
+Review the preview and save to open `/features/:key`. A new feature starts disabled. Enable it from the list or detail page when ready. If someone changed the feature or rule while you were editing, copy your draft and reopen the editor before applying your changes.
 
-### `/features/new` -- Create Feature
+### Scope, cache and trials
 
-Full-page route with `PageHeader` (title + back arrow). Uses `FeatureForm` component with unsaved changes detection.
+- Leaving all environments unselected allows every environment, including requests without an environment header. Explicitly selecting `dev`, `uat` and `production` restricts the feature to those three values.
+- **Evaluation cache** stores the feature configuration used for evaluation in Redis. Set a TTL of 30–3600 seconds. The evaluator still makes a decision for each request. [Segment lookups](segments-flow.md), external API calls and [experiment lookups](experiments-flow.md) have separate cache settings.
+- A trial end date requires a trial value of the feature's type. A value without a feature deadline can be used by a [pack trial](packs-flow.md). An active trial with a value takes precedence over experiments and rules.
 
-The form is organized into **4 card sections** (`FormSection` component: bordered card with header + body):
+## Manage rules
 
-#### Section 1: General
+The detail page shows the feature's status, scope, linked packs, [scheduled changes](schedules-flow.md), rules and [recent changes](history-flow.md).
 
-| Element     | Type  | Action                               |
-| ----------- | ----- | ------------------------------------ |
-| Key input   | Field | Monospace, regex-validated, required |
-| Name input  | Field | Required                             |
-| Description | Field | Optional                             |
+**Deleting a feature is permanent.** Confirming removes its rules, schedules, experiments and their exposure and conversion records. It also unlinks the feature from every pack. To suspend the feature temporarily, disable it instead.
 
-#### Section 2: Value
+Choose **Create rule** or **Clone** to open `/features/:key/rules/new`. A clone starts as a separate draft with a new priority. Choose **Edit** to open `/features/:key/rules/:ruleId/edit`.
 
-| Element           | Type          | Action                                                |
-| ----------------- | ------------- | ----------------------------------------------------- |
-| Value Type select | Select        | `boolean` / `string` / `number` / `json`              |
-| Default Value     | Dynamic field | Select (bool), Input (string/number), Textarea (json) |
+1. **Rule.** Set the name, priority, enabled state and return value. Use an integer from 0 to 10,000. Smaller numbers run first. The value must match the feature type.
+2. **Expression.** Combine conditions in groups and review the generated expression. Compare request or derived fields with fixed values, look up segment records by an input field, or map inputs and fixed values to a configured external API. Each API condition can cache its result in Redis. **Advanced** allows manual expression editing. If you remove an API call or segment lookup, remove its connection as well. Returning to visual mode asks before discarding manual changes.
+3. **Rollout.** Optionally [limit the percentage](rollout-flow.md) of matching users.
 
-#### Section 3: Tags
+Save to return to detail. Drag rules or use the up and down buttons to change their order. If another editor changed the feature, the console refreshes the list. Review that order before trying again. During rule evaluation the first enabled rule that matches and passes its rollout supplies the value. If no rule qualifies, the default applies.
 
-| Element      | Type      | Action                                                     |
-| ------------ | --------- | ---------------------------------------------------------- |
-| Tag combobox | Component | `TagCombobox`: search/select color tags for categorization |
+### Simulate evaluation
 
-#### Section 4: Scheduling & Environments
+In **Expression**, enter sample headers and a JSON request body. When the feature has an auth profile, the authentication switch simulates the profile outcome. Use sample data since testing can resolve real segment records and call configured external APIs.
 
-| Element               | Type           | Action                                             |
-| --------------------- | -------------- | -------------------------------------------------- |
-| Active From           | datetime-local | Optional start date (clearable with X button)      |
-| Active Until          | datetime-local | Optional end date (clearable with X button)        |
-| Date range validation | Inline error   | activeFrom must be before activeUntil              |
-| Environments          | Badge toggles  | Click badges to toggle: `dev`, `uat`, `production` |
-| Environments helper   | Text           | Empty = all environments                           |
+For example, to test a tenant assignment, enter this request body.
 
-#### Form Actions (bottom of page)
+```json
+{ "context": { "tenant": { "id": "tenant_123" } } }
+```
 
-| Element  | Type   | Action                                                                  |
-| -------- | ------ | ----------------------------------------------------------------------- |
-| "Cancel" | Button | Triggers `handleBack` (unsaved changes check → navigate to `/features`) |
-| "Save"   | Submit | POST → navigate to `/features/:key`                                     |
+Select **Test rule**. Inspect the match, expression value, derived fields, queried segments and any error. For packs, check `derived.packGranted` and the flag for each pack in `derived.packs`. Changing inputs or the expression clears the previous result.
 
-> Layout: `max-w-4xl` centered, `space-y-6` between sections.
+A match confirms the draft expression for that scenario. The simulator skips rule ordering, percentage rollout and the full feature decision. To check the final value, evaluate the saved feature with the intended credentials, environment and context.
 
----
+## Observability
 
-### `/features/:key` -- Feature Detail
+Open **Observability** at `/features/:key/observability` with `audit.read`. Check evaluation volume, duration and Redis usage. Compare rule matches, timing and cache behavior. Select a rule to inspect its external calls and recent traces. Press Escape to close the detail panel. If the aggregates are unavailable you can still inspect stored traces and retry the metrics query.
 
-#### Header (`FeatureDetailHeader`)
-
-| Element               | Type          | Action                                              |
-| --------------------- | ------------- | --------------------------------------------------- |
-| Back arrow            | Navigate      | → `/features`                                       |
-| Feature name + toggle | Display + API | Toggle enabled                                      |
-| Status badge          | Display       | `FeatureStatusBadge` (scheduled/active/expired)     |
-| Key (monospace)       | Display       |                                                     |
-| Tags                  | Display       | Color `TagBadge` components                         |
-| Pack links            | Display       | Linked pack badges (click → pack detail)            |
-| Schedule info         | Display       | activeFrom/activeUntil dates or "Always active"     |
-| Environments          | Display       | Environment badges or "All environments"            |
-| Value type badge      | Display       |                                                     |
-| "Edit" button         | Navigate      | → `/features/:key/edit` (perm: `features.write`)    |
-| Delete icon           | Modal         | Opens delete ConfirmDialog (perm: `features.write`) |
-
-#### Rules Section
-
-| Element                           | Type     | Action                                                         |
-| --------------------------------- | -------- | -------------------------------------------------------------- |
-| Rules heading + count             | Display  |                                                                |
-| "+ New Rule"                      | Link     | → `/features/:key/rules/new` (perm: `features.write`)          |
-| Rule row: drag handle             | Drag     | Reorder → PUT reorder API                                      |
-| Rule row: name + priority + badge | Display  | Name, `#priority`, enabled/disabled badge, expression preview  |
-| Rule row: edit icon               | Navigate | → `/features/:key/rules/:ruleId/edit` (perm: `features.write`) |
-| Rule row: delete icon             | Modal    | Opens delete rule ConfirmDialog                                |
-| Empty rules CTA                   | Link     | → `/features/:key/rules/new`                                   |
-
-### Dialogs
-
-| Dialog         | Trigger                | Action                               |
-| -------------- | ---------------------- | ------------------------------------ |
-| Delete Feature | Trash icon on header   | Confirm → DELETE API → `/features`   |
-| Delete Rule    | Trash icon on rule row | Confirm → DELETE API → refresh rules |
-
----
-
-### `/features/:key/edit` -- Edit Feature
-
-Full-page route with `PageHeader` (title + feature key description + back arrow with unsaved changes).
-
-Same form sections as Create. Key and value type fields are **disabled**. Save → PATCH → `/features/:key`.
-
----
-
-### `/features/:key/rules/new` -- Create Rule
-
-Full-page route with `PageHeader` (title + feature key description + back arrow with unsaved changes). Uses `RuleForm` component.
-
-The form is organized into **4 card sections** (`FormSection`):
-
-#### Section 1: General
-
-| Element                | Type    | Action                     |
-| ---------------------- | ------- | -------------------------- |
-| Name input             | Field   | Required                   |
-| Priority input         | Number  | Auto-set to next available |
-| Enabled checkbox       | Toggle  | Default: checked           |
-| Requires Auth checkbox | Toggle  | Default: unchecked         |
-| Value field            | Dynamic | By feature value type      |
-
-#### Section 2: Expression
-
-| Element           | Type      | Action                                                   |
-| ----------------- | --------- | -------------------------------------------------------- |
-| Expression editor | Component | Visual builder (always) + text editor (desktop >=1024px) |
-| Expression tester | Component | JSON context input → test expression → result display    |
-
-#### Section 3: Scope
-
-| Element         | Type      | Action                                               |
-| --------------- | --------- | ---------------------------------------------------- |
-| Scope selectors | Component | 3x `ScopeSelector`: tenantIds, campusIds, programIds |
-
-#### Section 4: External Validation
-
-| Element               | Type     | Action                                 |
-| --------------------- | -------- | -------------------------------------- |
-| Enable toggle         | Checkbox | Shows/hides external validation fields |
-| URL, method, headers  | Fields   | HTTP call configuration                |
-| Auth type, secret ref | Fields   | Authentication config                  |
-| Timeout, cache TTL    | Fields   | Performance settings                   |
-| Fail mode             | Select   | `closed` / `open`                      |
-| Request mapping       | Dynamic  | Key-value mapping pairs                |
-| Response condition    | Field    | Expression to evaluate response        |
-
-#### Form Actions (bottom of page)
-
-| Element  | Type   | Action                                                                       |
-| -------- | ------ | ---------------------------------------------------------------------------- |
-| "Cancel" | Button | Triggers `handleBack` (unsaved changes check → navigate to `/features/:key`) |
-| "Save"   | Submit | POST → `/features/:key`                                                      |
-
----
-
-### `/features/:key/rules/:ruleId/edit` -- Edit Rule
-
-Same form as Create Rule, pre-filled. Back arrow navigates to feature detail with unsaved changes check. Save → PATCH → `/features/:key`.
-
----
-
-## Expression Editor
-
-| Mode   | Availability     | Description                                                                        |
-| ------ | ---------------- | ---------------------------------------------------------------------------------- |
-| Visual | All viewports    | Condition rows: Field + Operator + Value. AND/OR connectors. Max 3 nesting levels. |
-| Text   | Desktop >=1024px | CodeMirror 6 (lazy ~120KB). Syntax highlighting, autocomplete, inline validation.  |
-
-Mode switch: visual→text serializes to text. text→visual parses; if fails → warning, stay in text.
-
-**Tester**: JSON context input → POST `/admin/expression/test` → result display.
+Search traces by request ID or filter by rule, cache status and Redis use. If there are no traces, clear the filters and check for recent evaluations. See the [audit log](audit-flow.md) for saved evaluation errors.

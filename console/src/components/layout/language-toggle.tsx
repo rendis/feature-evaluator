@@ -9,16 +9,14 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { normalizeAppLocale } from '@/lib/locale';
-import { useLocaleStore } from '@/stores/locale-store';
+import { normalizeAppLocale, saveLocale } from '@/lib/locale';
 
 export function LanguageToggle() {
   const { i18n, t } = useTranslation();
-  const { setLocale } = useLocaleStore();
   const currentLanguage = normalizeAppLocale(i18n.resolvedLanguage ?? i18n.language);
 
   const changeLanguage = (lng: 'es' | 'en') => {
-    setLocale(lng);
+    saveLocale(lng);
     void i18n.changeLanguage(lng);
   };
 
@@ -33,7 +31,7 @@ export function LanguageToggle() {
       <DropdownMenuContent align="end">
         <DropdownMenuRadioGroup
           value={currentLanguage}
-          onValueChange={(value) => changeLanguage(value as 'es' | 'en')}
+          onValueChange={(value) => changeLanguage(normalizeAppLocale(value))}
         >
           <DropdownMenuRadioItem value="es">{t('language.es')}</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="en">{t('language.en')}</DropdownMenuRadioItem>

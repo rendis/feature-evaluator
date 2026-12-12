@@ -3,11 +3,11 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 
 import { RuleBuilder } from '@/components/rules/rule-builder';
-import { createClonedDraft } from '@/components/rules/rule-builder-utils';
+import { createClonedDraft, MAX_RULE_PRIORITY } from '@/components/rules/rule-builder-utils';
 import { ApiErrorState, ErrorState } from '@/components/shared/error-state';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
+import { RequirePermission } from '@/components/shared/require-permission';
 import { featureQueries } from '@/queries/feature-queries';
-import { ruleQueries } from '@/queries/rule-queries';
 
 interface NewRuleSearch {
   cloneFrom?: string;
@@ -22,18 +22,27 @@ export const Route = createFileRoute('/_authenticated/features/$featureKey/rules
   }),
   component: NewRulePage,
   pendingComponent: () => <LoadingSkeleton rows={6} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
-export function NewRulePage() {
+function NewRulePage() {
+  return (
+    <RequirePermission permission="features.write">
+      <NewRuleForm />
+    </RequirePermission>
+  );
+}
+
+function NewRuleForm() {
   const { featureKey } = Route.useParams();
   const { cloneFrom } = Route.useSearch();
   const { t } = useTranslation('rules');
   const { data: feature } = useSuspenseQuery(featureQueries.detail(featureKey));
-  const { data: rules = [] } = useSuspenseQuery(ruleQueries.list(featureKey));
-  const nextPriority = rules.length > 0 ? Math.max(...rules.map((r) => r.priority)) + 1 : 1;
+  const rules = feature.rules ?? [];
+  const nextPriority = Math.min(
+    MAX_RULE_PRIORITY,
+    rules.reduce((max, rule) => Math.max(max, rule.priority), 0) + 1,
+  );
   const sourceRule = cloneFrom ? rules.find((rule) => rule.id === cloneFrom) : undefined;
 
   if (cloneFrom && !sourceRule) {

@@ -2,12 +2,20 @@ package external
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rendis/feature-evaluator/internal/domain/externalapi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestApplyRenderedRequestHeadersInjectsDefaultUserAgent(t *testing.T) {
@@ -31,6 +39,133 @@ func TestApplyRenderedRequestHeadersInjectsDefaultUserAgent(t *testing.T) {
 	}
 }
 
+func TestExternalRequestDeadlineAndCancellation(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_URLS", "true")
+	entered := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	caller := NewCaller(nil, nil)
+	caller.SetHTTPClient(server.Client())
+	rendered := &RenderedRequest{URL: server.URL, Method: http.MethodGet}
+
+	t.Run("deadline", func(t *testing.T) {
+		_, err := caller.executeRenderedRequest(t.Context(), rendered, 100*time.Millisecond, "")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotContains(t, err.Error(), server.URL)
+		select {
+		case <-entered:
+		default:
+			t.Fatal("request never reached the test server")
+		}
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		errs := make(chan error, 1)
+		go func() {
+			_, err := caller.executeRenderedRequest(ctx, rendered, time.Second, "")
+			errs <- err
+		}()
+		select {
+		case <-entered:
+			cancel()
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		require.ErrorIs(t, <-errs, context.Canceled)
+	})
+}
+
+func TestExternalRequestResponseLimitAndConnectionReuse(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_URLS", "true")
+	exact := strings.Repeat("a", maxResponseBytes)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oversize" {
+			_, _ = io.WriteString(w, exact+"a")
+			return
+		}
+		_, _ = io.WriteString(w, exact)
+	}))
+	t.Cleanup(server.Close)
+	caller := NewCaller(nil, nil)
+	caller.SetHTTPClient(server.Client())
+	for i := range 2 {
+		reused := false
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
+		})
+		got, err := caller.executeRenderedRequest(ctx, &RenderedRequest{URL: server.URL, Method: http.MethodGet}, time.Second, "")
+		require.NoError(t, err)
+		require.Len(t, got.Body, maxResponseBytes)
+		require.Equal(t, i > 0, reused)
+	}
+	_, err := caller.executeRenderedRequest(t.Context(), &RenderedRequest{URL: server.URL + "/oversize", Method: http.MethodGet}, time.Second, "")
+	require.ErrorContains(t, err, "external response exceeds")
+}
+
+func TestExternalAPIDiagnosticsMaskConfiguredValues(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_URLS", "true")
+	const fixture = "fixture-value:+/&<"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, fixture, r.URL.Query().Get("key"))
+		assert.Equal(t, "alpha beta+suffix", r.URL.Query().Get("label"))
+		assert.Equal(t, "Bearer "+fixture, r.Header.Get("Authorization"))
+		assert.Equal(t, "sample", r.Header.Get("X-Label"))
+		var request map[string]any
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+		assert.Equal(t, fixture, request["example"])
+		assert.Equal(t, true, request["enabled"])
+		w.Header().Set("X-Echo", fixture)
+		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "echo": fixture})
+	}))
+	t.Cleanup(server.Close)
+	caller := NewCaller(nil, nil)
+	caller.SetHTTPClient(server.Client())
+	api := &externalapi.ExternalAPI{
+		Request: externalapi.RequestConfig{
+			Method: http.MethodPost, URLTemplate: server.URL + "?key={{secret.fixture}}&label=alpha%20beta{{label_suffix}}",
+			Headers: []externalapi.HeaderTemplate{
+				{KeyTemplate: "Authorization", ValueTemplate: "Bearer {{secret.fixture}}"},
+				{KeyTemplate: "x-label", ValueTemplate: "overridden"},
+				{KeyTemplate: "X-Label", ValueTemplate: "sample"},
+			},
+			BodyTemplate: map[string]any{"example": "{{secret.fixture}}", "enabled": "{{enabled}}"},
+		},
+		Params: []externalapi.Param{
+			{Name: "enabled", Type: externalapi.ParamTypeBool, Required: true},
+			{Name: "label_suffix", Type: externalapi.ParamTypeString, Required: true},
+		},
+		ExpressionVariables: []externalapi.ExpressionVariable{{Name: "expected", Type: externalapi.ParamTypeBool, Required: true}},
+		ResponseValidation: externalapi.ResponseValidation{
+			Mode: externalapi.ValidationModeBoth,
+			HTTP: externalapi.HTTPValidation{Mode: externalapi.HTTPValidationModeAny2xx},
+			Body: externalapi.BodyValidation{Expression: "response.body.accepted && vars.expected"},
+		},
+	}
+	values := map[string]any{"enabled": true, "expected": true, "label_suffix": "+suffix"}
+	result, details, err := caller.TestExternalAPI(t.Context(), api, values, map[string]string{"fixture": fixture})
+	require.NoError(t, err)
+	require.True(t, result.Passed)
+	require.Equal(t, redacted, details.Request.Headers["Authorization"])
+	require.Equal(t, "sample", details.Request.Headers["X-Label"])
+	require.Equal(t, redacted, details.ResponseHeaders["X-Echo"])
+	require.Contains(t, details.Request.URL, redacted)
+	require.NotContains(t, details.Request.URL, url.QueryEscape(fixture))
+	require.Equal(t, map[string]any{"example": redacted, "enabled": true}, details.Request.Body)
+	require.Equal(t, map[string]any{"accepted": true, "echo": redacted}, details.ResponseBody)
+
+	// Once the loopback listener is closed the transport should not expose the URL.
+	server.Close()
+	_, _, err = caller.TestExternalAPI(t.Context(), api, values, map[string]string{"fixture": fixture})
+	require.ErrorContains(t, err, "executing external call")
+	var transportError *url.Error
+	require.True(t, errors.As(err, &transportError))
+	require.NotContains(t, err.Error(), server.URL)
+}
+
 func TestApplyRenderedRequestHeadersPreservesExplicitUserAgent(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "https://example.com/check", nil)
 	if err != nil {
@@ -47,6 +182,7 @@ func TestApplyRenderedRequestHeadersPreservesExplicitUserAgent(t *testing.T) {
 }
 
 func TestTestExternalAPIIncludesEvaluationDetails(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_URLS", "true")
 	caller := NewCaller(nil, nil)
 	caller.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -64,7 +200,7 @@ func TestTestExternalAPIIncludesEvaluationDetails(t *testing.T) {
 		&externalapi.ExternalAPI{
 			Request: externalapi.RequestConfig{
 				Method:      http.MethodPost,
-				URLTemplate: "https://example.com/check",
+				URLTemplate: "http://127.0.0.1/check",
 				BodyTemplate: map[string]any{
 					"user_id": "{{user_id}}",
 				},

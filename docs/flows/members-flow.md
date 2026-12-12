@@ -25,12 +25,14 @@ flowchart TD
 
 ## Screen: `/settings/members` -- Members
 
+All workspace members can view this list. Owners and admins can add members, change roles and remove other members in the active workspace.
+
 | Element                    | Type            | Action                                                                                         |
 | -------------------------- | --------------- | ---------------------------------------------------------------------------------------------- |
 | "+ Add Member" button      | Modal trigger   | Opens Add Member dialog (perm: `members.manage`)                                               |
 | Member table: email + name | Display         |                                                                                                |
-| Member table: role column  | Select or Badge | If canManage and not owner/self → `RoleSelect` (admin/editor/viewer). Otherwise → static badge |
-| Member table: actions      | DropdownMenu    | "Remove member" (if canManage, not owner, not self)                                            |
+| Member table: role column  | Select or Badge | Choose admin, editor or viewer for an eligible member. Other roles appear as badges. |
+| Member table: actions      | DropdownMenu    | Remove an eligible member after confirmation.                                            |
 | Owner row                  | Display         | Owner badge with shield icon, no actions                                                       |
 | Empty state                | Display         |                                                                                                |
 
@@ -61,6 +63,4 @@ flowchart TD
 
 ## Owner Protection
 
-- Last Owner cannot be deleted or demoted
-- Self-demotion prevented for Owner
-- Transfer ownership: POST `/admin/members/:id/transfer-ownership` (owner only)
+The console protects your own role and the owner’s role from edits and removal. Ownership transfer is available to the owner through the API at `POST /features/admin/members/:id/transfer-ownership`.

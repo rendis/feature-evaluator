@@ -1,273 +1,179 @@
 import { expect, test } from '@playwright/test';
 
-import { mountCacheConfigHarness } from './support/cache-config-harness';
+import { openAppPath, paginated, primeAuthDisabledWorkspace, workspaceKey } from './support/app';
+import {
+  binding,
+  feature,
+  mockFeatureEditor,
+  mockRuleEditor,
+  rule,
+} from './support/cache-config-harness';
 import { recordJsonRequests } from './support/network';
-import { buttonByName, checkboxByLabel, numberInputByLabel } from './support/selectors';
+import { buttonByName, switchByLabel } from './support/selectors';
 
-test.describe('cache configuration harnesses', () => {
-  test('feature cache create flow sends the snapshot cache payload', async ({ page }) => {
-    const requests = await recordJsonRequests(page, '**/api/feature-cache/create', {
-      body: { ok: true },
-    });
+import type { RecordedRequest } from './support/network';
 
-    await mountCacheConfigHarness(page, {
-      title: 'Feature cache configuration',
-      description: 'Feature snapshot cache is optional and controlled from the front end.',
-      saveUrl: 'https://mock.e2e/api/feature-cache/create',
-      saveMethod: 'POST',
-      submitLabel: 'Create feature cache',
-      fields: [
-        {
-          key: 'featureSnapshot',
-          label: 'Feature snapshot cache',
-          enabledLabel: 'Enable feature snapshot cache',
-          ttlLabel: 'Feature snapshot cache TTL (seconds)',
-          initialEnabled: false,
-          initialTtl: 0,
-          payloadEnabledKey: 'evalCacheEnabled',
-          payloadTtlKey: 'evalCacheTTLSeconds',
-        },
-      ],
-    });
+test.beforeEach(async ({ page }) => {
+  await primeAuthDisabledWorkspace(page);
+});
 
-    await checkboxByLabel(page, 'Enable feature snapshot cache').check();
-    await numberInputByLabel(page, 'Feature snapshot cache TTL (seconds)').fill('300');
-    await expect(page.getByTestId('payload-preview')).toContainText('"evalCacheEnabled": true');
-    await buttonByName(page, 'Create feature cache').click();
+async function expectSave(requests: RecordedRequest[], method: 'POST' | 'PUT', body: object) {
+  const writes = () =>
+    requests.filter((request) => request.method !== 'GET' && request.method !== 'OPTIONS');
+  await expect.poll(() => writes().length).toBe(1);
+  expect(writes()[0]).toMatchObject({ method, headers: { 'x-workspace': workspaceKey }, body });
+}
 
-    await expect.poll(() => requests.length).toBe(1);
-    expect(requests[0]?.body).toMatchObject({
-      evalCacheEnabled: true,
-      evalCacheTTLSeconds: 300,
-    });
-    await expect(page.getByTestId('save-status')).toHaveText('Saved');
+test('feature cache create flow sends the snapshot cache payload', async ({ page }) => {
+  const requests = await mockFeatureEditor(page, false);
+  await openAppPath(page, '/features/new');
+  await page.getByLabel('Nombre', { exact: true }).fill(feature.name);
+  await page.getByRole('combobox', { name: 'Acceso a la evaluación' }).click();
+  await page.getByRole('option', { name: 'Público' }).click();
+  await buttonByName(page, 'Configuración').click();
+  const cache = switchByLabel(page, 'Caché de evaluación');
+  await expect(cache).not.toBeChecked();
+  await cache.click();
+  const ttl = page.getByLabel('TTL de caché', { exact: true });
+  await ttl.fill('300');
+  await page.getByText('Detalles avanzados', { exact: true }).click();
+  const preview = page.locator('details pre');
+  await expect(preview).toContainText('"evalCacheEnabled": true');
+  await expect(preview).toContainText('"evalCacheTTLSeconds": 300');
+  await buttonByName(page, 'Guardar').click();
+  await expectSave(requests, 'POST', {
+    key: feature.key,
+    evalCacheEnabled: true,
+    evalCacheTTLSeconds: 300,
   });
+  await expect(page.getByText('Feature guardada', { exact: true })).toBeVisible();
+});
 
-  test('feature cache edit flow can disable the snapshot cache', async ({ page }) => {
-    const requests = await recordJsonRequests(page, '**/api/feature-cache/edit', {
-      body: { ok: true },
-    });
-
-    await mountCacheConfigHarness(page, {
-      title: 'Feature cache configuration',
-      description: 'Feature snapshot cache is optional and controlled from the front end.',
-      saveUrl: 'https://mock.e2e/api/feature-cache/edit',
-      saveMethod: 'PUT',
-      submitLabel: 'Update feature cache',
-      fields: [
-        {
-          key: 'featureSnapshot',
-          label: 'Feature snapshot cache',
-          enabledLabel: 'Enable feature snapshot cache',
-          ttlLabel: 'Feature snapshot cache TTL (seconds)',
-          initialEnabled: true,
-          initialTtl: 180,
-          payloadEnabledKey: 'evalCacheEnabled',
-          payloadTtlKey: 'evalCacheTTLSeconds',
-        },
-      ],
-    });
-
-    const ttlInput = numberInputByLabel(page, 'Feature snapshot cache TTL (seconds)');
-    await expect(ttlInput).toHaveValue('180');
-    await checkboxByLabel(page, 'Enable feature snapshot cache').uncheck();
-    await expect(ttlInput).toBeDisabled();
-    await buttonByName(page, 'Update feature cache').click();
-
-    await expect.poll(() => requests.length).toBe(1);
-    expect(requests[0]?.method).toBe('PUT');
-    expect(requests[0]?.body).toMatchObject({
-      evalCacheEnabled: false,
-      evalCacheTTLSeconds: 0,
-    });
+test('feature cache edit flow can disable the snapshot cache', async ({ page }) => {
+  const requests = await mockFeatureEditor(page, true);
+  await openAppPath(page, '/features/' + feature.key + '/edit');
+  await buttonByName(page, 'Configuración').click();
+  const ttl = page.getByLabel('TTL de caché', { exact: true });
+  await expect(ttl).toHaveValue('180');
+  const cache = switchByLabel(page, 'Caché de evaluación');
+  await expect(cache).toBeChecked();
+  await cache.click();
+  await expect(ttl).toBeDisabled();
+  await buttonByName(page, 'Guardar').click();
+  await expectSave(requests, 'PUT', {
+    expectedUpdatedAt: feature.updatedAt,
+    evalCacheEnabled: false,
+    evalCacheTTLSeconds: 0,
   });
+});
 
-  test('rule cache create flow serializes the external binding cache state', async ({ page }) => {
-    const requests = await recordJsonRequests(page, '**/api/rule-cache/create', {
-      body: { ok: true },
-    });
-
-    await mountCacheConfigHarness(page, {
-      title: 'Rule external binding cache',
-      description: 'The external API binding cache is opt-in per binding.',
-      saveUrl: 'https://mock.e2e/api/rule-cache/create',
-      saveMethod: 'POST',
-      submitLabel: 'Create rule cache',
-      fields: [
-        {
-          key: 'binding',
-          label: 'External API binding cache',
-          enabledLabel: 'Enable external API binding cache',
-          ttlLabel: 'External API binding cache TTL (seconds)',
-          initialEnabled: false,
-          initialTtl: 0,
-          payloadEnabledKey: 'cacheEnabled',
-          payloadTtlKey: 'cacheTTL',
-        },
-      ],
-      wrapper: {
-        kind: 'rule',
-        externalApiKey: 'payment-validator',
-        baseBinding: {
-          failMode: 'open',
-          paramMappings: [],
-        },
-      },
-    });
-
-    await checkboxByLabel(page, 'Enable external API binding cache').check();
-    await numberInputByLabel(page, 'External API binding cache TTL (seconds)').fill('45');
-    await buttonByName(page, 'Create rule cache').click();
-
-    await expect.poll(() => requests.length).toBe(1);
-    expect(requests[0]?.body).toMatchObject({
-      externalApiBindings: [
-        {
-          externalApiKey: 'payment-validator',
-          failMode: 'open',
-          paramMappings: [],
-          cacheEnabled: true,
-          cacheTTL: 45,
-        },
-      ],
-    });
-  });
-
-  test('rule cache edit flow can disable the external binding cache', async ({ page }) => {
-    const requests = await recordJsonRequests(page, '**/api/rule-cache/edit', {
-      body: { ok: true },
-    });
-
-    await mountCacheConfigHarness(page, {
-      title: 'Rule external binding cache',
-      description: 'The external API binding cache is opt-in per binding.',
-      saveUrl: 'https://mock.e2e/api/rule-cache/edit',
-      saveMethod: 'PUT',
-      submitLabel: 'Update rule cache',
-      fields: [
-        {
-          key: 'binding',
-          label: 'External API binding cache',
-          enabledLabel: 'Enable external API binding cache',
-          ttlLabel: 'External API binding cache TTL (seconds)',
-          initialEnabled: true,
-          initialTtl: 90,
-          payloadEnabledKey: 'cacheEnabled',
-          payloadTtlKey: 'cacheTTL',
-        },
-      ],
-      wrapper: {
-        kind: 'rule',
-        externalApiKey: 'payment-validator',
-        baseBinding: {
-          failMode: 'open',
-          paramMappings: [],
-        },
-      },
-    });
-
-    const ttlInput = numberInputByLabel(page, 'External API binding cache TTL (seconds)');
-    await expect(ttlInput).toHaveValue('90');
-    await checkboxByLabel(page, 'Enable external API binding cache').uncheck();
-    await expect(ttlInput).toBeDisabled();
-    await buttonByName(page, 'Update rule cache').click();
-
-    await expect.poll(() => requests.length).toBe(1);
-    expect(requests[0]?.method).toBe('PUT');
-    expect(requests[0]?.body).toMatchObject({
-      externalApiBindings: [
-        {
-          externalApiKey: 'payment-validator',
-          failMode: 'open',
-          paramMappings: [],
-          cacheEnabled: false,
-          cacheTTL: 0,
-        },
-      ],
-    });
-  });
-
-  test('segment cache flow configures membership and record caches independently', async ({
+for (const mode of ['closed', 'open'] as const) {
+  test(`rule cache create flow serializes the external binding cache state (${mode})`, async ({
     page,
   }) => {
-    const requests = await recordJsonRequests(page, '**/api/segment-cache/create', {
-      body: { ok: true },
-    });
-
-    await mountCacheConfigHarness(page, {
-      title: 'Segment cache configuration',
-      description: 'Segments can cache membership and record lookups independently.',
-      saveUrl: 'https://mock.e2e/api/segment-cache/create',
-      saveMethod: 'POST',
-      submitLabel: 'Create segment cache',
-      fields: [
-        {
-          key: 'membership',
-          label: 'Membership cache',
-          enabledLabel: 'Enable membership cache',
-          ttlLabel: 'Membership cache TTL (seconds)',
-          initialEnabled: true,
-          initialTtl: 300,
-          payloadEnabledKey: 'membershipCacheEnabled',
-          payloadTtlKey: 'membershipCacheTTLSeconds',
-        },
-        {
-          key: 'record',
-          label: 'Record cache',
-          enabledLabel: 'Enable record cache',
-          ttlLabel: 'Record cache TTL (seconds)',
-          initialEnabled: true,
-          initialTtl: 900,
-          payloadEnabledKey: 'recordCacheEnabled',
-          payloadTtlKey: 'recordCacheTTLSeconds',
-        },
-      ],
-    });
-
-    await buttonByName(page, 'Create segment cache').click();
-
-    await expect.poll(() => requests.length).toBe(1);
-    expect(requests[0]?.body).toMatchObject({
-      membershipCacheEnabled: true,
-      membershipCacheTTLSeconds: 300,
-      recordCacheEnabled: true,
-      recordCacheTTLSeconds: 900,
+    const requests = await mockRuleEditor(page, false);
+    await openAppPath(page, '/features/' + feature.key + '/rules/new');
+    await page.getByLabel('Nombre', { exact: true }).fill(rule.name);
+    await buttonByName(page, 'Expresión').click();
+    await buttonByName(page, 'Agregar condición').click();
+    await buttonByName(page, 'API externa').click();
+    await buttonByName(page, 'Seleccionar API').click();
+    await page.getByRole('option', { name: /Payment Validator/ }).click();
+    const failure = page.getByRole('combobox', { name: 'Si la llamada falla' });
+    await expect(failure).toHaveText('Devolver falso');
+    if (mode === 'open') {
+      await failure.click();
+      await page.getByRole('option', { name: 'Devolver verdadero' }).click();
+    }
+    const cache = switchByLabel(page, 'Caché de API externa');
+    await expect(cache).not.toBeChecked();
+    await cache.click();
+    await page.getByLabel('TTL (s)').fill('45');
+    await buttonByName(page, 'Guardar').click();
+    expect(requests.filter((request) => request.method === 'GET')).toHaveLength(0);
+    await expectSave(requests, 'POST', {
+      expression: rule.expression,
+      externalApiBindings: [{ ...binding, failMode: mode, cacheEnabled: true, cacheTTL: 45 }],
     });
   });
+}
 
-  test('experiment cache flow configures the lookup cache', async ({ page }) => {
-    const requests = await recordJsonRequests(page, '**/api/experiment-cache/create', {
-      body: { ok: true },
-    });
+test('rule cache edit flow can disable the external binding cache', async ({ page }) => {
+  const requests = await mockRuleEditor(page, true);
+  await openAppPath(page, '/features/' + feature.key + '/rules/' + rule.id + '/edit');
+  await buttonByName(page, 'Expresión').click();
+  await expect(page.getByRole('combobox', { name: 'Si la llamada falla' })).toHaveText(
+    'Devolver verdadero',
+  );
+  const ttl = page.getByLabel('TTL (s)');
+  await expect(ttl).toHaveValue('90');
+  const cache = switchByLabel(page, 'Caché de API externa');
+  await expect(cache).toBeChecked();
+  await cache.click();
+  await expect(ttl).toBeDisabled();
+  await buttonByName(page, 'Guardar').click();
+  await expectSave(requests, 'PUT', {
+    expectedUpdatedAt: rule.updatedAt,
+    expression: rule.expression,
+    externalApiBindings: [{ ...binding, cacheEnabled: false, cacheTTL: 0 }],
+  });
+});
 
-    await mountCacheConfigHarness(page, {
-      title: 'Experiment cache configuration',
-      description: 'Experiment lookups can be cached per experiment.',
-      saveUrl: 'https://mock.e2e/api/experiment-cache/create',
-      saveMethod: 'POST',
-      submitLabel: 'Create experiment cache',
-      fields: [
-        {
-          key: 'lookup',
-          label: 'Experiment lookup cache',
-          enabledLabel: 'Enable experiment lookup cache',
-          ttlLabel: 'Experiment lookup cache TTL (seconds)',
-          initialEnabled: false,
-          initialTtl: 0,
-          payloadEnabledKey: 'lookupCacheEnabled',
-          payloadTtlKey: 'lookupCacheTTLSeconds',
-        },
-      ],
-    });
+test('segment cache flow configures membership and record caches independently', async ({
+  page,
+}) => {
+  await recordJsonRequests(page, '**/admin/segments?*', { body: paginated([]) });
+  const segment = { key: 'loyal_customers', name: 'Loyal customers', recordCount: 0, metadata: {} };
+  const requests = await recordJsonRequests(page, '**/admin/segments', { body: segment });
+  await recordJsonRequests(page, '**/admin/segments/' + segment.key, { body: segment });
+  await recordJsonRequests(page, '**/admin/segments/' + segment.key + '/schema', {
+    body: { previewFields: [] },
+  });
 
-    await checkboxByLabel(page, 'Enable experiment lookup cache').check();
-    await numberInputByLabel(page, 'Experiment lookup cache TTL (seconds)').fill('240');
-    await buttonByName(page, 'Create experiment cache').click();
+  await openAppPath(page, '/segments');
+  await buttonByName(page, 'Crear segmento').click();
+  await page.getByRole('dialog').getByLabel('Nombre').fill('Loyal customers');
+  const membership = page.getByRole('spinbutton', { name: 'Caché de pertenencia TTL' });
+  const record = page.getByRole('spinbutton', { name: 'Caché de registros TTL' });
+  await switchByLabel(page, 'Caché de pertenencia').click();
+  await membership.fill('300');
+  await expect(record).toBeDisabled();
+  await switchByLabel(page, 'Caché de registros').click();
+  await record.fill('900');
+  await expect(membership).toHaveValue('300');
+  await buttonByName(page, 'Guardar').click();
+  await expectSave(requests, 'POST', {
+    key: segment.key,
+    membershipCacheEnabled: true,
+    membershipCacheTTLSeconds: 300,
+    recordCacheEnabled: true,
+    recordCacheTTLSeconds: 900,
+  });
+});
 
-    await expect.poll(() => requests.length).toBe(1);
-    expect(requests[0]?.body).toMatchObject({
-      lookupCacheEnabled: true,
-      lookupCacheTTLSeconds: 240,
-    });
+test('experiment cache flow configures the lookup cache', async ({ page }) => {
+  await recordJsonRequests(page, '**/admin/features?*', {
+    body: paginated([{ ...feature, valueType: 'number', defaultValue: 0 }]),
+  });
+  const requests = await recordJsonRequests(page, '**/admin/experiments', ({ method }) => ({
+    body: method === 'GET' ? { data: [] } : { id: 'experiment-1' },
+  }));
+  await openAppPath(page, '/experiments/new');
+  await page.getByLabel('Nombre', { exact: true }).fill('Checkout experiment');
+  await page.getByLabel('Feature', { exact: true }).selectOption(feature.key);
+  const values = page.getByLabel('Valor', { exact: true });
+  await values.nth(0).fill('0');
+  await values.nth(1).fill('5');
+  await switchByLabel(page, 'Caché del experimento activo').click();
+  await page.getByLabel('TTL de caché (s)').fill('240');
+  await page.getByRole('button', { name: 'Crear', exact: true }).click();
+  await expectSave(requests, 'POST', {
+    featureKey: feature.key,
+    lookupCacheEnabled: true,
+    lookupCacheTTLSeconds: 240,
+    variants: [
+      { key: 'control', weight: 50, value: 0 },
+      { key: 'treatment', weight: 50, value: 5 },
+    ],
   });
 });

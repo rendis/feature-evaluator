@@ -83,3 +83,15 @@ describe('WorkspaceFormDialog', () => {
     expect(screen.getByRole('button', { name: /actions\.save/i })).toBeInTheDocument();
   });
 });
+
+it('resets a cancelled manual key and resumes auto-generation on reopen', async () => {
+  const user = userEvent.setup();
+  const onOpenChange = vi.fn();
+  const { rerender } = renderDialog({ onOpenChange });
+  await user.type(screen.getByLabelText('fields.key'), 'custom');
+  rerender(<WorkspaceFormDialog open={false} onOpenChange={onOpenChange} />);
+  rerender(<WorkspaceFormDialog open onOpenChange={onOpenChange} />);
+  expect(screen.getByLabelText('fields.key')).toHaveValue('');
+  await user.type(screen.getByLabelText('fields.name'), 'Blue');
+  expect(screen.getByLabelText('fields.key')).toHaveValue('blue');
+});

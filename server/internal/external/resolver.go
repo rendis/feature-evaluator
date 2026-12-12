@@ -9,6 +9,7 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/externalapi"
 	"github.com/rendis/feature-evaluator/internal/domain/feature"
 	"github.com/rendis/feature-evaluator/internal/domain/observability"
+	"github.com/rendis/feature-evaluator/internal/domain/segment"
 )
 
 // APIResolver resolves external API bindings during rule evaluation.
@@ -92,7 +93,7 @@ func (r *APIResolver) resolveOne(
 		case "literal":
 			paramValues[pm.ParamName] = pm.LiteralValue
 		case "input":
-			paramValues[pm.ParamName] = ResolveValue(pm.InputPath, env)
+			paramValues[pm.ParamName], _ = segment.ResolvePath(env, pm.InputPath)
 		}
 	}
 

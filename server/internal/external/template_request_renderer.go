@@ -2,11 +2,13 @@ package external
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 
 	"github.com/rendis/feature-evaluator/internal/domain/externalapi"
+	"github.com/rendis/feature-evaluator/internal/domain/segment"
 )
 
 var (
@@ -130,14 +132,15 @@ func renderQueryComponent(
 	values map[string]placeholderValue,
 	secrets map[string]string,
 ) (string, bool, error) {
-	rendered, omit, err := renderStringTemplateMaybeOmit(template, values, secrets)
+	return renderTemplate(template, values, secrets, decodeQueryLiteral)
+}
+
+func decodeQueryLiteral(literal string) string {
+	decoded, err := url.QueryUnescape(literal)
 	if err != nil {
-		return "", false, err
+		return literal
 	}
-	if omit {
-		return "", true, nil
-	}
-	return rendered, false, nil
+	return decoded
 }
 
 func renderHeaderTemplates(
@@ -162,7 +165,7 @@ func renderHeaderTemplates(
 		if omit || strings.TrimSpace(value) == "" {
 			continue
 		}
-		rendered[key] = value
+		rendered[http.CanonicalHeaderKey(key)] = value
 	}
 	return rendered, nil
 }
@@ -239,13 +242,28 @@ func renderStringTemplateMaybeOmit(
 	values map[string]placeholderValue,
 	secrets map[string]string,
 ) (string, bool, error) {
+	return renderTemplate(template, values, secrets, nil)
+}
+
+func renderTemplate(
+	template string,
+	values map[string]placeholderValue,
+	secrets map[string]string,
+	transformLiteral func(string) string,
+) (string, bool, error) {
 	var builder strings.Builder
+	writeLiteral := func(literal string) {
+		if transformLiteral != nil {
+			literal = transformLiteral(literal)
+		}
+		builder.WriteString(literal)
+	}
 	lastIndex := 0
 	for _, match := range templatePlaceholderPattern.FindAllStringSubmatchIndex(template, -1) {
 		if len(match) < 4 {
 			continue
 		}
-		builder.WriteString(template[lastIndex:match[0]])
+		writeLiteral(template[lastIndex:match[0]])
 		ref := strings.TrimSpace(template[match[2]:match[3]])
 		value, missingOptional, err := resolveTemplateReference(ref, values, secrets)
 		if err != nil {
@@ -254,10 +272,10 @@ func renderStringTemplateMaybeOmit(
 		if missingOptional {
 			return "", true, nil
 		}
-		fmt.Fprint(&builder, value)
+		builder.WriteString(segment.FormatLookupKey(value))
 		lastIndex = match[1]
 	}
-	builder.WriteString(template[lastIndex:])
+	writeLiteral(template[lastIndex:])
 	return builder.String(), false, nil
 }
 

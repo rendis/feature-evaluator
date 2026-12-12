@@ -1,78 +1,74 @@
 {
   "title": "Dashboard",
-  "description": "System overview",
+  "description": "Activity and performance in this workspace",
   "stats": {
-    "totalFeatures": "Total features",
-    "activeFeatures": "Active features",
-    "totalSegments": "Total segments",
-    "totalMembers": "Total members"
+    "totalFeatures": "Features",
+    "activeFeatures": "Enabled",
+    "totalSegments": "Segments",
+    "totalMembers": "Memberships"
   },
   "activity": {
-    "title": "Recent activity",
-    "empty": "No recent activity",
-    "types": {
-      "feature_created": "Created",
-      "feature_updated": "Updated",
-      "feature_toggled": "Toggled",
-      "rule_created": "Rule created",
-      "rule_updated": "Rule updated"
-    }
+    "title": "Recently edited features",
+    "empty": "No changes yet"
   },
   "errors": {
-    "title": "Error summary",
-    "empty": "No recent errors",
-    "viewAll": "View full audit log"
+    "title": "Logged errors",
+    "empty": "No errors logged",
+    "viewAll": "View audit log",
+    "types": {
+      "expression_error": "Rule expression",
+      "external_call_error": "External call",
+      "timeout": "Timeout",
+      "internal_error": "Internal error",
+      "circuit_open": "Circuit open"
+    }
   },
   "operations": {
-    "title": "System status",
+    "title": "Services",
     "globalLabel": "Global",
-    "globalScope": "Global operational status for PostgreSQL, Redis, and runtime metrics.",
-    "lastChecked": "Last checked: {{time}}",
+    "globalScope": "This workspace · Today (UTC)",
+    "lastChecked": "Checked at {{time}}",
     "refresh": "Refresh status",
     "latency": "Latency",
+    "noSamples": "No samples",
     "unavailable": "Unavailable",
     "error": "Unable to load system status.",
     "circuitOpenUntil": "Circuit open until {{time}}",
     "status": {
-      "healthy": "Healthy",
-      "degraded": "Degraded",
-      "unhealthy": "Unhealthy"
+      "healthy": "Online",
+      "unhealthy": "Offline",
+      "degraded": "Degraded"
     },
     "services": {
       "postgresql": "PostgreSQL",
       "redis": "Redis"
     },
     "metrics": {
-      "evaluationsToday": "Evaluations today",
-      "errorsToday": "Errors today",
-      "cacheHitRatio": "Cache hit ratio",
-      "rateLimitRejectsToday": "Rate limit rejects",
+      "evaluationsToday": "Evaluations",
+      "errorsToday": "Errors",
+      "cacheHitRatio": "Cache hits",
+      "rateLimitRejectsToday": "Rate limited",
       "externalLatency": "External latency",
-      "circuitBreakerEvents": "Circuit breaker events"
-    }
+      "circuitBreakerEvents": "Circuits opened / closed"
+    },
+    "degradedMetrics": "Metrics are temporarily unavailable."
   },
   "empty": {
-    "title": "No features",
-    "description": "Get started by creating your first feature flag",
+    "title": "Create your first feature",
+    "description": "Choose a default value and the rules that control access.",
     "cta": "Create feature"
   },
   "metrics": {
-    "title": "Evaluation Metrics",
-    "totalEvals": "Evaluations Today",
-    "errorRate": "Error Rate",
-    "cacheHitRatio": "Cache Hit Ratio",
-    "topFeatures": "Top Features",
-    "reasonsTitle": "Evaluation Reasons",
-    "environments": "By Environment",
+    "title": "Last 7 days · UTC",
+    "totalEvals": "{{total}} evaluations",
+    "errorRate": "Errors {{errors}} ({{rate}})",
+    "reasonsTitle": "Reasons",
     "empty": "No evaluation data yet",
-    "reasons": {
-      "matched_rule": "Matched rule",
-      "default_value": "Default value",
-      "feature_disabled": "Feature disabled",
-      "error": "Error",
-      "not_yet_active": "Not yet active",
-      "expired": "Expired",
-      "environment_mismatch": "Environment mismatch"
-    }
+    "featuresTitle": "Features",
+    "environmentsTitle": "Environments",
+    "refresh": "Refresh dashboard",
+    "distribution": "Evaluation breakdown",
+    "trend": "Daily evaluations",
+    "selectDay": "Select a day to see evaluations and errors"
   }
 }

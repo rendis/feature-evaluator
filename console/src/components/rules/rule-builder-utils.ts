@@ -1,10 +1,15 @@
+import { extractBuilderRoot } from './conditions-builder-types';
+
 import type { CreateRuleRequest } from '@/api/rules';
 import type { ExternalApiBinding, Feature, Rule, SourceBindings, ValueType } from '@/api/types';
 import type { TFunction } from 'i18next';
 
+import { parseFeatureValue, stringifyFeatureValue } from '@/components/features/feature-value';
+
 export interface RuleDraft {
   name: string;
   priority: number;
+  legacyPriority?: number;
   enabled: boolean;
   value: string;
   expression: string;
@@ -17,18 +22,24 @@ export interface RuleDraft {
 
 // --- Draft lifecycle ---
 
-export function createDraft(rule: Rule | undefined, feature: Feature, nextPriority: number): RuleDraft {
+export function createDraft(
+  rule: Rule | undefined,
+  feature: Feature,
+  nextPriority: number,
+): RuleDraft {
+  const settings: Partial<Rule> = rule ?? {};
   return {
-    name: rule?.name ?? '',
-    priority: rule?.priority ?? nextPriority,
-    enabled: rule?.enabled ?? true,
+    name: settings.name ?? '',
+    priority: settings.priority ?? nextPriority,
+    legacyPriority: rule && !validPriority(rule.priority) ? rule.priority : undefined,
+    enabled: settings.enabled ?? true,
     value: defaultRuleValue(rule, feature.valueType),
-    expression: rule?.expression ?? '',
-    metadata: deepClone(rule?.metadata ?? {}),
-    sourceBindings: deepClone(rule?.sourceBindings ?? { segments: [] }),
-    externalApiBindings: deepClone(rule?.externalApiBindings ?? []),
-    rolloutEnabled: rule?.rolloutPercentage != null,
-    rolloutLimit: rule?.rolloutPercentage ?? 100,
+    expression: settings.expression ?? '',
+    metadata: deepClone(settings.metadata ?? {}),
+    sourceBindings: deepClone(settings.sourceBindings ?? { segments: [] }),
+    externalApiBindings: deepClone(settings.externalApiBindings ?? []),
+    rolloutEnabled: settings.rolloutPercentage != null,
+    rolloutLimit: settings.rolloutPercentage ?? 100,
   };
 }
 
@@ -44,6 +55,7 @@ export function createClonedDraft(
     ...draft,
     name: clonedName,
     priority: nextPriority,
+    legacyPriority: undefined,
   };
 }
 
@@ -72,10 +84,22 @@ export function serializeSnapshot(draft: RuleDraft): string {
 }
 
 // --- Validation ---
+export const MAX_RULE_PRIORITY = 10000;
+export function validPriority(value: number, legacy?: number) {
+  return (
+    Number.isInteger(value) && (value === legacy || (value >= 0 && value <= MAX_RULE_PRIORITY))
+  );
+}
 
-export function validateDraft(draft: RuleDraft, t: TFunction<'rules'>): string | null {
+export function validateDraft(
+  draft: RuleDraft,
+  valueType: ValueType,
+  t: TFunction<'rules'>,
+): string | null {
+  if (!validPriority(draft.priority, draft.legacyPriority)) return t('form.invalidPriority');
   if (!draft.name.trim()) return t('form.nameRequired');
-  if (!draft.value.trim()) return t('form.nameRequired');
+  if (valueType !== 'string' && !draft.value.trim()) return t('form.valueRequired');
+  if (parseFeatureValue(draft.value, valueType) === undefined) return t('form.valueInvalid');
   if (!draft.expression.trim()) {
     return t('form.invalidExpression', {
       defaultValue: 'Completa la condicion antes de guardar la regla.',
@@ -92,7 +116,8 @@ export function buildPayload(draft: RuleDraft, valueType: ValueType): CreateRule
     priority: draft.priority,
     enabled: draft.enabled,
     expression: draft.expression,
-    value: parseRuleValue(draft.value, valueType),
+    expressionMode: extractBuilderRoot(draft.metadata) ? 'guided' : 'advanced',
+    value: parseFeatureValue(draft.value, valueType),
     sourceBindings: draft.sourceBindings,
     externalApiBindings: draft.externalApiBindings,
     metadata: draft.metadata,
@@ -103,10 +128,12 @@ export function buildPayload(draft: RuleDraft, valueType: ValueType): CreateRule
 export function summarizeDraft(draft: RuleDraft, t: TFunction<'rules'>): string {
   const parts: string[] = [];
   parts.push(`${t('fields.name')}: ${draft.name || '—'}`);
-  parts.push(`${t('fields.priority')}: ${draft.priority}`);
+  parts.push(`${t('fields.priority')}: ${Number.isFinite(draft.priority) ? draft.priority : '—'}`);
   parts.push(`${t('fields.enabled')}: ${draft.enabled ? '✓' : '✗'}`);
   if (draft.expression) {
-    parts.push(`${t('fields.expression')}: ${draft.expression.slice(0, 40)}${draft.expression.length > 40 ? '…' : ''}`);
+    parts.push(
+      `${t('fields.expression')}: ${draft.expression.slice(0, 40)}${draft.expression.length > 40 ? '…' : ''}`,
+    );
   }
   if (draft.rolloutEnabled) {
     parts.push(`${t('form.rolloutSection')}: ${draft.rolloutLimit}%`);
@@ -119,20 +146,8 @@ export function summarizeDraft(draft: RuleDraft, t: TFunction<'rules'>): string 
 
 // --- Helpers ---
 
-function parseRuleValue(raw: string, vt: ValueType): unknown {
-  if (vt === 'boolean') return raw === 'true';
-  if (vt === 'number') return Number(raw);
-  if (vt === 'json') return JSON.parse(raw) as unknown;
-  return raw;
-}
-
-function stringifyRuleValue(val: unknown, vt: ValueType): string {
-  if (vt === 'json') return JSON.stringify(val, null, 2);
-  return String(val ?? '');
-}
-
 function defaultRuleValue(rule: Rule | undefined, vt: ValueType): string {
-  if (rule) return stringifyRuleValue(rule.value, vt);
+  if (rule) return stringifyFeatureValue(rule.value, vt);
   return vt === 'boolean' ? 'true' : '';
 }
 

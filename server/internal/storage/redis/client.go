@@ -18,13 +18,14 @@ type Client struct {
 
 	mu          sync.RWMutex
 	circuitOpen bool
+	recovering  bool
 	errorCount  int
 	lastError   time.Time
 	openUntil   time.Time
 
 	// OnCacheAccess is an optional hook called on cache Get for feature keys.
 	// hit is true when a value was found.
-	OnCacheAccess func(hit bool)
+	OnCacheAccess func(ctx context.Context, hit bool)
 }
 
 // CircuitState exposes the current circuit breaker status.
@@ -44,12 +45,19 @@ var errCircuitBreakerOpen = errors.New("redis circuit breaker open")
 // NewClient creates a new Redis client and verifies the connection.
 func NewClient(ctx context.Context, addr, password string) (*Client, error) {
 	rdb := redis.NewClient(&redis.Options{
-		Addr:         addr,
-		Password:     password,
-		DialTimeout:  5 * time.Second,
-		ReadTimeout:  3 * time.Second,
-		WriteTimeout: 3 * time.Second,
-		PoolSize:     20,
+		Addr:     addr,
+		Password: password,
+		// Cache reads can fall back to PostgreSQL. Replaying a metrics or
+		// rate-limit command after a lost reply can also count it twice.
+		MaxRetries:            -1,
+		DialerRetries:         1,
+		DialerRetryTimeout:    time.Millisecond,
+		DialTimeout:           500 * time.Millisecond,
+		PoolTimeout:           250 * time.Millisecond,
+		ReadTimeout:           time.Second,
+		WriteTimeout:          time.Second,
+		PoolSize:              20,
+		ContextTimeoutEnabled: true,
 	})
 
 	if err := rdb.Ping(ctx).Err(); err != nil {
@@ -66,14 +74,14 @@ func (c *Client) Available() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	if !c.circuitOpen {
-		return true
-	}
-	return time.Now().After(c.openUntil)
+	return !c.circuitOpen
 }
 
 // recordError tracks errors and opens circuit if threshold reached.
-func (c *Client) recordError() {
+func (c *Client) recordError(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -97,65 +105,78 @@ func (c *Client) recordSuccess() {
 	defer c.mu.Unlock()
 	c.errorCount = 0
 	c.circuitOpen = false
+	c.openUntil = time.Time{}
 }
 
-// tryRecover attempts to close the circuit if the cooldown has passed.
+// CanUse checks availability for a pending operation. Only one caller probes
+// Redis after cooldown, using the operation's existing deadline.
+func (c *Client) CanUse(ctx context.Context) bool {
+	return ctx.Err() == nil && (c.Available() || c.tryRecover(ctx))
+}
+
+// Only one caller probes Redis after a cooldown. Other requests can use the
+// backing store immediately instead of queuing behind a network operation.
 func (c *Client) tryRecover(ctx context.Context) bool {
 	c.mu.Lock()
-	if !c.circuitOpen || time.Now().Before(c.openUntil) {
+	if !c.circuitOpen || c.recovering || time.Now().Before(c.openUntil) {
+		available := !c.circuitOpen
 		c.mu.Unlock()
-		return !c.circuitOpen
+		return available
 	}
+	c.recovering = true
 	c.mu.Unlock()
 
-	if err := c.rdb.Ping(ctx).Err(); err != nil {
-		c.mu.Lock()
+	err := c.rdb.Ping(ctx).Err()
+	c.mu.Lock()
+	c.recovering = false
+	if err == nil {
+		c.circuitOpen = false
+		c.openUntil = time.Time{}
+		c.errorCount = 0
+	} else if ctx.Err() == nil && c.circuitOpen {
 		c.openUntil = time.Now().Add(cooldownPeriod)
-		c.mu.Unlock()
+	}
+	c.mu.Unlock()
+	if err != nil {
 		return false
 	}
-
-	c.recordSuccess()
 	slog.Info("Redis circuit breaker recovered")
 	return true
 }
 
 // Get retrieves a value from Redis. Returns empty string if unavailable.
 func (c *Client) Get(ctx context.Context, key string) (string, error) {
-	if !c.Available() {
-		if !c.tryRecover(ctx) {
-			return "", nil
-		}
+	if !c.CanUse(ctx) {
+		return "", nil
 	}
 
 	val, err := c.rdb.Get(ctx, key).Result()
 	if err == redis.Nil {
+		c.recordSuccess()
 		if c.OnCacheAccess != nil && strings.HasPrefix(key, featureKeyPrefix) {
-			c.OnCacheAccess(false)
+			c.OnCacheAccess(ctx, false)
 		}
 		return "", nil
 	}
 	if err != nil {
-		c.recordError()
+		c.recordError(ctx)
 		return "", nil // fail-open
 	}
 	c.recordSuccess()
 	if c.OnCacheAccess != nil && strings.HasPrefix(key, featureKeyPrefix) {
-		c.OnCacheAccess(true)
+		c.OnCacheAccess(ctx, true)
 	}
 	return val, nil
 }
 
 // Set stores a value in Redis with TTL. Silently fails if unavailable.
 func (c *Client) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
-	if !c.Available() {
-		if !c.tryRecover(ctx) {
-			return nil
-		}
+	if !c.CanUse(ctx) {
+		return nil
 	}
 
 	if err := c.rdb.Set(ctx, key, value, ttl).Err(); err != nil {
-		c.recordError()
+		c.recordError(ctx)
 		return nil // fail-open
 	}
 	c.recordSuccess()
@@ -164,14 +185,12 @@ func (c *Client) Set(ctx context.Context, key string, value any, ttl time.Durati
 
 // Del deletes one or more keys. Silently fails if unavailable.
 func (c *Client) Del(ctx context.Context, keys ...string) error {
-	if !c.Available() {
-		if !c.tryRecover(ctx) {
-			return nil
-		}
+	if !c.CanUse(ctx) {
+		return nil
 	}
 
 	if err := c.rdb.Del(ctx, keys...).Err(); err != nil {
-		c.recordError()
+		c.recordError(ctx)
 		return nil // fail-open
 	}
 	c.recordSuccess()
@@ -180,29 +199,30 @@ func (c *Client) Del(ctx context.Context, keys ...string) error {
 
 // DelPattern deletes keys matching a pattern. Silently fails if unavailable.
 func (c *Client) DelPattern(ctx context.Context, pattern string) error {
-	if !c.Available() {
-		if !c.tryRecover(ctx) {
-			return nil
-		}
-	}
-
-	iter := c.rdb.Scan(ctx, 0, pattern, 100).Iterator()
-	var keys []string
-	for iter.Next(ctx) {
-		keys = append(keys, iter.Val())
-	}
-	if err := iter.Err(); err != nil {
-		c.recordError()
+	if !c.CanUse(ctx) {
 		return nil
 	}
 
-	if len(keys) > 0 {
-		if err := c.rdb.Del(ctx, keys...).Err(); err != nil {
-			c.recordError()
-			return nil
+	const batchSize = 128
+	iter := c.rdb.Scan(ctx, 0, pattern, batchSize).Iterator()
+	keys := make([]string, 0, batchSize)
+	for iter.Next(ctx) {
+		keys = append(keys, iter.Val())
+		if len(keys) == batchSize {
+			if err := c.rdb.Del(ctx, keys...).Err(); err != nil {
+				c.recordError(ctx)
+				return nil
+			}
+			keys = keys[:0]
 		}
 	}
-
+	if err := iter.Err(); err != nil {
+		c.recordError(ctx)
+		return nil
+	}
+	if len(keys) > 0 {
+		return c.Del(ctx, keys...)
+	}
 	c.recordSuccess()
 	return nil
 }
@@ -233,7 +253,7 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 
 	if err := c.rdb.Ping(ctx).Err(); err != nil {
-		c.recordError()
+		c.recordError(ctx)
 		return err
 	}
 	c.recordSuccess()
@@ -252,10 +272,6 @@ const (
 	featureKeyPrefix = "fe:feature:"
 	// MemberKey returns the Redis key for a member cache.
 	memberKeyPrefix = "fe:member:"
-	// SegmentMemberKey prefix for segment membership cache.
-	segmentMemberPrefix = "fe:seg:"
-	// SegmentRecordKey prefix for segment record cache.
-	segmentRecordPrefix = "fe:segrec:"
 	// ExternalCallKey prefix for external call result cache.
 	externalCallPrefix = "fe:ext:"
 	// AuthProfileValidationKey prefix for auth profile validation cache.
@@ -280,14 +296,19 @@ func MemberKey(email string) string {
 	return fmt.Sprintf("%s%s", memberKeyPrefix, email)
 }
 
+// Hex-encode key components so separators and Redis glob characters are literal.
+func segmentPrefix(workspaceKey, segmentKey string) string {
+	return fmt.Sprintf("fe:segment:%x:%x:", workspaceKey, segmentKey)
+}
+
 // SegmentMemberKey returns the Redis key for caching segment membership.
-func SegmentMemberKey(segmentKey, userID, tenantID string) string {
-	return fmt.Sprintf("%s%s:%s:%s", segmentMemberPrefix, segmentKey, userID, tenantID)
+func SegmentMemberKey(workspaceKey, segmentKey, datasetVersion, userID, tenantID string) string {
+	return fmt.Sprintf("%sm:%x:%x:%x", segmentPrefix(workspaceKey, segmentKey), datasetVersion, userID, tenantID)
 }
 
 // SegmentRecordKey returns the Redis key for caching a segment record lookup.
-func SegmentRecordKey(segmentKey, datasetVersion, recordKey string) string {
-	return fmt.Sprintf("%s%s:%s:%s", segmentRecordPrefix, segmentKey, datasetVersion, recordKey)
+func SegmentRecordKey(workspaceKey, segmentKey, datasetVersion, recordKey string) string {
+	return fmt.Sprintf("%sr:%x:%x", segmentPrefix(workspaceKey, segmentKey), datasetVersion, recordKey)
 }
 
 // ExternalCallKey returns the Redis key for caching external call results.
@@ -305,12 +326,7 @@ func AuthProfileTokenKey(workspaceKey, profileKey string, version int) string {
 	return fmt.Sprintf("%s%s:%s:%d", authProfileTokenPrefix, workspaceKey, profileKey, version)
 }
 
-// SegmentPattern returns the pattern for deleting all segment membership cache entries.
-func SegmentPattern(segmentKey string) string {
-	return fmt.Sprintf("%s%s:*", segmentMemberPrefix, segmentKey)
-}
-
-// SegmentRecordPattern returns the pattern for deleting all segment record cache entries.
-func SegmentRecordPattern(segmentKey string) string {
-	return fmt.Sprintf("%s%s:*", segmentRecordPrefix, segmentKey)
+// SegmentPattern matches all dataset versions of one segment in one workspace.
+func SegmentPattern(workspaceKey, segmentKey string) string {
+	return segmentPrefix(workspaceKey, segmentKey) + "*"
 }

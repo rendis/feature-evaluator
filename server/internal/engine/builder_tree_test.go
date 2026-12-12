@@ -82,6 +82,7 @@ func TestStaticCondition_GreaterThan(t *testing.T) {
 	cond := asMap(t, items(t, rootGroup(t, tree))[0])
 	assert.Equal(t, ">", cond["operator"])
 	assert.Equal(t, "18", cond["rightLiteral"])
+	assert.Equal(t, "number", asMap(t, cond["left"])["type"])
 }
 
 func TestStaticCondition_GreaterOrEqual(t *testing.T) {
@@ -113,6 +114,7 @@ func TestStaticCondition_BooleanFalse(t *testing.T) {
 	tree := parseTree(t, `authenticated == false`)
 	cond := asMap(t, items(t, rootGroup(t, tree))[0])
 	assert.Equal(t, "false", cond["rightLiteral"])
+	assert.Equal(t, "boolean", asMap(t, cond["left"])["type"])
 }
 
 func TestStaticCondition_Float(t *testing.T) {
@@ -453,6 +455,7 @@ func TestEdge_BareIdentifier_Authenticated(t *testing.T) {
 
 	left := asMap(t, cond["left"])
 	assert.Equal(t, "authenticated", left["path"])
+	assert.Equal(t, "boolean", left["type"])
 }
 
 func TestEdge_FieldToFieldComparison(t *testing.T) {
@@ -571,4 +574,141 @@ func TestRealWorld_SegmentWithStaticCondition(t *testing.T) {
 	static := asMap(t, its[1])
 	assert.Equal(t, "static", static["conditionKind"])
 	assert.Equal(t, "US", static["rightLiteral"])
+}
+
+func TestBuilderSegmentMembershipRoundTrip(t *testing.T) {
+	for _, literal := range []string{"true", "false"} {
+		expression := `inSegment("beta_users") == ` + literal
+		tree := parseTree(t, expression)
+		condition := asMap(t, items(t, rootGroup(t, tree))[0])
+		left := asMap(t, condition["left"])
+		assert.Equal(t, "static", condition["conditionKind"])
+		assert.Equal(t, "boolean", left["type"])
+		assert.Equal(t, expression, left["path"].(string)+" "+condition["operator"].(string)+" "+condition["rightLiteral"].(string))
+	}
+	for _, invalid := range []string{`inSegment(user.plan) == true`, `inSegment("") == true`, `inSegment("beta_users") == "false"`} {
+		assert.Nil(t, ParseToBuilderTree(invalid, noSource))
+	}
+}
+
+func TestBuilderLogicalAliasesPreserveGroups(t *testing.T) {
+	tree := parseTree(t, `not authenticated or user.level < -1 || (user.name != "" and !externalApi("skip"))`)
+	root := rootGroup(t, tree)
+	require.Equal(t, "or", root["connector"])
+	children := items(t, root)
+	require.Len(t, children, 3)
+	first := asMap(t, children[0])
+	assert.Equal(t, "authenticated", asMap(t, first["left"])["path"])
+	assert.Equal(t, "false", first["rightLiteral"])
+	nested := asMap(t, children[2])
+	require.Equal(t, "and", nested["connector"])
+	conditions := items(t, nested)
+	require.Len(t, conditions, 2)
+	assert.Equal(t, "", asMap(t, conditions[0])["rightLiteral"])
+	assert.Equal(t, true, asMap(t, conditions[1])["negate"])
+}
+
+func TestBuilderBooleanAPICalls(t *testing.T) {
+	for _, tc := range []struct {
+		expression string
+		negate     bool
+	}{
+		{`externalApi("access") == true`, false},
+		{`externalApi("access") != true`, true},
+		{`externalApi("access") == false`, true},
+		{`externalApi("access") != false`, false},
+		{`not externalApi("access")`, true},
+		{`not (externalApi("access") == false)`, false},
+	} {
+		condition := asMap(t, items(t, rootGroup(t, parseTree(t, tc.expression)))[0])
+		assert.Equal(t, "externalApi", condition["conditionKind"])
+		assert.Equal(t, "access", condition["externalApiKey"])
+		assert.Equal(t, tc.negate, condition["negate"], tc.expression)
+	}
+}
+
+func TestBuilderTypedLiterals(t *testing.T) {
+	for _, tc := range []struct {
+		expression, path, kind, operator, literal string
+	}{
+		{`!authenticated`, "authenticated", "boolean", "==", "false"},
+		{`user.alias == ""`, "user.alias", "string", "==", ""},
+		{`user["alias"] != ''`, "user.alias", "string", "!=", ""},
+		{`user.score >= -3.75`, "user.score", "number", ">=", "-3.75"},
+		{`user.score in [-1, 0, 3.5, 9007199254740993]`, "user.score", "number", "in", "-1,0,3.5,9007199254740993"},
+		{`user.score not in [-3, 4]`, "user.score", "number", "not in", "-3,4"},
+		{`user.code in ["1", "002"]`, "user.code", "string", "in", "1,002"},
+	} {
+		condition := asMap(t, items(t, rootGroup(t, parseTree(t, tc.expression)))[0])
+		left := asMap(t, condition["left"])
+		assert.Equal(t, tc.path, left["path"], tc.expression)
+		assert.Equal(t, tc.kind, left["type"], tc.expression)
+		assert.Equal(t, tc.operator, condition["operator"], tc.expression)
+		assert.Equal(t, tc.literal, condition["rightLiteral"], tc.expression)
+	}
+}
+
+func TestBuilderSegmentOperatorsRetainLookup(t *testing.T) {
+	source := feature.SourceBindings{Segments: []feature.SegmentSourceBinding{
+		{SegmentKey: "accounts", LookupPath: "requestBody.account.id"},
+	}}
+	for _, tc := range []struct {
+		expression, field, kind, operator, literal string
+	}{
+		{`accounts.tier startsWith "vip"`, "tier", "string", "startsWith", "vip"},
+		{`accounts.flags.level not in [-2, 1]`, "flags.level", "number", "not in", "-2,1"},
+		{`accounts.region in ["CL", "CO"]`, "region", "string", "in", "CL,CO"},
+	} {
+		tree := ParseToBuilderTree(tc.expression, source)
+		require.NotNil(t, tree, tc.expression)
+		condition := asMap(t, items(t, rootGroup(t, tree))[0])
+		assert.Equal(t, "segment", condition["conditionKind"])
+		assert.Equal(t, "accounts", condition["segmentKey"])
+		assert.Equal(t, "requestBody.account.id", asMap(t, condition["lookupInputRef"])["path"])
+		ops, ok := condition["fieldOps"].([]any)
+		require.True(t, ok)
+		require.Len(t, ops, 1)
+		op := asMap(t, ops[0])
+		assert.Equal(t, tc.field, op["fieldPath"])
+		assert.Equal(t, tc.kind, op["fieldType"])
+		assert.Equal(t, tc.operator, op["operator"])
+		assert.Equal(t, tc.literal, op["rightLiteral"])
+	}
+	for _, expression := range []string{`accounts.tier == ""`, `authenticated`, `accounts == "gold"`} {
+		assert.Nil(t, ParseToBuilderTree(expression, source), expression)
+	}
+}
+
+func TestBuilderFallsBackForLossyConversions(t *testing.T) {
+	for _, expression := range []string{
+		`user`, `!user`, `user[plan] == "gold"`, `user["first.name"] == "Ada"`,
+		`user["first-name"] == "Ada"`, `user?.account.plan == "gold"`, `user.account?.plan == "gold"`,
+		`user.score in []`, `user.score in [1, "2"]`, `user.score in [1, user.limit]`,
+		`user.flag in [true, false]`, `user.name in ["a", ""]`, `user.name in ["a,b"]`,
+		`user.name in ["a ", "b"]`, `user.name in ["a", " b"]`,
+		`user.name contains ""`, `user.name < "z"`, `user.name == nil`, `user.score == -user.limit`,
+		`externalApi(123)`, `!externalApi(true)`, `externalApi(" ")`, `externalApi("a", "b")`,
+		`externalApi(user.key) == true`, `externalApi("key") == "true"`, `externalApi("key") > false`,
+		`inSegment(42) == true`, `inSegment(" ") != false`, `inSegment("a", "b") == false`,
+		`authenticated or user[plan] == "gold"`,
+	} {
+		assert.Nil(t, ParseToBuilderTree(expression, noSource), expression)
+	}
+}
+
+func TestBuilderSegmentInputComparison(t *testing.T) {
+	source := feature.SourceBindings{Segments: []feature.SegmentSourceBinding{{SegmentKey: "students", LookupPath: "derived.userId"}}}
+	for _, expr := range []string{`students.tier == requestBody.tier`, `students.score >= headers.minimum`, `students.tier in requestBody.tiers`} {
+		tree := ParseToBuilderTree(expr, source)
+		require.NotNil(t, tree, expr)
+		condition := asMap(t, items(t, rootGroup(t, tree))[0])
+		ops, ok := condition["fieldOps"].([]any)
+		require.True(t, ok)
+		require.Len(t, ops, 1)
+		op := asMap(t, ops[0])
+		assert.NotEmpty(t, op["id"])
+		assert.Equal(t, "input", op["rightMode"])
+		right := asMap(t, op["rightInputRef"])
+		assert.Equal(t, expr, "students."+op["fieldPath"].(string)+" "+op["operator"].(string)+" "+right["path"].(string))
+	}
 }

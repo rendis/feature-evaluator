@@ -1,19 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, Code } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { createEditorView } from './response-expression-codemirror';
 import {
   buildResponseExpressionCatalog,
   DEFAULT_EXTERNAL_API_EXPRESSION_PROFILE,
-  getResponseExpressionCompletions,
-  shouldAutoTriggerCompletion,
 } from './response-expression-language';
 
 import type { DraftVariableConfig } from './external-api-builder-utils';
 import type { ExternalApiExpressionProfile } from '@/api/types';
+import type { EditorView as EditorViewInstance } from '@codemirror/view';
 
 import { externalApisApi } from '@/api/external-apis';
+import { useExpressionValidation } from '@/hooks/use-expression-validation';
 import { cn } from '@/lib/utils';
 import { externalApiQueries } from '@/queries/external-api-queries';
 
@@ -27,247 +28,16 @@ interface ResponseExpressionEditorProps {
   className?: string;
 }
 
-async function createEditorView({
-  parent,
-  doc,
-  onChange,
-  getCatalog,
-  onBlur,
-}: {
-  parent: HTMLElement;
-  doc: string;
-  onChange: (value: string) => void;
-  getCatalog: () => ReturnType<typeof buildResponseExpressionCatalog>;
-  onBlur: () => void;
-}) {
-  const { autocompletion, completionKeymap, startCompletion } =
-    await import('@codemirror/autocomplete');
-  const { defaultKeymap } = await import('@codemirror/commands');
-  const { HighlightStyle, StreamLanguage, syntaxHighlighting } =
-    await import('@codemirror/language');
-  const { EditorState } = await import('@codemirror/state');
-  const { EditorView, keymap, placeholder } = await import('@codemirror/view');
-  const { tags } = await import('@lezer/highlight');
-
-  const exprLanguage = StreamLanguage.define({
-    startState() {
-      return {};
-    },
-    token(stream) {
-      if (stream.eatSpace()) {
-        return null;
-      }
-
-      if (stream.match(/\{\{[^}]*\}\}/)) {
-        return 'special';
-      }
-
-      if (stream.match(/"(?:[^"\\]|\\.)*"?/)) {
-        return 'string';
-      }
-
-      if (stream.match(/'(?:[^'\\]|\\.)*'?/)) {
-        return 'string';
-      }
-
-      if (stream.match(/-?\d+(?:\.\d+)?/)) {
-        return 'number';
-      }
-
-      if (stream.match(/==|!=|>=|<=|>|</)) {
-        return 'operator';
-      }
-
-      if (stream.match(/\b(?:contains|startsWith|endsWith|matches|in)\b/)) {
-        return 'operator';
-      }
-
-      if (stream.match(/\b(?:and|or|not|true|false|null|nil)\b/)) {
-        return 'keyword';
-      }
-
-      if (stream.match(/\b(?:len|dateBefore|dateAfter|now)\b/)) {
-        return 'function';
-      }
-
-      if (stream.match(/[()[\]{}.,]/)) {
-        return 'punctuation';
-      }
-
-      if (stream.match(/[A-Za-z_][A-Za-z0-9_]*/)) {
-        return 'variableName';
-      }
-
-      stream.next();
-      return 'invalid';
-    },
-  });
-
-  const exprHighlightStyle = HighlightStyle.define([
-    { tag: tags.keyword, color: '#f472b6', fontWeight: '600' },
-    { tag: tags.string, color: '#fbbf24' },
-    { tag: tags.number, color: '#7dd3fc' },
-    { tag: [tags.variableName, tags.special(tags.variableName)], color: '#34d399' },
-    { tag: tags.function(tags.variableName), color: '#a78bfa' },
-    { tag: [tags.operator, tags.punctuation], color: '#fda4af' },
-    { tag: tags.invalid, color: '#fb7185', textDecoration: 'underline wavy' },
-  ]);
-
-  const completionSource = (
-    context: Parameters<NonNullable<NonNullable<Parameters<typeof autocompletion>[0]>['override']>[number]>[0],
-  ) => {
-    const result = getResponseExpressionCompletions({
-      doc: context.state.doc.toString(),
-      cursor: context.pos,
-      catalog: getCatalog(),
-      explicit: context.explicit,
-    });
-
-    if (!result) {
-      return null;
-    }
-
-    return {
-      from: result.from,
-      options: result.options.map((option) => ({
-        label: option.label,
-        detail: option.detail,
-        type: option.type,
-        boost: option.boost,
-        apply(view: InstanceType<typeof EditorView>) {
-          const selectionOffset = option.selectionOffset ?? option.insertText.length;
-          const anchor = option.applyFrom + selectionOffset;
-          view.dispatch({
-            changes: {
-              from: option.applyFrom,
-              to: option.applyTo,
-              insert: option.insertText,
-            },
-            selection: { anchor },
-          });
-          view.focus();
-        },
-      })),
-    };
-  };
-
-  const view = new EditorView({
-    state: EditorState.create({
-      doc,
-      extensions: [
-        EditorView.lineWrapping,
-        exprLanguage,
-        syntaxHighlighting(exprHighlightStyle, { fallback: true }),
-        placeholder('Ej: response.body.results[0].approved == true'),
-        keymap.of([...completionKeymap, ...defaultKeymap]),
-        autocompletion({
-          override: [completionSource],
-          activateOnTyping: false,
-          maxRenderedOptions: 12,
-        }),
-        EditorView.domEventHandlers({
-          focus(_event, view) {
-            if (view.state.doc.toString().trim().length === 0) {
-              startCompletion(view);
-            }
-            return false;
-          },
-          blur() {
-            onBlur();
-            return false;
-          },
-        }),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            const nextValue = update.state.doc.toString();
-            onChange(nextValue);
-
-            if (!update.view.hasFocus) {
-              return;
-            }
-
-            const selection = update.state.selection.main;
-            if (!selection.empty) {
-              return;
-            }
-
-            const cursor = selection.head;
-            if (shouldAutoTriggerCompletion(update.startState.doc.toString(), nextValue, cursor)) {
-              startCompletion(update.view);
-            }
-          }
-        }),
-        EditorView.theme({
-          '&': {
-            height: '100%',
-            fontSize: '13px',
-            caretColor: '#e2e8f0',
-          },
-          '.cm-scroller': {
-            overflow: 'auto',
-            fontFamily:
-              'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace',
-          },
-          '.cm-content': {
-            minHeight: '160px',
-            padding: '12px',
-            color: '#e2e8f0',
-            caretColor: '#e2e8f0',
-          },
-          '.cm-line': {
-            caretColor: '#e2e8f0',
-          },
-          '.cm-cursor, .cm-focused .cm-cursor': {
-            borderLeftColor: '#e2e8f0',
-          },
-          '.cm-dropCursor': {
-            borderLeftColor: '#e2e8f0',
-          },
-          '.cm-tooltip-autocomplete': {
-            border: '1px solid rgba(71, 85, 105, 0.9)',
-            backgroundColor: '#020617',
-          },
-          '.cm-tooltip-autocomplete ul': {
-            fontFamily:
-              'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace',
-          },
-          '.cm-tooltip-autocomplete ul li[aria-selected]': {
-            backgroundColor: 'rgba(79, 70, 229, 0.18)',
-            color: '#e2e8f0',
-          },
-          '&.cm-focused': {
-            outline: 'none',
-          },
-        }),
-      ],
-    }),
-    parent,
-  });
-
-  return view;
-}
-
 export function ResponseExpressionEditor({
   value,
   onChange,
   sampleResponseText,
   schema,
-  variables = {},
-  responseHeaderKeys = [],
+  variables,
+  responseHeaderKeys,
   className,
 }: ResponseExpressionEditorProps) {
   const { t } = useTranslation('external-apis');
-  const containerRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<{
-    state: { doc: { toString: () => string } };
-    dispatch: (spec: unknown) => void;
-    destroy: () => void;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } | null>(null) as React.RefObject<any>;
-  const latestValueRef = useRef(value);
-  const validationSeqRef = useRef(0);
-  const [validationError, setValidationError] = useState<string | null>(null);
-
   const { data: profileData } = useQuery({
     ...externalApiQueries.expressionProfile(),
     retry: false,
@@ -286,83 +56,18 @@ export function ResponseExpressionEditor({
       }),
     [profile, responseHeaderKeys, sampleResponseText, schema, variables],
   );
-  const latestCatalogRef = useRef(catalog);
-
-  latestCatalogRef.current = catalog;
-  latestValueRef.current = value;
-
-  const validateExpression = async (expression: string) => {
-    const currentSeq = validationSeqRef.current + 1;
-    validationSeqRef.current = currentSeq;
-
-    if (!expression.trim()) {
-      setValidationError(null);
-      return;
-    }
-
-    try {
-      const result = await externalApisApi.validateExpression(expression);
-      if (validationSeqRef.current !== currentSeq) {
-        return;
-      }
-      setValidationError(result.valid ? null : (result.error ?? t('errors.invalidExpression')));
-    } catch {
-      if (validationSeqRef.current === currentSeq) {
-        setValidationError(null);
-      }
-    }
-  };
-
-  useEffect(() => {
-    const element = containerRef.current;
-    if (!element) {
-      return;
-    }
-
-    void createEditorView({
-      parent: element,
-      doc: value,
-      onChange,
-      getCatalog: () => latestCatalogRef.current,
-      onBlur: () => {
-        void validateExpression(latestValueRef.current);
-      },
-    }).then((view) => {
-      viewRef.current = view;
-    });
-
-    return () => {
-      viewRef.current?.destroy();
-      viewRef.current = null;
-    };
-    // The editor manages its own doc updates after mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const currentDoc = viewRef.current?.state.doc.toString();
-    if (!viewRef.current || currentDoc === value) {
-      return;
-    }
-
-    viewRef.current.dispatch({
-      changes: {
-        from: 0,
-        to: currentDoc?.length ?? 0,
-        insert: value,
-      },
-    });
-  }, [value]);
-
-  useEffect(() => {
-    const handle = window.setTimeout(() => {
-      void validateExpression(value);
-    }, 300);
-
-    return () => {
-      window.clearTimeout(handle);
-    };
-  }, [value]);
+  const { validationError, validate } = useExpressionValidation(
+    value,
+    externalApisApi.validateExpression,
+    t('errors.invalidExpression'),
+  );
+  const { containerRef } = useExpressionView({
+    value,
+    onChange,
+    catalog,
+    validate,
+    label: t('fields.expression'),
+  });
 
   const hasDynamicResponseSchema =
     typeof sampleResponseText === 'string' && sampleResponseText.trim().length > 0;
@@ -399,4 +104,66 @@ export function ResponseExpressionEditor({
       )}
     </div>
   );
+}
+
+function useExpressionView({
+  value,
+  onChange,
+  catalog,
+  validate,
+  label,
+}: Pick<ResponseExpressionEditorProps, 'value' | 'onChange'> & {
+  label: string;
+  catalog: ReturnType<typeof buildResponseExpressionCatalog>;
+  validate: (value: string) => Promise<void>;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorViewInstance | null>(null);
+  const readValue = useEffectEvent(() => value);
+  const readLabel = useEffectEvent(() => label);
+  const readCatalog = useEffectEvent(() => catalog);
+  const emitChange = useEffectEvent((next: string) => {
+    if (next !== value) onChange(next);
+  });
+  const onBlur = useEffectEvent((expression: string) => void validate(expression));
+
+  useEffect(() => {
+    const parent = containerRef.current;
+    if (!parent) return;
+    let cancelled = false;
+    void createEditorView({
+      parent,
+      label: readLabel(),
+      doc: readValue(),
+      onChange: (next) => emitChange(next),
+      getCatalog: () => readCatalog(),
+      onBlur: (expression) => onBlur(expression),
+    }).then((view) => {
+      if (cancelled) {
+        view.destroy();
+        return;
+      }
+      viewRef.current = view;
+      syncEditorDoc(view, readValue());
+    });
+
+    return () => {
+      cancelled = true;
+      viewRef.current?.destroy();
+      viewRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (viewRef.current) syncEditorDoc(viewRef.current, value);
+  }, [value]);
+
+  return { containerRef };
+}
+
+function syncEditorDoc(view: EditorViewInstance, value: string) {
+  const current = view.state.doc.toString();
+  if (current !== value) {
+    view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+  }
 }

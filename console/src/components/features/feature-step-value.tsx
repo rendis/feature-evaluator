@@ -14,7 +14,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
-
 interface StepValueProps {
   draft: FeatureDraft;
   isEditing: boolean;
@@ -28,7 +27,7 @@ export function StepValue({ draft, isEditing, onChange }: StepValueProps) {
     <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-1">
       <div className="grid gap-4 md:grid-cols-2 md:items-start">
         <div className="space-y-2">
-          <Label>{t('fields.valueType')}</Label>
+          <Label htmlFor="feature-value-type">{t('fields.valueType')}</Label>
           <Select
             value={draft.valueType}
             onValueChange={(v) =>
@@ -40,7 +39,7 @@ export function StepValue({ draft, isEditing, onChange }: StepValueProps) {
             }
             disabled={isEditing}
           >
-            <SelectTrigger>
+            <SelectTrigger id="feature-value-type">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -54,8 +53,8 @@ export function StepValue({ draft, isEditing, onChange }: StepValueProps) {
         </div>
 
         <div className="space-y-2">
-          <Label>{t('fields.defaultValue')}</Label>
-          <DefaultValueInput
+          <Label htmlFor="feature-default-value">{t('fields.defaultValue')}</Label>
+          <FeatureValueInput
             value={draft.defaultValue}
             valueType={draft.valueType}
             onChange={(v) => onChange((c) => ({ ...c, defaultValue: v }))}
@@ -66,19 +65,23 @@ export function StepValue({ draft, isEditing, onChange }: StepValueProps) {
   );
 }
 
-function DefaultValueInput({
+export function FeatureValueInput({
+  id = 'feature-default-value',
   value,
   valueType,
+  disabled,
   onChange,
 }: {
+  id?: string;
   value: string;
   valueType: ValueType;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   if (valueType === 'boolean') {
     return (
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger>
+      <Select value={value} onValueChange={onChange} disabled={disabled}>
+        <SelectTrigger id={id}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -92,18 +95,23 @@ function DefaultValueInput({
   if (valueType === 'json') {
     return (
       <textarea
+        id={id}
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
         rows={4}
-        className="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
       />
     );
   }
 
   return (
     <Input
+      id={id}
       type={valueType === 'number' ? 'number' : 'text'}
+      step={valueType === 'number' ? 'any' : undefined}
       value={value}
+      disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
     />
   );

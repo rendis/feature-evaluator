@@ -1,77 +1,104 @@
 {
   "title": "Features",
-  "description": "Gestione los feature flags y sus reglas de evaluacion",
+  "description": "Gestiona las features y sus reglas de evaluación.",
   "createFeature": "Crear feature",
   "editFeature": "Editar feature",
-  "search": "Buscar por key o nombre...",
+  "search": "Buscar por clave o nombre…",
   "filters": {
-    "all": "Todos",
-    "enabled": "Activos",
-    "disabled": "Inactivos",
+    "all": "Todas",
+    "enabled": "Activas",
+    "disabled": "Inactivas",
     "valueType": "Tipo",
-    "tags": "Tags",
-    "environment": "Ambiente"
+    "tags": "Etiquetas",
+    "environment": "Entorno",
+    "status": "Estado"
   },
   "fields": {
-    "key": "Key",
+    "key": "Clave",
     "name": "Nombre",
-    "description": "Descripcion",
+    "description": "Descripción",
     "valueType": "Tipo de valor",
     "defaultValue": "Valor por defecto",
-    "metadata": "Metadata (JSON)",
-    "tags": "Tags",
+    "metadata": "Metadatos (JSON)",
+    "tags": "Etiquetas",
     "enabled": "Estado",
     "rules": "Reglas",
-    "createdAt": "Creado",
-    "updatedAt": "Actualizado",
-    "activeFrom": "Activo desde",
-    "activeUntil": "Activo hasta",
-    "environments": "Ambientes",
+    "createdAt": "Fecha de creación",
+    "updatedAt": "Última actualización",
+    "activeFrom": "Activa desde",
+    "activeUntil": "Activa hasta",
+    "environments": "Entornos",
     "packs": "Packs",
-    "accessPolicy": "Acceso de evaluacion"
+    "accessPolicy": "Acceso a la evaluación",
+    "authProfile": "Perfil de acceso"
   },
   "accessPolicy": {
-    "public": "Publico",
-    "optional": "Auth opcional",
-    "required": "Auth requerida"
+    "public": "Público",
+    "optional": "Autenticación opcional",
+    "required": "Autenticación obligatoria"
   },
   "accessPolicyHelp": {
-    "public": "Permite evaluar el feature sin credenciales.",
-    "optional": "Permite requests anonimos o autenticados; las rules pueden usar authenticated.",
-    "required": "Exige credenciales validas para evaluar este feature."
+    "public": "Permite evaluar la feature sin credenciales.",
+    "optional": "Permite solicitudes anónimas y autenticadas. Las reglas pueden usar authenticated.",
+    "required": "Exige credenciales válidas para evaluar la feature."
   },
   "valueTypes": {
-    "boolean": "Boolean",
-    "string": "String",
-    "number": "Number",
+    "boolean": "Booleano",
+    "string": "Texto",
+    "number": "Número",
     "json": "JSON"
   },
   "form": {
-    "createTitle": "Crear nuevo feature",
+    "headersTitle": "Encabezados esperados",
+    "headersHelp": "Usa la clave del encabezado en las expresiones. Por ejemplo, headers.x_student_id.",
+    "addHeader": "Agregar encabezado",
+    "removeHeader": "Eliminar encabezado {{name}}",
+    "noHeaders": "Aún no hay encabezados configurados.",
+    "headerName": "Nombre del encabezado",
+    "expressionKey": "Clave en la expresión: {{key}}",
+    "headerType": "Tipo",
+    "headerRequired": "Obligatorio",
+    "headerDescriptionPlaceholder": "Identifica al estudiante en la solicitud.",
+    "requestBodyLabel": "Ejemplo del cuerpo de la solicitud",
+    "requestBodyHelp": "Pega un objeto JSON. Sus campos estarán disponibles al crear reglas.",
+    "requestBodyErrors": {
+      "invalidJson": "El ejemplo del cuerpo de la solicitud debe ser JSON válido.",
+      "notObject": "El ejemplo del cuerpo de la solicitud debe ser un objeto JSON.",
+      "unsafeNumber": "El ejemplo contiene un número fuera del rango seguro. Escribe los identificadores largos entre comillas."
+    },
+    "createTitle": "Crear feature",
     "editTitle": "Editar feature",
-    "keyPattern": "Se genera del nombre; puede editarlo manualmente. Solo letras minusculas, numeros y guion bajo",
-    "keyRequired": "El key es requerido",
-    "keyInvalid": "Formato invalido: use snake_case seguro con letras, numeros y guion bajo; debe comenzar con una letra (2-128 caracteres)",
-    "nameRequired": "El nombre es requerido",
-    "valueTypeRequired": "Seleccione un tipo de valor",
-    "defaultValueRequired": "El valor por defecto es requerido",
-    "metadataInvalid": "JSON invalido",
-    "success": "Feature guardado exitosamente",
-    "error": "Error al guardar feature",
-    "authProfileRequired": "Seleccione un Auth Profile cuando el acceso del feature requiera autenticacion.",
-    "schedulingSection": "Programacion y ambientes",
-    "dateRangeError": "Activo desde debe ser anterior a activo hasta"
+    "keyPattern": "La clave se genera a partir del nombre. Puedes editarla con letras minúsculas, números y guiones bajos.",
+    "keyRequired": "Ingresa la clave.",
+    "keyInvalid": "Usa entre 2 y 128 caracteres en snake_case. Empieza con una letra minúscula y usa solo letras minúsculas, números y guiones bajos.",
+    "nameRequired": "Ingresa el nombre.",
+    "valueTypeRequired": "Selecciona un tipo de valor",
+    "defaultValueRequired": "Ingresa el valor por defecto.",
+    "defaultValueInvalid": "Ingresa un valor por defecto válido para el tipo seleccionado",
+    "metadataInvalid": "JSON inválido",
+    "success": "Feature guardada",
+    "error": "No se pudo guardar la feature",
+    "authProfileRequired": "Selecciona un perfil de autenticación si la feature requiere autenticación.",
+    "schedulingSection": "Programación y entornos",
+    "dateRangeError": "La fecha de inicio debe ser anterior a la fecha de fin.",
+    "profilePlaceholder": "Selecciona un perfil activo",
+    "noProfile": "Sin perfil",
+    "profilesError": "No se pudieron cargar los perfiles de acceso.",
+    "createProfileFirst": "No hay perfiles activos. Si la autenticación es obligatoria, primero crea un perfil en Configuración → Perfiles de acceso.",
+    "activeProfiles": "Solo se muestran perfiles activos.",
+    "headerNameRequired": "Indica el nombre de cada encabezado o elimina la fila vacía."
   },
   "toggle": {
-    "enableSuccess": "Feature activado",
-    "disableSuccess": "Feature desactivado",
-    "error": "Error al cambiar estado"
+    "enableSuccess": "Feature activada",
+    "disableSuccess": "Feature desactivada",
+    "error": "No se pudo cambiar el estado de la feature",
+    "ariaLabel": "Cambiar estado de {{key}}"
   },
   "delete": {
     "title": "Eliminar feature",
-    "description": "Esta seguro que desea eliminar el feature \"{{key}}\"? Esta accion eliminara todas sus reglas y no se puede deshacer.",
-    "success": "Feature eliminado",
-    "error": "Error al eliminar"
+    "description": "¿Quieres eliminar la feature «{{key}}»? Se eliminarán sus reglas, programaciones, experimentos y los datos de exposición y conversión de esos experimentos. La feature se quitará de todos sus packs. Esta acción no se puede deshacer.",
+    "success": "Feature eliminada",
+    "error": "No se pudo eliminar la feature"
   },
   "detail": {
     "rulesCount_one": "{{count}} regla",
@@ -79,96 +106,128 @@
     "noRules": "Sin reglas configuradas",
     "tabs": {
       "summary": "Resumen",
-      "observability": "Observability"
+      "observability": "Observabilidad"
     }
   },
   "empty": {
     "title": "Sin features",
-    "description": "Cree su primer feature para comenzar"
+    "description": "Crea tu primera feature para comenzar."
   },
   "status": {
-    "active": "Activo",
-    "scheduled": "Programado",
-    "expired": "Expirado",
-    "disabled": "Desactivado"
+    "active": "Activa",
+    "scheduled": "Programada",
+    "expired": "Vencida",
+    "disabled": "Desactivada"
   },
   "schedule": {
-    "alwaysActive": "Siempre activo",
-    "helper": "Dejar vacio para siempre activo"
+    "alwaysActive": "Sin límite de fechas",
+    "helper": "Deja las fechas vacías para mantener la feature activa en todo momento."
   },
   "tags": {
-    "searchPlaceholder": "Buscar tags...",
-    "createNew": "Crear tag",
-    "selectColor": "Seleccione un color",
-    "noResults": "No se encontraron tags",
-    "maxReached": "Maximo de tags alcanzado"
+    "searchPlaceholder": "Buscar etiquetas…",
+    "createNew": "Crear etiqueta",
+    "selectColor": "Selecciona un color",
+    "noResults": "No se encontraron etiquetas",
+    "maxReached": "Alcanzaste el máximo de etiquetas."
   },
   "environments": {
-    "all": "Todos los ambientes",
-    "helper": "No seleccionar ninguno para todos los ambientes",
+    "all": "Todos los entornos",
+    "helper": "Deja la selección vacía para incluir todos los entornos.",
     "dev": "dev",
     "uat": "uat",
     "production": "production"
   },
   "trial": {
-    "title": "Periodo de prueba",
-    "until": "Trial hasta",
-    "value": "Valor durante trial",
-    "helper": "Mientras el trial este activo, las rules seran ignoradas y se retornara este valor",
-    "valueRequired": "El valor de trial es requerido cuando se configura una fecha"
+    "enableValue": "Configurar valor de prueba",
+    "title": "Período de prueba",
+    "until": "Fecha de fin de la prueba",
+    "value": "Valor durante la prueba",
+    "helper": "Durante la prueba, la evaluación devuelve este valor sin aplicar las reglas.",
+    "valueRequired": "Ingresa el valor de prueba si configuras una fecha de fin.",
+    "valueInvalid": "Ingresa un valor de prueba válido para el tipo seleccionado."
   },
   "cache": {
-    "title": "Cache",
+    "title": "Caché",
     "disabled": "Desactivada",
     "feature": {
-      "enabled": "Cache de evaluacion",
-      "help": "Cachea el snapshot de evaluacion de este feature en Redis.",
-      "ttl": "TTL de cache"
+      "enabled": "Caché de evaluación",
+      "help": "Guarda en Redis una copia de los datos que se usan para evaluar esta feature.",
+      "ttl": "TTL de caché",
+      "invalidTTL": "La duración de la caché debe estar entre 30 y 3600 segundos."
     }
   },
   "observability": {
-    "title": "Observability",
+    "title": "Observabilidad",
+    "retryMetrics": "Reintentar métricas",
     "rules": {
-      "title": "Rules",
+      "title": "Reglas",
       "empty": {
-        "title": "Aun no hay metricas de rules",
-        "description": "Ejecuta evaluaciones para ver latencia, cache y llamadas externas."
+        "title": "Aún no hay métricas de reglas",
+        "description": "Ejecuta evaluaciones para ver latencia, caché y llamadas externas."
       }
     },
     "traces": {
-      "title": "Traces",
+      "title": "Trazas",
       "empty": {
-        "title": "Aun no hay trazas",
-        "description": "Las trazas filtradas apareceran aqui cuando existan evaluaciones."
+        "title": "Aún no hay trazas",
+        "description": "Las trazas aparecerán aquí cuando haya evaluaciones que coincidan con los filtros."
       },
       "filters": {
-        "search": "Buscar request id…",
-        "rule": "Rule",
+        "search": "Buscar ID de solicitud…",
+        "rule": "Regla",
         "all": "Todas",
-        "cacheStatus": "Estado de cache",
-        "redis": "Usado Redis"
+        "cacheStatus": "Estado de caché",
+        "redis": "Uso de Redis"
       }
     },
     "ruleDrawer": {
-      "title": "Detalle de rule",
+      "title": "Detalle de regla",
       "externalCalls": "Llamadas externas",
       "traces": "Trazas recientes",
-      "noExternalCalls": "Esta rule no usa validadores externos.",
-      "noTraces": "Aun no se registran trazas para esta rule.",
-      "loading": "Cargando detalle de la rule…"
-    }
+      "noExternalCalls": "Esta regla no usa validadores externos.",
+      "noTraces": "Aún no se registran trazas para esta regla.",
+      "loading": "Cargando detalle de la regla…"
+    },
+    "summary": {
+      "total": "Evaluaciones",
+      "redis": "Uso de Redis",
+      "average": "Latencia media",
+      "errors": "Errores"
+    },
+    "unavailable": "No disponible",
+    "columns": {
+      "rule": "Regla",
+      "priority": "Prioridad",
+      "matched": "Coincidencias",
+      "duration": "Duración",
+      "cache": "Caché",
+      "compileCache": "Caché de compilación",
+      "request": "Solicitud",
+      "date": "Fecha",
+      "expression": "Expresión"
+    },
+    "cacheCounts": "Aciertos {{hits}} · Fallos {{misses}}",
+    "calls": "Llamadas {{total}}",
+    "cache": {
+      "hit": "Acierto",
+      "miss": "Fallo",
+      "disabled": "Desactivada",
+      "computed": "Calculado",
+      "not_applicable": "No aplica"
+    },
+    "match": "Coincidencia",
+    "noMatch": "Sin coincidencia",
+    "withRedis": "Con Redis",
+    "noRedis": "Sin Redis",
+    "yes": "Sí",
+    "no": "No"
   },
   "builder": {
     "steps": {
       "feature": "Feature",
       "value": "Valor",
-      "inputs": "Inputs",
-      "config": "Configuracion"
-    },
-    "previous": "Anterior",
-    "next": "Siguiente",
-    "advancedTitle": "Detalles avanzados",
-    "humanSummary": "Resumen",
-    "generatedPayload": "Payload generado"
+      "inputs": "Entradas",
+      "config": "Configuración"
+    }
   }
 }

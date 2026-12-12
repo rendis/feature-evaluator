@@ -94,7 +94,7 @@ func (r *ScheduleRepo) GetByID(ctx context.Context, id string) (*schedule.Schedu
 	return sc, nil
 }
 
-// Delete removes a scheduled change.
+// Delete removes a change only if it is still pending after waiting for any row lock.
 func (r *ScheduleRepo) Delete(ctx context.Context, id string) error {
 	parsed, err := parseUUID(id)
 	if err != nil {
@@ -103,13 +103,13 @@ func (r *ScheduleRepo) Delete(ctx context.Context, id string) error {
 
 	tag, err := r.client.db(ctx).Exec(ctx, `
 		DELETE FROM schedules
-		WHERE workspace_key = $1 AND id = $2
-	`, wsKey(ctx), parsed)
+		WHERE workspace_key = $1 AND id = $2 AND status = $3
+	`, wsKey(ctx), parsed, schedule.StatusPending)
 	if err != nil {
 		return fmt.Errorf("delete schedule: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return apierror.NewNotFound("scheduled change not found", "error.scheduleNotFound")
+		return apierror.NewBadRequest("schedule is no longer pending", "error.scheduleNotCancellable")
 	}
 
 	return nil
@@ -148,83 +148,75 @@ func (r *ScheduleRepo) ListByFeature(ctx context.Context, featureKey string) ([]
 	return schedules, nil
 }
 
-// ClaimNextPending atomically claims the next pending schedule across all workspaces.
-func (r *ScheduleRepo) ClaimNextPending(ctx context.Context) (*schedule.ScheduledChange, error) {
-	var claimed *schedule.ScheduledChange
-	err := r.client.WithinTx(ctx, func(txCtx context.Context) error {
-		row := r.client.db(txCtx).QueryRow(txCtx, `
-			WITH next_schedule AS (
-				SELECT id
-				FROM schedules
-				WHERE status = $1 AND scheduled_at <= $2
-				ORDER BY scheduled_at ASC
-				FOR UPDATE SKIP LOCKED
-				LIMIT 1
-			)
-			UPDATE schedules s
-			SET status = $3
-			FROM next_schedule ns
-			WHERE s.id = ns.id
-			RETURNING s.id
-		`, schedule.StatusPending, time.Now().UTC(), schedule.StatusExecuting)
+// WithinTx keeps the schedule, feature and changelog changes in the same transaction.
+func (r *ScheduleRepo) WithinTx(ctx context.Context, fn func(context.Context) error) error {
+	return r.client.WithinTx(ctx, fn)
+}
 
-		var scheduleID uuid.UUID
-		if err := row.Scan(&scheduleID); err != nil {
-			if isNoRows(err) {
-				return nil
-			}
-			return fmt.Errorf("claim schedule: %w", err)
-		}
-
-		item, err := r.getByUUID(txCtx, scheduleID, false)
-		if err != nil {
-			return err
-		}
-		claimed = item
-		return nil
-	})
-	if err != nil {
-		return nil, err
+// ClaimNextPending locks the target feature as well as the schedule so workers
+// cannot apply overlapping changes to the same feature out of order.
+func (r *ScheduleRepo) ClaimNextPending(ctx context.Context, skippedIDs ...string) (*schedule.ScheduledChange, error) {
+	row := r.client.db(ctx).QueryRow(ctx, `
+		WITH next_schedule AS (
+			SELECT s.id, f.key
+			FROM schedules s
+			JOIN features f ON f.id = s.feature_id
+			WHERE s.status = $1 AND s.scheduled_at <= $2
+			  AND ($4::text[] IS NULL OR s.id <> ALL($4::text[]::uuid[]))
+			  -- SKIP LOCKED can retain a lock on a schedule whose feature was skipped.
+			  -- Only the oldest pending change per feature is eligible to take locks.
+			  AND NOT EXISTS (
+			      SELECT 1 FROM schedules earlier
+			      WHERE earlier.workspace_key = s.workspace_key AND earlier.feature_id = s.feature_id
+			        AND earlier.status = $1 AND (earlier.scheduled_at, earlier.id) < (s.scheduled_at, s.id)
+			  )
+			ORDER BY s.scheduled_at, s.id
+			FOR UPDATE OF s, f SKIP LOCKED
+			LIMIT 1
+		)
+		UPDATE schedules s
+		SET status = $3
+		FROM next_schedule ns
+		WHERE s.id = ns.id
+		RETURNING s.id, s.workspace_key, ns.key, s.change_type, s.payload, s.scheduled_at,
+		          s.status, s.error, s.executed_at, s.created_by, s.created_at
+	`, schedule.StatusPending, time.Now().UTC(), schedule.StatusExecuting, skippedIDs)
+	sc, err := scanSchedule(row)
+	if isNoRows(err) {
+		return nil, nil
 	}
-
-	return claimed, nil
+	if err != nil {
+		return nil, fmt.Errorf("claim schedule: %w", err)
+	}
+	return sc, nil
 }
 
 // SetCompleted marks a schedule as completed.
 func (r *ScheduleRepo) SetCompleted(ctx context.Context, id string) error {
-	parsed, err := parseUUID(id)
-	if err != nil {
-		return fmt.Errorf("invalid schedule ID: %w", err)
-	}
-
-	_, err = r.client.db(ctx).Exec(ctx, `
-		UPDATE schedules
-		SET status = $2, executed_at = $3
-		WHERE id = $1
-	`, parsed, schedule.StatusCompleted, time.Now().UTC())
-	if err != nil {
-		return fmt.Errorf("complete schedule: %w", err)
-	}
-
-	return nil
+	return r.finish(ctx, id, schedule.StatusCompleted, "")
 }
 
 // SetFailed marks a schedule as failed.
-func (r *ScheduleRepo) SetFailed(ctx context.Context, id string, errMsg string) error {
+func (r *ScheduleRepo) SetFailed(ctx context.Context, id, errMsg string) error {
+	return r.finish(ctx, id, schedule.StatusFailed, errMsg)
+}
+
+func (r *ScheduleRepo) finish(ctx context.Context, id string, status schedule.Status, errMsg string) error {
 	parsed, err := parseUUID(id)
 	if err != nil {
 		return fmt.Errorf("invalid schedule ID: %w", err)
 	}
-
-	_, err = r.client.db(ctx).Exec(ctx, `
+	tag, err := r.client.db(ctx).Exec(ctx, `
 		UPDATE schedules
 		SET status = $2, error = $3, executed_at = $4
-		WHERE id = $1
-	`, parsed, schedule.StatusFailed, errMsg, time.Now().UTC())
+		WHERE id = $1 AND status = $5 AND workspace_key = $6
+	`, parsed, status, errMsg, time.Now().UTC(), schedule.StatusExecuting, wsKey(ctx))
 	if err != nil {
-		return fmt.Errorf("fail schedule: %w", err)
+		return fmt.Errorf("finish schedule: %w", err)
 	}
-
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("schedule %s is no longer executing", id)
+	}
 	return nil
 }
 
@@ -245,32 +237,6 @@ func (r *ScheduleRepo) featureIDByKey(ctx context.Context, featureKey string) (u
 	}
 
 	return featureID, nil
-}
-
-func (r *ScheduleRepo) getByUUID(ctx context.Context, id uuid.UUID, scoped bool) (*schedule.ScheduledChange, error) {
-	query := `
-		SELECT s.id, s.workspace_key, f.key, s.change_type, s.payload, s.scheduled_at,
-		       s.status, s.error, s.executed_at, s.created_by, s.created_at
-		FROM schedules s
-		JOIN features f ON f.id = s.feature_id
-		WHERE s.id = $1
-	`
-	args := []any{id}
-	if scoped {
-		query += ` AND s.workspace_key = $2`
-		args = append(args, wsKey(ctx))
-	}
-
-	row := r.client.db(ctx).QueryRow(ctx, query, args...)
-	sc, err := scanSchedule(row)
-	if err != nil {
-		if isNoRows(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("find schedule by uuid: %w", err)
-	}
-
-	return sc, nil
 }
 
 type scheduleScanner interface {

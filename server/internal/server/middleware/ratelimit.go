@@ -1,7 +1,11 @@
 package middleware
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -15,7 +19,7 @@ import (
 const defaultRateLimiterCooldown = 30 * time.Second
 
 // RateLimitRejectFunc is called when a request is rate-limited.
-type RateLimitRejectFunc func()
+type RateLimitRejectFunc func(context.Context)
 
 // RateLimiter provides rate limiting middleware using redis_rate GCRA.
 type RateLimiter struct {
@@ -37,7 +41,9 @@ func NewRateLimiter(rdb *goredis.Client) *RateLimiter {
 		cooldown: defaultRateLimiterCooldown,
 	}
 	rl.allow = func(c *gin.Context, key string, perSecond int) (*redis_rate.Result, error) {
-		return rl.limiter.Allow(c.Request.Context(), key, redis_rate.PerSecond(perSecond))
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 250*time.Millisecond)
+		defer cancel()
+		return rl.limiter.Allow(ctx, key, redis_rate.PerSecond(perSecond))
 	}
 	return rl
 }
@@ -63,21 +69,25 @@ func (rl *RateLimiter) Limit(keyPrefix string, perSecond int, identifierFn func(
 			identifier = c.ClientIP()
 		}
 
-		key := keyPrefix + identifier
+		// Never store API keys or user emails in Redis key names.
+		digest := sha256.Sum256([]byte(identifier))
+		key := keyPrefix + hex.EncodeToString(digest[:])
 		result, err := rl.allow(c, key, perSecond)
 		if err != nil {
-			rl.openCooldown(err, key)
+			// An abandoned request is not evidence that Redis is unavailable.
+			if c.Request.Context().Err() == nil {
+				rl.openCooldown(err)
+			}
 			c.Next()
 			return
 		}
-		rl.clearCooldown()
 
 		if result.Allowed == 0 {
 			if rl.onReject != nil {
-				rl.onReject()
+				rl.onReject(c.Request.Context())
 			}
 
-			retryAfter := result.RetryAfter.Seconds()
+			retryAfter := math.Ceil(result.RetryAfter.Seconds())
 			c.Header("Retry-After", strconv.FormatFloat(retryAfter, 'f', 0, 64))
 
 			apiErr := apierror.NewTooManyRequests("rate limit exceeded", "error.rateLimitExceeded")
@@ -96,7 +106,7 @@ func (rl *RateLimiter) shouldSkip(now time.Time) bool {
 	return now.Before(rl.skipUntil)
 }
 
-func (rl *RateLimiter) openCooldown(err error, key string) {
+func (rl *RateLimiter) openCooldown(err error) {
 	now := rl.now()
 	until := now.Add(rl.cooldown)
 
@@ -109,14 +119,7 @@ func (rl *RateLimiter) openCooldown(err error, key string) {
 		slog.Warn(
 			"rate limiter redis unavailable, bypassing temporarily",
 			"error", err,
-			"key", key,
 			"cooldown", rl.cooldown.String(),
 		)
 	}
-}
-
-func (rl *RateLimiter) clearCooldown() {
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-	rl.skipUntil = time.Time{}
 }

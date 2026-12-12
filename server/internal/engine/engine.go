@@ -4,106 +4,63 @@ import (
 	"fmt"
 
 	"github.com/expr-lang/expr"
-	"github.com/expr-lang/expr/vm"
+	"github.com/expr-lang/expr/ast"
+	lru "github.com/hashicorp/golang-lru/v2"
 )
 
-const defaultCacheSize = 10000
+const (
+	defaultCacheSize = 10000
+	// Large rules still run, but must not occupy a cache slot indefinitely.
+	maxCachedRuleSource = 16 << 10
+)
 
-// Engine compiles and evaluates expressions with caching and security checks.
+// Engine owns the bounded cache of validated, compiled conditions.
 type Engine struct {
-	cache *CompilerCache
+	cache *lru.Cache[string, *Condition]
 }
 
-// New creates a new expression engine with an LRU cache.
 func New() (*Engine, error) {
-	cache, err := NewCompilerCache(defaultCacheSize)
+	cache, err := lru.New[string, *Condition](defaultCacheSize)
 	if err != nil {
-		return nil, fmt.Errorf("creating engine: %w", err)
+		return nil, fmt.Errorf("creating compiler cache: %w", err)
 	}
 	return &Engine{cache: cache}, nil
 }
 
-// Compile compiles an expression with security validation and caching.
-//
-// We use AllowUndefinedVariables instead of Env() so that functions (like
-// externalApi, inSegment) are resolved from the runtime env on every call
-// rather than being baked into the compiled program. This is critical because
-// these functions are closures that change between evaluations.
-func (e *Engine) Compile(expression string, env map[string]any) (*vm.Program, error) {
-	prog, _, err := e.CompileWithStats(expression, env)
-	return prog, err
-}
-
-// CompileWithStats compiles an expression and reports whether the cache was hit.
-func (e *Engine) CompileWithStats(expression string, env map[string]any) (*vm.Program, bool, error) {
-	// Security validation
-	if err := ValidateExpression(expression); err != nil {
-		return nil, false, fmt.Errorf("security check failed: %w", err)
+// Compile reports whether a validated condition was already cached. The VM
+// retains its source, so the same string makes an exact key without a digest.
+func (e *Engine) Compile(expression string) (*Condition, bool, error) {
+	if condition, ok := e.cache.Get(expression); ok {
+		return condition, true, nil
 	}
-
-	// Check cache
-	if prog, ok := e.cache.Get(expression); ok {
-		return prog, true, nil
+	if err := validateSource(expression); err != nil {
+		return nil, false, err
 	}
-
-	// Compile without binding env types so functions are looked up at runtime.
-	prog, err := expr.Compile(expression, expr.AllowUndefinedVariables())
+	checks := &expressionChecks{}
+	// Inspect the parsed calls before constant folding, and never use a request
+	// as expr.Env: closures and attribute types vary even for identical rules.
+	program, err := expr.Compile(expression, expr.AllowUndefinedVariables(), expr.AsBool(), expr.Patch(checks))
 	if err != nil {
 		return nil, false, fmt.Errorf("compiling expression: %w", err)
 	}
-
-	// Cache compiled program
-	e.cache.Put(expression, prog)
-
-	return prog, false, nil
+	if checks.err != nil {
+		return nil, false, checks.err
+	}
+	if id, ok := program.Node().(*ast.IdentifierNode); ok {
+		switch id.Value {
+		case "user", "tenant", "campus", "program", "headers", "requestBody", "derived":
+			return nil, false, fmt.Errorf("a namespace is not a boolean condition")
+		}
+	}
+	condition := &Condition{program: program, segments: checks.segments, externalAPIs: checks.externalAPIs}
+	if len(expression) <= maxCachedRuleSource {
+		e.cache.Add(expression, condition)
+	}
+	return condition, false, nil
 }
 
-// Evaluate runs a compiled program against the provided environment.
-func (e *Engine) Evaluate(program *vm.Program, env map[string]any) (any, error) {
-	result, err := expr.Run(program, env)
-	if err != nil {
-		return nil, fmt.Errorf("evaluating expression: %w", err)
-	}
-	return result, nil
-}
-
-// CompileAndRun compiles and evaluates an expression in one step.
-func (e *Engine) CompileAndRun(expression string, env map[string]any) (any, error) {
-	prog, err := e.Compile(expression, env)
-	if err != nil {
-		return nil, err
-	}
-	return e.Evaluate(prog, env)
-}
-
-// CompileAndRunWithStats compiles and evaluates an expression, reporting cache hit metadata.
-func (e *Engine) CompileAndRunWithStats(expression string, env map[string]any) (any, bool, error) {
-	prog, hit, err := e.CompileWithStats(expression, env)
-	if err != nil {
-		return nil, hit, err
-	}
-	result, err := e.Evaluate(prog, env)
-	if err != nil {
-		return nil, hit, err
-	}
-	return result, hit, nil
-}
-
-// Validate checks if an expression is valid without evaluating it.
+// Validate checks syntax and static rule types without using caller data.
 func (e *Engine) Validate(expression string) error {
-	if err := ValidateExpression(expression); err != nil {
-		return err
-	}
-
-	// Try compiling with a minimal env to check syntax
-	_, err := expr.Compile(expression, expr.AllowUndefinedVariables())
-	if err != nil {
-		return fmt.Errorf("invalid expression: %w", err)
-	}
-	return nil
-}
-
-// CacheStats returns the current cache size.
-func (e *Engine) CacheStats() int {
-	return e.cache.Len()
+	_, _, err := e.Compile(expression)
+	return err
 }

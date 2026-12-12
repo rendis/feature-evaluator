@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -191,6 +192,15 @@ func TestMapOFREPContext_OnlyTargetingKey(t *testing.T) {
 	}
 }
 
+func responseTag(t *testing.T, flags []any) string {
+	t.Helper()
+	data, err := json.Marshal(dto.OFREPBulkResponse{Flags: flags})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return computeETag(data)
+}
+
 func TestComputeETag_Deterministic(t *testing.T) {
 	t.Parallel()
 
@@ -199,8 +209,8 @@ func TestComputeETag_Deterministic(t *testing.T) {
 		dto.OFREPEvalResponse{Key: "flag-2", Value: "dark", Reason: "TARGETING_MATCH"},
 	}
 
-	etag1 := computeETag(flags)
-	etag2 := computeETag(flags)
+	etag1 := responseTag(t, flags)
+	etag2 := responseTag(t, flags)
 
 	if etag1 == "" {
 		t.Fatal("expected non-empty ETag")
@@ -224,8 +234,8 @@ func TestComputeETag_DifferentInputsDifferentETags(t *testing.T) {
 		dto.OFREPEvalResponse{Key: "flag-1", Value: false, Reason: "STATIC"},
 	}
 
-	etag1 := computeETag(flags1)
-	etag2 := computeETag(flags2)
+	etag1 := responseTag(t, flags1)
+	etag2 := responseTag(t, flags2)
 
 	if etag1 == etag2 {
 		t.Error("expected different ETags for different inputs")
@@ -236,7 +246,7 @@ func TestComputeETag_EmptyFlags(t *testing.T) {
 	t.Parallel()
 
 	flags := []any{}
-	etag := computeETag(flags)
+	etag := responseTag(t, flags)
 
 	if etag == "" {
 		t.Fatal("expected non-empty ETag even for empty flags")
@@ -478,5 +488,17 @@ func TestToOFREPResponse_WithoutMatchedRule(t *testing.T) {
 	// nil metadata should be replaced with empty map
 	if resp.Metadata == nil {
 		t.Error("Metadata should not be nil (should be empty map)")
+	}
+}
+
+func TestMapOFREPContextPartialAndFlat(t *testing.T) {
+	t.Parallel()
+	attrs := map[string]any{"plan": "pro"}
+	ctx := mapOFREPContext(map[string]any{"targetingKey": "alice", "tenant": attrs, "campusId": "explicit", "program": "MBA"})
+	mergeHeaderNamespace(ctx, "tenant", "A")
+	mergeHeaderNamespace(ctx, "campus", "B")
+	mergeHeaderNamespace(ctx, "program", "C")
+	if ctx["tenant"].(map[string]any)["id"] != "A" || ctx["tenant"].(map[string]any)["plan"] != "pro" || len(attrs) != 1 || ctx["campus"].(map[string]any)["id"] != "explicit" || ctx["user"].(map[string]any)["program"] != "MBA" || ctx["program"].(map[string]any)["id"] != "C" {
+		t.Fatalf("mixed attributes lost or overwritten: %#v", ctx)
 	}
 }

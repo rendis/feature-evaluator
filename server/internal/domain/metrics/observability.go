@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,23 +16,37 @@ import (
 	redisclient "github.com/rendis/feature-evaluator/internal/storage/redis"
 )
 
-const observabilityKeyPrefix = "fe:obs:"
+const (
+	observabilityKeyPrefix = "fe:obs:"
+	observabilityTTL       = 30 * 24 * time.Hour
+	observabilityReadLimit = time.Second
+	redisTraceWriteLimit   = 100 * time.Millisecond
+	traceWriteLimit        = 250 * time.Millisecond
+)
 
 // ObservabilityService records evaluation traces and exposes aggregated summaries.
 type ObservabilityService struct {
-	rdb       *redisclient.Client
+	rdb       *redis.Client
+	available func(context.Context) bool
 	traceRepo audit.TraceRepository
+	collector *Collector
+	queue     traceQueue
 }
 
 // NewObservabilityService creates a new observability service.
-func NewObservabilityService(rdb *redisclient.Client, traceRepo audit.TraceRepository) *ObservabilityService {
-	return &ObservabilityService{rdb: rdb, traceRepo: traceRepo}
+func NewObservabilityService(rdb *redisclient.Client, traceRepo audit.TraceRepository, collector *Collector) *ObservabilityService {
+	svc := &ObservabilityService{traceRepo: traceRepo, collector: collector}
+	if rdb != nil {
+		svc.rdb = rdb.Underlying()
+		svc.available = rdb.CanUse
+	}
+	return svc
 }
 
 // Start implements observability.Observer.
 func (s *ObservabilityService) Start(meta observability.EvaluationMeta) observability.TraceRecorder {
 	return &observabilityRecorder{
-		service: s,
+		service: s, tenantID: meta.TenantID,
 		trace: observability.EvaluationTrace{
 			WorkspaceKey: meta.WorkspaceKey,
 			FeatureKey:   meta.FeatureKey,
@@ -45,13 +60,15 @@ func (s *ObservabilityService) Start(meta observability.EvaluationMeta) observab
 // Overview returns top-level aggregates for a feature.
 func (s *ObservabilityService) Overview(ctx context.Context, featureKey string) (*observability.Overview, error) {
 	overview := &observability.Overview{FeatureKey: featureKey}
-	if s.rdb == nil || !s.rdb.Available() {
-		return overview, nil
+	ctx, cancel := context.WithTimeout(ctx, observabilityReadLimit)
+	defer cancel()
+	if s.rdb == nil || !s.available(ctx) {
+		return nil, errUnavailable
 	}
 	wsKey := workspace.KeyFromContext(ctx)
 	featureKey = strings.TrimSpace(featureKey)
 	featureHash := s.hashKey(wsKey, "feature", featureKey)
-	fields, err := s.rdb.Underlying().HGetAll(ctx, featureHash).Result()
+	fields, err := s.rdb.HGetAll(ctx, featureHash).Result()
 	if err != nil && err != redis.Nil {
 		return nil, fmt.Errorf("read feature observability hash: %w", err)
 	}
@@ -60,17 +77,13 @@ func (s *ObservabilityService) Overview(ctx context.Context, featureKey string) 
 	overview.ErrorCount = parseInt64(fields["error_count"])
 	overview.TotalDurationMs = parseInt64(fields["duration_sum_ms"])
 
-	componentKeys, err := s.scanKeys(ctx, s.hashPattern(wsKey, "feature", featureKey, "component", "*"))
+	hashes, err := s.readHashes(ctx, featureHash+":component:")
 	if err != nil {
 		return nil, err
 	}
-	components := make([]observability.ComponentSummary, 0, len(componentKeys))
-	for _, key := range componentKeys {
-		compFields, err := s.rdb.Underlying().HGetAll(ctx, key).Result()
-		if err != nil {
-			return nil, fmt.Errorf("read component observability hash: %w", err)
-		}
-		components = append(components, componentSummaryFromHash(key, compFields))
+	components := make([]observability.ComponentSummary, 0, len(hashes))
+	for name, fields := range hashes {
+		components = append(components, componentSummaryFromHash(name, fields))
 	}
 	sort.Slice(components, func(i, j int) bool { return components[i].Name < components[j].Name })
 	overview.Components = components
@@ -79,43 +92,57 @@ func (s *ObservabilityService) Overview(ctx context.Context, featureKey string) 
 
 // Rules returns aggregates for every rule in a feature.
 func (s *ObservabilityService) Rules(ctx context.Context, featureKey string) ([]observability.RuleSummary, error) {
-	if s.rdb == nil {
-		return nil, nil
+	ctx, cancel := context.WithTimeout(ctx, observabilityReadLimit)
+	defer cancel()
+	if s.rdb == nil || !s.available(ctx) {
+		return nil, errUnavailable
 	}
+
 	wsKey := workspace.KeyFromContext(ctx)
-	keys, err := s.scanKeys(ctx, s.hashPattern(wsKey, "feature", featureKey, "rule", "*"))
+	hashes, err := s.readHashes(ctx, s.hashKey(wsKey, "feature", featureKey, "rule")+":")
 	if err != nil {
 		return nil, err
 	}
-	summaries := make([]observability.RuleSummary, 0, len(keys))
-	for _, key := range keys {
-		fields, err := s.rdb.Underlying().HGetAll(ctx, key).Result()
-		if err != nil {
-			return nil, fmt.Errorf("read rule observability hash: %w", err)
+	summaries := make([]observability.RuleSummary, 0, len(hashes))
+	calls := make(map[string][]observability.ExternalCallSummary)
+	for suffix, fields := range hashes {
+		if ruleID, apiKey, ok := strings.Cut(suffix, ":api:"); ok {
+			calls[ruleID] = append(calls[ruleID], externalCallSummaryFromHash(apiKey, fields))
+		} else {
+			summaries = append(summaries, ruleSummaryFromHash(suffix, fields))
 		}
-		summaries = append(summaries, ruleSummaryFromHash(key, fields))
 	}
 	sort.Slice(summaries, func(i, j int) bool { return summaries[i].RuleID < summaries[j].RuleID })
 	for i := range summaries {
-		summaries[i].ExternalCalls = s.ruleExternalCalls(ctx, featureKey, summaries[i].RuleID)
+		summaries[i].ExternalCalls = calls[summaries[i].RuleID]
+		sortExternalCalls(summaries[i].ExternalCalls)
 	}
 	return summaries, nil
 }
 
 // Rule returns aggregates for a single rule.
 func (s *ObservabilityService) Rule(ctx context.Context, featureKey, ruleID string) (*observability.RuleSummary, error) {
-	if s.rdb == nil {
-		summary := observability.RuleSummary{RuleID: ruleID}
-		return &summary, nil
+	ctx, cancel := context.WithTimeout(ctx, observabilityReadLimit)
+	defer cancel()
+	if s.rdb == nil || !s.available(ctx) {
+		return nil, errUnavailable
 	}
+
 	wsKey := workspace.KeyFromContext(ctx)
 	key := s.hashKey(wsKey, "feature", featureKey, "rule", ruleID)
-	fields, err := s.rdb.Underlying().HGetAll(ctx, key).Result()
+	fields, err := s.rdb.HGetAll(ctx, key).Result()
 	if err != nil && err != redis.Nil {
 		return nil, fmt.Errorf("read rule observability hash: %w", err)
 	}
-	summary := ruleSummaryFromHash(key, fields)
-	summary.ExternalCalls = s.ruleExternalCalls(ctx, featureKey, ruleID)
+	summary := ruleSummaryFromHash(ruleID, fields)
+	calls, err := s.readHashes(ctx, key+":api:")
+	if err != nil {
+		return nil, err
+	}
+	for apiKey, fields := range calls {
+		summary.ExternalCalls = append(summary.ExternalCalls, externalCallSummaryFromHash(apiKey, fields))
+	}
+	sortExternalCalls(summary.ExternalCalls)
 	return &summary, nil
 }
 
@@ -127,56 +154,66 @@ func (s *ObservabilityService) Traces(ctx context.Context, params audit.TraceLis
 	return s.traceRepo.List(ctx, params)
 }
 
-func (s *ObservabilityService) ruleExternalCalls(ctx context.Context, featureKey, ruleID string) []observability.ExternalCallSummary {
-	if s.rdb == nil {
-		return nil
+func sortExternalCalls(calls []observability.ExternalCallSummary) {
+	sort.Slice(calls, func(i, j int) bool { return calls[i].APIKey < calls[j].APIKey })
+}
+
+func (s *ObservabilityService) recordTraces(ctx context.Context, batch []observability.EvaluationTrace) {
+	ctx, cancel := context.WithTimeout(ctx, traceWriteLimit)
+	defer cancel()
+	if s.rdb != nil {
+		redisCtx, cancelRedis := context.WithTimeout(ctx, redisTraceWriteLimit)
+		s.recordTracesInRedis(redisCtx, batch)
+		cancelRedis()
 	}
-	wsKey := workspace.KeyFromContext(ctx)
-	keys, err := s.scanKeys(ctx, s.hashPattern(wsKey, "feature", featureKey, "rule", ruleID, "api", "*"))
-	if err != nil || len(keys) == 0 {
-		return nil
+	if s.traceRepo == nil {
+		return
 	}
-	summaries := make([]observability.ExternalCallSummary, 0, len(keys))
-	for _, key := range keys {
-		fields, err := s.rdb.Underlying().HGetAll(ctx, key).Result()
-		if err != nil {
+	for _, trace := range batch {
+		if shouldPersistTrace(trace) {
+			if err := s.traceRepo.Create(workspace.WithKey(ctx, trace.WorkspaceKey), &trace); err != nil {
+				s.queue.postgresFailures.Add(1)
+			}
+		}
+	}
+}
+
+func (s *ObservabilityService) recordTracesInRedis(ctx context.Context, batch []observability.EvaluationTrace) {
+	available := s.available(ctx)
+	pipe := s.rdb.TxPipeline()
+	var count uint64
+	for _, trace := range batch {
+		// A caller-provided unknown flag has no detail page. Do not create a
+		// long-lived hash for each miss, but keep its sampled/error trace in PostgreSQL.
+		if unknownFeature(trace.ErrorCode) {
 			continue
 		}
-		summaries = append(summaries, externalCallSummaryFromHash(key, fields))
+		count++
+		if !available {
+			continue
+		}
+		s.recordFeatureTrace(ctx, pipe, trace)
+		s.recordComponentTraces(ctx, pipe, trace)
+		s.recordRuleTraces(ctx, pipe, trace)
 	}
-	sort.Slice(summaries, func(i, j int) bool { return summaries[i].APIKey < summaries[j].APIKey })
-	return summaries
-}
-
-func (s *ObservabilityService) recordTrace(ctx context.Context, trace observability.EvaluationTrace) {
-	if s.rdb != nil && s.rdb.Available() {
-		s.recordTraceInRedis(ctx, trace)
+	if !available {
+		s.queue.redisFailures.Add(count)
+	} else if _, err := pipe.Exec(ctx); err != nil {
+		s.queue.redisFailures.Add(count)
 	}
-
-	if shouldPersistTrace(trace) {
-		s.persistTrace(trace)
-	}
-}
-
-func (s *ObservabilityService) recordTraceInRedis(ctx context.Context, trace observability.EvaluationTrace) {
-	pipe := s.rdb.Underlying().Pipeline()
-	s.recordFeatureTrace(ctx, pipe, trace)
-	s.recordComponentTraces(ctx, pipe, trace)
-	s.recordRuleTraces(ctx, pipe, trace)
-	_, _ = pipe.Exec(ctx)
 }
 
 func (s *ObservabilityService) recordFeatureTrace(ctx context.Context, pipe redis.Pipeliner, trace observability.EvaluationTrace) {
 	traceKey := s.hashKey(trace.WorkspaceKey, "feature", trace.FeatureKey)
-	s.incrementHash(pipe, traceKey, "count", 1)
-	s.incrementHash(pipe, traceKey, "duration_sum_ms", trace.TotalDurationMs)
+	pipe.HIncrBy(ctx, traceKey, "count", 1)
+	pipe.HIncrBy(ctx, traceKey, "duration_sum_ms", trace.TotalDurationMs)
 	if trace.UsedRedis {
-		s.incrementHash(pipe, traceKey, "used_redis_count", 1)
+		pipe.HIncrBy(ctx, traceKey, "used_redis_count", 1)
 	}
 	if trace.ErrorCode != "" {
-		s.incrementHash(pipe, traceKey, "error_count", 1)
+		pipe.HIncrBy(ctx, traceKey, "error_count", 1)
 	}
-	_ = s.rdb.Underlying().Expire(ctx, traceKey, 30*24*time.Hour)
+	pipe.Expire(ctx, traceKey, observabilityTTL)
 }
 
 func (s *ObservabilityService) recordComponentTraces(ctx context.Context, pipe redis.Pipeliner, trace observability.EvaluationTrace) {
@@ -187,13 +224,11 @@ func (s *ObservabilityService) recordComponentTraces(ctx context.Context, pipe r
 
 func (s *ObservabilityService) recordComponentTrace(ctx context.Context, pipe redis.Pipeliner, trace observability.EvaluationTrace, component observability.ComponentTrace) {
 	key := s.hashKey(trace.WorkspaceKey, "feature", trace.FeatureKey, "component", component.Name)
-	pipe.HSet(ctx, key, "cache_backend", string(component.CacheBackend))
-	pipe.HSet(ctx, key, "cache_enabled", component.CacheEnabled)
-	pipe.HSet(ctx, key, "ttl_seconds", component.TTLSeconds)
-	s.incrementHash(pipe, key, "count", 1)
-	s.incrementHash(pipe, key, "duration_sum_ms", component.DurationMs)
-	s.incrementHash(pipe, key, string(component.CacheStatus)+"_count", 1)
-	_ = s.rdb.Underlying().Expire(ctx, key, 30*24*time.Hour)
+	pipe.HSet(ctx, key, "cache_backend", string(component.CacheBackend), "cache_enabled", component.CacheEnabled, "ttl_seconds", component.TTLSeconds)
+	pipe.HIncrBy(ctx, key, "count", 1)
+	pipe.HIncrBy(ctx, key, "duration_sum_ms", component.DurationMs)
+	pipe.HIncrBy(ctx, key, string(component.CacheStatus)+"_count", 1)
+	pipe.Expire(ctx, key, observabilityTTL)
 }
 
 func (s *ObservabilityService) recordRuleTraces(ctx context.Context, pipe redis.Pipeliner, trace observability.EvaluationTrace) {
@@ -205,43 +240,33 @@ func (s *ObservabilityService) recordRuleTraces(ctx context.Context, pipe redis.
 func (s *ObservabilityService) recordRuleTrace(ctx context.Context, pipe redis.Pipeliner, trace observability.EvaluationTrace, rule observability.RuleTrace) {
 	ruleKey := s.hashKey(trace.WorkspaceKey, "feature", trace.FeatureKey, "rule", rule.RuleID)
 	pipe.HSet(ctx, ruleKey, "priority", rule.Priority)
-	s.incrementHash(pipe, ruleKey, "count", 1)
-	s.incrementHash(pipe, ruleKey, "duration_sum_ms", rule.DurationMs)
-	s.incrementHash(pipe, ruleKey, "expression_duration_sum_ms", rule.ExpressionDurationMs)
+	pipe.HIncrBy(ctx, ruleKey, "count", 1)
+	pipe.HIncrBy(ctx, ruleKey, "duration_sum_ms", rule.DurationMs)
+	pipe.HIncrBy(ctx, ruleKey, "expression_duration_sum_ms", rule.ExpressionDurationMs)
 	if rule.CompileCacheHit {
-		s.incrementHash(pipe, ruleKey, "compile_cache_hit_count", 1)
+		pipe.HIncrBy(ctx, ruleKey, "compile_cache_hit_count", 1)
 	}
 	if rule.Matched {
-		s.incrementHash(pipe, ruleKey, "matched_count", 1)
+		pipe.HIncrBy(ctx, ruleKey, "matched_count", 1)
 	}
-	_ = s.rdb.Underlying().Expire(ctx, ruleKey, 30*24*time.Hour)
+	pipe.Expire(ctx, ruleKey, observabilityTTL)
 	s.recordRuleExternalCalls(ctx, pipe, trace, rule)
 }
 
 func (s *ObservabilityService) recordRuleExternalCalls(ctx context.Context, pipe redis.Pipeliner, trace observability.EvaluationTrace, rule observability.RuleTrace) {
 	for _, call := range rule.ExternalCalls {
 		callKey := s.hashKey(trace.WorkspaceKey, "feature", trace.FeatureKey, "rule", rule.RuleID, "api", call.APIKey)
-		s.incrementHash(pipe, callKey, "count", 1)
-		s.incrementHash(pipe, callKey, "duration_sum_ms", call.DurationMs)
-		s.incrementHash(pipe, callKey, string(call.CacheStatus)+"_count", 1)
-		_ = s.rdb.Underlying().Expire(ctx, callKey, 30*24*time.Hour)
+		pipe.HIncrBy(ctx, callKey, "count", 1)
+		pipe.HIncrBy(ctx, callKey, "duration_sum_ms", call.DurationMs)
+		pipe.HIncrBy(ctx, callKey, string(call.CacheStatus)+"_count", 1)
+		pipe.Expire(ctx, callKey, observabilityTTL)
 	}
-}
-
-func (s *ObservabilityService) persistTrace(trace observability.EvaluationTrace) {
-	if s.traceRepo == nil {
-		return
-	}
-	bgCtx := context.Background()
-	if trace.WorkspaceKey != "" {
-		bgCtx = workspace.WithKey(bgCtx, trace.WorkspaceKey)
-	}
-	_ = s.traceRepo.Create(bgCtx, &trace)
 }
 
 type observabilityRecorder struct {
-	service *ObservabilityService
-	trace   observability.EvaluationTrace
+	tenantID string
+	service  *ObservabilityService
+	trace    observability.EvaluationTrace
 }
 
 func (r *observabilityRecorder) MarkUsedRedis() {
@@ -265,7 +290,14 @@ func (r *observabilityRecorder) Finalize(resultReason, errorCode string, totalDu
 	r.trace.TotalDurationMs = totalDuration.Milliseconds()
 	r.trace.CacheStatus = deriveTraceCacheStatus(r.trace)
 	if r.service != nil {
-		r.service.recordTrace(context.Background(), r.trace)
+		// Record before the API filters inactive or unauthorized flags from a list.
+		if c := r.service.collector; c != nil {
+			c.Record(Event{
+				WorkspaceKey: r.trace.WorkspaceKey, FeatureKey: r.trace.FeatureKey, Reason: resultReason,
+				TenantID: r.tenantID, Environment: r.trace.Environment, ErrorCode: errorCode,
+			})
+		}
+		r.service.enqueue(r.trace)
 	}
 }
 
@@ -299,36 +331,42 @@ func (s *ObservabilityService) hashKey(workspaceKey string, parts ...string) str
 	return observabilityKeyPrefix + strings.Join(parts, ":")
 }
 
-func (s *ObservabilityService) hashPattern(workspaceKey string, parts ...string) string {
-	return s.hashKey(workspaceKey, parts...)
-}
+var redisGlobEscaper = strings.NewReplacer(
+	`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`,
+)
 
-func (s *ObservabilityService) incrementHash(pipe redis.Pipeliner, key, field string, value int64) {
-	pipe.HIncrBy(context.Background(), key, field, value)
-}
-
-func (s *ObservabilityService) scanKeys(ctx context.Context, pattern string) ([]string, error) {
-	iter := s.rdb.Underlying().Scan(ctx, 0, pattern, 100).Iterator()
-	keys := make([]string, 0)
+func (s *ObservabilityService) readHashes(ctx context.Context, prefix string) (map[string]map[string]string, error) {
+	iter := s.rdb.Scan(ctx, 0, redisGlobEscaper.Replace(prefix)+"*", 100).Iterator()
+	pipe := s.rdb.Pipeline()
+	commands := make(map[string]*redis.MapStringStringCmd)
 	for iter.Next(ctx) {
-		keys = append(keys, iter.Val())
+		key := iter.Val()
+		suffix := strings.TrimPrefix(key, prefix)
+		if _, queued := commands[suffix]; !queued {
+			commands[suffix] = pipe.HGetAll(ctx, key)
+		}
 	}
 	if err := iter.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("scan observability keys: %w", err)
 	}
-	return keys, nil
+	if _, err := pipe.Exec(ctx); err != nil {
+		return nil, fmt.Errorf("read observability hashes: %w", err)
+	}
+	hashes := make(map[string]map[string]string, len(commands))
+	for suffix, cmd := range commands {
+		if fields := cmd.Val(); len(fields) > 0 {
+			hashes[suffix] = fields
+		}
+	}
+	return hashes, nil
 }
 
-func componentSummaryFromHash(key string, fields map[string]string) observability.ComponentSummary {
-	parts := strings.Split(key, ":")
-	name := ""
-	if len(parts) >= 7 {
-		name = parts[6]
-	}
+func componentSummaryFromHash(name string, fields map[string]string) observability.ComponentSummary {
+	enabled, _ := strconv.ParseBool(fields["cache_enabled"])
 	sum := observability.ComponentSummary{
 		Name:               name,
 		CacheBackend:       observability.CacheBackend(fields["cache_backend"]),
-		CacheEnabled:       strings.EqualFold(fields["cache_enabled"], "true"),
+		CacheEnabled:       enabled,
 		TTLSeconds:         int(parseInt64(fields["ttl_seconds"])),
 		Count:              parseInt64(fields["count"]),
 		TotalDurationMs:    parseInt64(fields["duration_sum_ms"]),
@@ -353,12 +391,7 @@ func componentSummaryFromHash(key string, fields map[string]string) observabilit
 	return sum
 }
 
-func ruleSummaryFromHash(key string, fields map[string]string) observability.RuleSummary {
-	parts := strings.Split(key, ":")
-	ruleID := ""
-	if len(parts) >= 7 {
-		ruleID = parts[6]
-	}
+func ruleSummaryFromHash(ruleID string, fields map[string]string) observability.RuleSummary {
 	return observability.RuleSummary{
 		RuleID:               ruleID,
 		Priority:             int(parseInt64(fields["priority"])),
@@ -370,12 +403,7 @@ func ruleSummaryFromHash(key string, fields map[string]string) observability.Rul
 	}
 }
 
-func externalCallSummaryFromHash(key string, fields map[string]string) observability.ExternalCallSummary {
-	parts := strings.Split(key, ":")
-	apiKey := ""
-	if len(parts) >= 9 {
-		apiKey = parts[8]
-	}
+func externalCallSummaryFromHash(apiKey string, fields map[string]string) observability.ExternalCallSummary {
 	return observability.ExternalCallSummary{
 		APIKey:             apiKey,
 		Count:              parseInt64(fields["count"]),
@@ -399,15 +427,11 @@ func shouldPersistTrace(trace observability.EvaluationTrace) bool {
 }
 
 func shouldSampleTrace(requestID, featureKey string) bool {
-	key := strings.TrimSpace(requestID)
-	if key == "" {
-		key = strings.TrimSpace(featureKey)
-	}
-	if key == "" {
-		return false
-	}
+	// Bulk evaluations share a request ID. Sample individual flags independently.
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(key))
+	_, _ = h.Write([]byte(requestID))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(featureKey))
 	return h.Sum32()%10 == 0
 }
 

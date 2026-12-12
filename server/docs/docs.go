@@ -30,6 +30,14 @@ const docTemplate = `{
                     "api-keys"
                 ],
                 "summary": "List API keys",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -40,7 +48,7 @@ const docTemplate = `{
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -64,46 +72,32 @@ const docTemplate = `{
                 "summary": "Create an API key",
                 "parameters": [
                     {
-                        "description": "API key details",
+                        "description": "API key details. Optional expiresAt uses RFC3339.",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "description": {
-                                    "type": "string"
-                                },
-                                "expiresAt": {
-                                    "type": "string"
-                                },
-                                "name": {
-                                    "type": "string"
-                                },
-                                "permissions": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "string"
-                                    }
-                                },
-                                "type": {
-                                    "type": "string"
-                                }
-                            }
+                            "$ref": "#/definitions/dto.CreateAPIKeyRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.APIKeyCreatedResponse"
+                            "$ref": "#/definitions/dto.APIKeyCreatedResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -131,19 +125,25 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -156,7 +156,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Replaces the secret of an existing API key; the old key is immediately invalid. Returns the new plaintext (shown only once)",
+                "description": "Replaces the secret of an active API key without extending its lifetime. Returns the new plaintext once.",
                 "produces": [
                     "application/json"
                 ],
@@ -171,19 +171,31 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.APIKeyCreatedResponse"
+                            "$ref": "#/definitions/dto.APIKeyCreatedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -194,6 +206,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a paginated list of evaluation errors, optionally filtered by feature, tenant, error type, and date range",
@@ -225,13 +240,13 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Start date (RFC3339)",
+                        "description": "Inclusive start (RFC3339 or UTC YYYY-MM-DD)",
                         "name": "from",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "End date (RFC3339)",
+                        "description": "Inclusive end (RFC3339 or UTC YYYY-MM-DD)",
                         "name": "to",
                         "in": "query"
                     },
@@ -246,19 +261,31 @@ const docTemplate = `{
                         "description": "Page size (default 20, max 100)",
                         "name": "pageSize",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_AuditErrorResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_AuditErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -269,6 +296,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns all auth profiles in the current workspace",
@@ -279,17 +309,25 @@ const docTemplate = `{
                     "auth-profiles"
                 ],
                 "summary": "List auth profiles",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_AuthProfileResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_AuthProfileResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -318,21 +356,27 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreateAuthProfileRequest"
+                            "$ref": "#/definitions/dto.CreateAuthProfileRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.AuthProfileResponse"
+                            "$ref": "#/definitions/dto.AuthProfileResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -363,21 +407,27 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TestAuthProfileRequest"
+                            "$ref": "#/definitions/dto.TestAuthProfileRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.AuthProfileTestResponse"
+                            "$ref": "#/definitions/dto.AuthProfileTestResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -388,6 +438,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a single auth profile by key",
@@ -405,19 +458,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.AuthProfileResponse"
+                            "$ref": "#/definitions/dto.AuthProfileResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -428,7 +487,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Updates an existing auth profile by key",
+                "description": "Updates an existing auth profile by key. Pass expectedId and expectedVersion from the loaded profile to reject stale changes.",
                 "consumes": [
                     "application/json"
                 ],
@@ -453,27 +512,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdateAuthProfileRequest"
+                            "$ref": "#/definitions/dto.UpdateAuthProfileRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.AuthProfileResponse"
+                            "$ref": "#/definitions/dto.AuthProfileResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -499,19 +570,31 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -522,6 +605,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a paginated, filtered list of changelog entries",
@@ -559,13 +645,13 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Start date (RFC3339)",
+                        "description": "Inclusive start (RFC3339 or UTC YYYY-MM-DD)",
                         "name": "from",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "End date (RFC3339)",
+                        "description": "Inclusive end (RFC3339 or UTC YYYY-MM-DD)",
                         "name": "to",
                         "in": "query"
                     },
@@ -580,19 +666,31 @@ const docTemplate = `{
                         "description": "Page size (default 20)",
                         "name": "pageSize",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_ChangeEntryResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_ChangeEntryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -603,6 +701,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns changelog entries for a specific entity type and key",
@@ -642,13 +743,13 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Start date (RFC3339)",
+                        "description": "Inclusive start (RFC3339 or UTC YYYY-MM-DD)",
                         "name": "from",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "End date (RFC3339)",
+                        "description": "Inclusive end (RFC3339 or UTC YYYY-MM-DD)",
                         "name": "to",
                         "in": "query"
                     },
@@ -663,19 +764,31 @@ const docTemplate = `{
                         "description": "Page size (default 20)",
                         "name": "pageSize",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_ChangeEntryResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_ChangeEntryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -686,6 +799,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the 10 most recently updated features for the activity feed",
@@ -696,14 +812,28 @@ const docTemplate = `{
                     "dashboard"
                 ],
                 "summary": "Dashboard activity",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DashboardActivityItem"
+                                "$ref": "#/definitions/dto.DashboardActivityItem"
                             }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -714,6 +844,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns aggregated evaluation error counts for the dashboard",
@@ -724,11 +857,25 @@ const docTemplate = `{
                     "dashboard"
                 ],
                 "summary": "Dashboard error summary",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DashboardErrorSummaryResponse"
+                            "$ref": "#/definitions/dto.DashboardErrorSummaryResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -739,6 +886,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns cache hit/miss counts and hit ratio over the date range",
@@ -755,13 +905,25 @@ const docTemplate = `{
                         "description": "Number of days (1-30, default 7)",
                         "name": "days",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MetricsCacheResponse"
+                            "$ref": "#/definitions/dto.MetricsCacheResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -772,6 +934,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns evaluation counts broken down by environment over the date range",
@@ -788,6 +953,12 @@ const docTemplate = `{
                         "description": "Number of days (1-30, default 7)",
                         "name": "days",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -796,9 +967,14 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
-                                "type": "integer",
-                                "format": "int64"
+                                "type": "integer"
                             }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -809,6 +985,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns external call latency percentiles and circuit breaker event counts over the date range",
@@ -825,13 +1004,25 @@ const docTemplate = `{
                         "description": "Number of days (1-30, default 7)",
                         "name": "days",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MetricsExternalResponse"
+                            "$ref": "#/definitions/dto.MetricsExternalResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -842,6 +1033,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the top features ranked by evaluation count over the date range",
@@ -864,6 +1058,12 @@ const docTemplate = `{
                         "description": "Max results to return (default 10)",
                         "name": "limit",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -872,8 +1072,14 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MetricsFeatureEntry"
+                                "$ref": "#/definitions/dto.MetricsFeatureEntry"
                             }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -884,6 +1090,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns today's evaluation totals and a multi-day trend",
@@ -900,13 +1109,25 @@ const docTemplate = `{
                         "description": "Number of days for the trend (1-30, default 7)",
                         "name": "days",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MetricsOverviewResponse"
+                            "$ref": "#/definitions/dto.MetricsOverviewResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -917,6 +1138,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns evaluation reason counts aggregated over the date range",
@@ -933,6 +1157,12 @@ const docTemplate = `{
                         "description": "Number of days (1-30, default 7)",
                         "name": "days",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -941,9 +1171,14 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
-                                "type": "integer",
-                                "format": "int64"
+                                "type": "integer"
                             }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -954,6 +1189,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the top tenants ranked by evaluation count over the date range",
@@ -976,6 +1214,12 @@ const docTemplate = `{
                         "description": "Max results to return (default 10)",
                         "name": "limit",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -984,8 +1228,14 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MetricsTenantEntry"
+                                "$ref": "#/definitions/dto.MetricsTenantEntry"
                             }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -996,6 +1246,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the current system status, dependency health, and runtime metrics snapshot",
@@ -1006,11 +1259,19 @@ const docTemplate = `{
                     "dashboard"
                 ],
                 "summary": "Dashboard operations",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DashboardOperationsResponse"
+                            "$ref": "#/definitions/dto.DashboardOperationsResponse"
                         }
                     }
                 }
@@ -1021,6 +1282,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns aggregate counts of features, active features, segments, and segment members",
@@ -1031,17 +1295,25 @@ const docTemplate = `{
                     "dashboard"
                 ],
                 "summary": "Dashboard stats",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DashboardStatsResponse"
+                            "$ref": "#/definitions/dto.DashboardStatsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1052,6 +1324,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the static list of valid environments",
@@ -1062,6 +1337,14 @@ const docTemplate = `{
                     "features"
                 ],
                 "summary": "List environments",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1080,6 +1363,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns all experiments in the current workspace",
@@ -1090,17 +1376,25 @@ const docTemplate = `{
                     "experiments"
                 ],
                 "summary": "List experiments",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ExperimentResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_ExperimentResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1109,6 +1403,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Creates a new A/B experiment for a feature",
@@ -1129,27 +1426,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreateExperimentRequest"
+                            "$ref": "#/definitions/dto.CreateExperimentRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExperimentResponse"
+                            "$ref": "#/definitions/dto.ExperimentResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1160,6 +1463,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a single experiment by ID",
@@ -1177,19 +1483,25 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExperimentResponse"
+                            "$ref": "#/definitions/dto.ExperimentResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1198,6 +1510,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Updates a draft experiment by ID",
@@ -1225,27 +1540,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdateExperimentRequest"
+                            "$ref": "#/definitions/dto.UpdateExperimentRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExperimentResponse"
+                            "$ref": "#/definitions/dto.ExperimentResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Experiment changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1256,6 +1583,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Completes a running or paused experiment",
@@ -1273,25 +1603,37 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Experiment changed",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1302,6 +1644,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Declares a winning variant for a completed experiment",
@@ -1329,27 +1674,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DeclareWinnerRequest"
+                            "$ref": "#/definitions/dto.DeclareWinnerRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DeclareWinnerResponse"
+                            "$ref": "#/definitions/dto.DeclareWinnerResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Experiment or feature changed",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1360,6 +1717,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Pauses a running experiment",
@@ -1377,25 +1737,37 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Experiment changed",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1406,6 +1778,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns computed results and statistics for an experiment",
@@ -1423,6 +1798,12 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -1435,7 +1816,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1446,6 +1827,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Starts a draft or paused experiment",
@@ -1463,25 +1847,37 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Experiment changed or another experiment is running",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1492,6 +1888,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the available fields, functions, and operators for building expressions",
@@ -1502,11 +1901,19 @@ const docTemplate = `{
                     "expressions"
                 ],
                 "summary": "Get expression schema",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExpressionSchemaResponse"
+                            "$ref": "#/definitions/dto.ExpressionSchemaResponse"
                         }
                     }
                 }
@@ -1517,6 +1924,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Tests an expression against a provided context and returns the evaluation result",
@@ -1537,21 +1947,27 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TestExpressionRequest"
+                            "$ref": "#/definitions/dto.TestExpressionRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TestExpressionResponse"
+                            "$ref": "#/definitions/dto.TestExpressionResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1562,6 +1978,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Validates an expression string without evaluating it",
@@ -1582,21 +2001,27 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ValidateExpressionRequest"
+                            "$ref": "#/definitions/dto.ValidateExpressionRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ValidateExpressionResponse"
+                            "$ref": "#/definitions/dto.ValidateExpressionResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1607,6 +2032,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns all external API definitions in the current workspace",
@@ -1617,17 +2045,25 @@ const docTemplate = `{
                     "external-apis"
                 ],
                 "summary": "List external APIs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ExternalAPIResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_ExternalAPIResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1656,21 +2092,27 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreateExternalAPIRequest"
+                            "$ref": "#/definitions/dto.CreateExternalAPIRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIResponse"
+                            "$ref": "#/definitions/dto.ExternalAPIResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1681,6 +2123,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the shared semantic catalog used by the external API response expression editor",
@@ -1691,11 +2136,19 @@ const docTemplate = `{
                     "external-apis"
                 ],
                 "summary": "Get expression profile",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIExpressionProfileResponse"
+                            "$ref": "#/definitions/dto.ExternalAPIExpressionProfileResponse"
                         }
                     }
                 }
@@ -1706,6 +2159,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Validates a draft external API response expression without persisting any changes",
@@ -1726,21 +2182,27 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ValidateExternalAPIExpressionRequest"
+                            "$ref": "#/definitions/dto.ValidateExternalAPIExpressionRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ValidateExpressionResponse"
+                            "$ref": "#/definitions/dto.ValidateExpressionResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1771,21 +2233,27 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TestExternalAPIRequest"
+                            "$ref": "#/definitions/dto.TestExternalAPIRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPITestResponse"
+                            "$ref": "#/definitions/dto.ExternalAPITestResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1796,6 +2264,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a single external API definition by key",
@@ -1813,19 +2284,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIResponse"
+                            "$ref": "#/definitions/dto.ExternalAPIResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1836,7 +2313,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Updates an existing external API definition by key",
+                "description": "Updates an existing external API definition by key. Pass expectedId and expectedVersion from the loaded definition to reject stale changes.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1861,27 +2338,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdateExternalAPIRequest"
+                            "$ref": "#/definitions/dto.UpdateExternalAPIRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIResponse"
+                            "$ref": "#/definitions/dto.ExternalAPIResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1907,19 +2396,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -1930,6 +2425,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a paginated list of features with optional filters",
@@ -1943,7 +2441,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Filter by name or key",
+                        "description": "Literal substring of the key or name",
                         "name": "search",
                         "in": "query"
                     },
@@ -2011,22 +2509,28 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by environment",
+                        "description": "Include features for this environment and features available in all environments",
                         "name": "environment",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_FeatureSummaryResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_FeatureSummaryResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2035,6 +2539,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Creates a new feature flag with the given configuration",
@@ -2055,27 +2562,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreateFeatureRequest"
+                            "$ref": "#/definitions/dto.CreateFeatureRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureDetailResponse"
+                            "$ref": "#/definitions/dto.FeatureDetailResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2086,6 +2599,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a single feature with its rules, tags, packs, and tier references",
@@ -2103,19 +2619,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureDetailResponse"
+                            "$ref": "#/definitions/dto.FeatureDetailResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2124,9 +2646,12 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
-                "description": "Updates an existing feature flag (partial update supported)",
+                "description": "Updates an existing feature flag. Pass its last updatedAt as expectedUpdatedAt to reject stale edits.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2151,27 +2676,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdateFeatureRequest"
+                            "$ref": "#/definitions/dto.UpdateFeatureRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureDetailResponse"
+                            "$ref": "#/definitions/dto.FeatureDetailResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Feature changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2180,6 +2717,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Permanently removes a feature flag and all its rules",
@@ -2197,19 +2737,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2220,6 +2766,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the expression inputs available for a specific feature based on its input contract",
@@ -2237,19 +2786,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionSchemaResponse"
+                            "$ref": "#/definitions/dto.FeatureExpressionSchemaResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2260,6 +2815,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Tests an expression using the feature-specific input contract with a simulated scenario",
@@ -2287,27 +2845,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionTestRequest"
+                            "$ref": "#/definitions/dto.FeatureExpressionTestRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionTestResponse"
+                            "$ref": "#/definitions/dto.FeatureExpressionTestResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2318,6 +2882,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns aggregated evaluation metrics for a feature",
@@ -2335,19 +2902,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityOverviewResponse"
+                            "$ref": "#/definitions/dto.ObservabilityOverviewResponse"
                         }
                     },
-                    "500": {
-                        "description": "Internal Server Error",
+                    "503": {
+                        "description": "Metrics unavailable",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2358,6 +2931,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns aggregated metrics for rules within a feature",
@@ -2375,19 +2951,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ObservabilityRuleResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_ObservabilityRuleResponse"
                         }
                     },
-                    "500": {
-                        "description": "Internal Server Error",
+                    "503": {
+                        "description": "Metrics unavailable",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2398,6 +2980,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns aggregated metrics for a single rule",
@@ -2422,19 +3007,25 @@ const docTemplate = `{
                         "name": "ruleId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityRuleResponse"
+                            "$ref": "#/definitions/dto.ObservabilityRuleResponse"
                         }
                     },
-                    "500": {
-                        "description": "Internal Server Error",
+                    "503": {
+                        "description": "Metrics unavailable",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2445,6 +3036,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns persisted sanitized traces for a feature",
@@ -2489,13 +3083,13 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Start date (RFC3339)",
+                        "description": "Inclusive start (RFC3339 or UTC YYYY-MM-DD)",
                         "name": "from",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "End date (RFC3339)",
+                        "description": "Inclusive end (RFC3339 or UTC YYYY-MM-DD)",
                         "name": "to",
                         "in": "query"
                     },
@@ -2512,19 +3106,31 @@ const docTemplate = `{
                         "description": "Page size",
                         "name": "pageSize",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_ObservabilityTraceResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_ObservabilityTraceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2535,6 +3141,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns all rules for a feature, sorted by priority",
@@ -2552,19 +3161,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_RuleResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_RuleResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2573,6 +3188,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Adds a new rule to a feature with expression, value, and optional rollout/bindings",
@@ -2600,27 +3218,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreateRuleRequest"
+                            "$ref": "#/definitions/dto.CreateRuleRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.RuleResponse"
+                            "$ref": "#/definitions/dto.RuleResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2631,6 +3255,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Sets the priority order of rules within a feature",
@@ -2653,32 +3280,44 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "Ordered list of rule IDs",
+                        "description": "Ordered rule IDs and optional feature updatedAt",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ReorderRulesRequest"
+                            "$ref": "#/definitions/dto.ReorderRulesRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Feature or rule set changed since it was loaded",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2689,9 +3328,12 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
-                "description": "Updates an existing rule within a feature",
+                "description": "Updates an existing rule. Pass its last updatedAt as expectedUpdatedAt to reject stale edits.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2723,27 +3365,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdateRuleRequest"
+                            "$ref": "#/definitions/dto.UpdateRuleRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.RuleResponse"
+                            "$ref": "#/definitions/dto.RuleResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Rule changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2752,9 +3406,12 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
-                "description": "Removes a rule from a feature",
+                "description": "Removes a rule from a feature. Pass the rule's last updatedAt to protect concurrent edits.",
                 "produces": [
                     "application/json"
                 ],
@@ -2763,6 +3420,12 @@ const docTemplate = `{
                 ],
                 "summary": "Delete a rule",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Rule revision in RFC 3339 format",
+                        "name": "expectedUpdatedAt",
+                        "in": "query"
+                    },
                     {
                         "type": "string",
                         "description": "Feature key",
@@ -2776,19 +3439,37 @@ const docTemplate = `{
                         "name": "ruleId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid rule revision",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Rule changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2799,6 +3480,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns all scheduled changes for a feature",
@@ -2816,6 +3500,12 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -2828,7 +3518,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2837,6 +3527,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Creates a new scheduled change for a feature to be applied at a future time",
@@ -2864,8 +3557,14 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreateScheduleRequest"
+                            "$ref": "#/definitions/dto.CreateScheduleRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -2878,13 +3577,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2895,6 +3594,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Enables or disables a feature flag",
@@ -2922,27 +3624,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ToggleFeatureRequest"
+                            "$ref": "#/definitions/dto.ToggleFeatureRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ToggleMessageResponse"
+                            "$ref": "#/definitions/dto.ToggleMessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2963,17 +3671,25 @@ const docTemplate = `{
                     "members"
                 ],
                 "summary": "List members",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_MemberResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_MemberResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -2984,7 +3700,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Registers a new team member",
+                "description": "Registers an admin, editor or viewer",
                 "consumes": [
                     "application/json"
                 ],
@@ -3002,27 +3718,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreateMemberRequest"
+                            "$ref": "#/definitions/dto.CreateMemberRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MemberResponse"
+                            "$ref": "#/definitions/dto.MemberResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3043,17 +3771,25 @@ const docTemplate = `{
                     "members"
                 ],
                 "summary": "Get current member",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MemberResponse"
+                            "$ref": "#/definitions/dto.MemberResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3066,7 +3802,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Removes a team member",
+                "description": "Removes a non-owner team member",
                 "produces": [
                     "application/json"
                 ],
@@ -3081,19 +3817,37 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3106,7 +3860,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes a member's role",
+                "description": "Changes a non-owner's role to admin, editor or viewer",
                 "consumes": [
                     "application/json"
                 ],
@@ -3131,27 +3885,45 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdateRoleRequest"
+                            "$ref": "#/definitions/dto.UpdateRoleRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3164,7 +3936,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Transfers the owner role from one member to another",
+                "description": "Transfers the authenticated owner's role to another member",
                 "consumes": [
                     "application/json"
                 ],
@@ -3189,27 +3961,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TransferOwnershipRequest"
+                            "$ref": "#/definitions/dto.TransferOwnershipRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3220,9 +4004,12 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
-                "description": "Returns all feature packs in the current workspace",
+                "description": "Returns all matching packs unless page or pageSize is provided",
                 "produces": [
                     "application/json"
                 ],
@@ -3230,17 +4017,43 @@ const docTemplate = `{
                     "packs"
                 ],
                 "summary": "List packs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter pack name or key",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (1-based)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (1-100, defaults to 20 when paged)",
+                        "name": "pageSize",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_PackResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_PackResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3249,6 +4062,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Creates a new feature pack",
@@ -3269,27 +4085,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreatePackRequest"
+                            "$ref": "#/definitions/dto.CreatePackRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PackResponse"
+                            "$ref": "#/definitions/dto.PackResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3300,6 +4122,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns all pack activations for a given target type and ID",
@@ -3324,19 +4149,25 @@ const docTemplate = `{
                         "name": "id",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ActivationResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_ActivationResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3347,6 +4178,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a single pack by key",
@@ -3364,19 +4198,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PackResponse"
+                            "$ref": "#/definitions/dto.PackResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3385,6 +4225,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Updates an existing pack by key",
@@ -3412,27 +4255,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdatePackRequest"
+                            "$ref": "#/definitions/dto.UpdatePackRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PackResponse"
+                            "$ref": "#/definitions/dto.PackResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Pack changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3441,6 +4296,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Deletes a pack by key",
@@ -3458,19 +4316,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3481,6 +4345,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Creates a pack activation for a target (tenant, campus, or program)",
@@ -3508,27 +4375,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ActivatePackRequest"
+                            "$ref": "#/definitions/dto.ActivatePackRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ActivationResponse"
+                            "$ref": "#/definitions/dto.ActivationResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "An active assignment already exists for the target",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3537,9 +4416,12 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
-                "description": "Removes a pack activation for a target",
+                "description": "Removes a pack activation for a target. Pass expectedId to revoke only the displayed activation.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3564,27 +4446,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DeactivatePackRequest"
+                            "$ref": "#/definitions/dto.DeactivatePackRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Activation no longer matches expectedId",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3595,9 +4489,12 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
-                "description": "Returns all activations for a pack by key",
+                "description": "Includes expired activations. Returns all matches unless page or pageSize is provided.",
                 "produces": [
                     "application/json"
                 ],
@@ -3612,19 +4509,43 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Case-insensitive substring of targetId",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (1-based)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Items per page (1-100, defaults to 20 when paged)",
+                        "name": "pageSize",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ActivationResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_ActivationResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3635,6 +4556,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Enables or disables a pack by key",
@@ -3662,27 +4586,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ToggleFeatureRequest"
+                            "$ref": "#/definitions/dto.ToggleFeatureRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ToggleMessageResponse"
+                            "$ref": "#/definitions/dto.ToggleMessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3693,6 +4623,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Cancels a pending scheduled change by its ID",
@@ -3710,19 +4643,25 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3733,6 +4672,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a paginated list of segments",
@@ -3746,7 +4688,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Search filter",
+                        "description": "Literal substring of the key or name",
                         "name": "search",
                         "in": "query"
                     },
@@ -3763,19 +4705,25 @@ const docTemplate = `{
                         "description": "Page size",
                         "name": "pageSize",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_SegmentResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_SegmentResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3784,6 +4732,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Creates a new segment",
@@ -3804,27 +4755,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.CreateSegmentRequest"
+                            "$ref": "#/definitions/dto.CreateSegmentRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SegmentResponse"
+                            "$ref": "#/definitions/dto.SegmentResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3835,6 +4792,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a single segment by key",
@@ -3852,19 +4812,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SegmentResponse"
+                            "$ref": "#/definitions/dto.SegmentResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3873,9 +4839,12 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
-                "description": "Updates an existing segment by key",
+                "description": "Updates an existing segment by key. Pass its updatedAt as expectedUpdatedAt to reject stale edits.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3900,27 +4869,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdateSegmentRequest"
+                            "$ref": "#/definitions/dto.UpdateSegmentRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SegmentResponse"
+                            "$ref": "#/definitions/dto.SegmentResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Segment changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3929,6 +4910,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Deletes a segment and all its records",
@@ -3946,19 +4930,43 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Segment revision in RFC 3339 format",
+                        "name": "expectedUpdatedAt",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid revision",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Segment changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -3969,9 +4977,12 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
-                "description": "Imports a full dataset version into a segment (replace mode)",
+                "description": "Replaces a segment dataset. Pass the segment updatedAt as expectedUpdatedAt to avoid replacing a newer import.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3996,27 +5007,39 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ImportSegmentDataRequest"
+                            "$ref": "#/definitions/dto.ImportSegmentDataRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ImportResultResponse"
+                            "$ref": "#/definitions/dto.ImportResultResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Segment changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4027,6 +5050,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns a paginated list of records for a segment",
@@ -4064,19 +5090,25 @@ const docTemplate = `{
                         "description": "Page size",
                         "name": "pageSize",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_SegmentRecordResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_SegmentRecordResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4087,6 +5119,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns the stored schema metadata for a segment",
@@ -4104,19 +5139,25 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SegmentSchemaResponse"
+                            "$ref": "#/definitions/dto.SegmentSchemaResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4137,17 +5178,31 @@ const docTemplate = `{
                     "security-policy"
                 ],
                 "summary": "Get global security policy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SecurityPolicyResponse"
+                            "$ref": "#/definitions/dto.SecurityPolicyResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4158,7 +5213,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Replaces the app-managed global security policy lists",
+                "description": "Replaces the app-managed origins. Set expectedUpdatedAt to the last updatedAt, or 0001-01-01T00:00:00Z for create-only. Omit for an unconditional write.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4176,27 +5231,45 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.UpdateSecurityPolicyRequest"
+                            "$ref": "#/definitions/dto.UpdateSecurityPolicyRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SecurityPolicyResponse"
+                            "$ref": "#/definitions/dto.SecurityPolicyResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Security policy changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4207,6 +5280,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Returns all tags, optionally filtered by search",
@@ -4220,22 +5296,28 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Filter by name",
+                        "description": "Literal substring of the key or name",
                         "name": "search",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_TagDetailResponse"
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_TagDetailResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4244,6 +5326,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Creates a new tag with the given name and color",
@@ -4264,29 +5349,27 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "color": {
-                                    "type": "string"
-                                },
-                                "name": {
-                                    "type": "string"
-                                }
-                            }
+                            "$ref": "#/definitions/dto.CreateTagRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TagDetailResponse"
+                            "$ref": "#/definitions/dto.TagDetailResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4297,6 +5380,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Updates a tag's name and color by key",
@@ -4324,35 +5410,33 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "color": {
-                                    "type": "string"
-                                },
-                                "name": {
-                                    "type": "string"
-                                }
-                            }
+                            "$ref": "#/definitions/dto.UpdateTagRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TagDetailResponse"
+                            "$ref": "#/definitions/dto.TagDetailResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4361,6 +5445,9 @@ const docTemplate = `{
                 "security": [
                     {
                         "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
                     }
                 ],
                 "description": "Removes a tag by key",
@@ -4378,19 +5465,60 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/tiers": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "packs"
+                ],
+                "summary": "List tiers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_domain_tier_Def"
                         }
                     }
                 }
@@ -4403,7 +5531,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns all workspaces, optionally including archived ones",
+                "description": "Returns the caller's workspaces and eligible onboarding workspaces without assigning roles",
                 "produces": [
                     "application/json"
                 ],
@@ -4423,13 +5551,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_domain_workspace_Workspace"
+                            "$ref": "#/definitions/handler.WorkspaceListResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4440,7 +5568,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates a new workspace; if this is the first workspace the caller is added as owner",
+                "description": "Creates a new workspace and assigns its creator as owner in the same transaction",
                 "consumes": [
                     "application/json"
                 ],
@@ -4458,19 +5586,14 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "description": {
-                                    "type": "string"
-                                },
-                                "key": {
-                                    "type": "string"
-                                },
-                                "name": {
-                                    "type": "string"
-                                }
-                            }
+                            "$ref": "#/definitions/dto.CreateWorkspaceRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -4483,7 +5606,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4523,7 +5646,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4559,15 +5682,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "description": {
-                                    "type": "string"
-                                },
-                                "name": {
-                                    "type": "string"
-                                }
-                            }
+                            "$ref": "#/definitions/dto.UpdateWorkspaceRequest"
                         }
                     }
                 ],
@@ -4581,13 +5696,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Workspace changed since expectedUpdatedAt",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4619,13 +5740,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4659,13 +5780,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4699,13 +5820,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4765,6 +5886,12 @@ const docTemplate = `{
                         "description": "Program ID fallback (used if not in context)",
                         "name": "X-Program-Id",
                         "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -4777,13 +5904,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4843,6 +5976,12 @@ const docTemplate = `{
                         "description": "Program ID fallback (used if not in context)",
                         "name": "X-Program-Id",
                         "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -4855,7 +5994,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4884,7 +6029,7 @@ const docTemplate = `{
                 "summary": "Evaluate multiple features",
                 "parameters": [
                     {
-                        "description": "Bulk evaluation request with feature list and shared context",
+                        "description": "Evaluation requests with a feature key and context per entry",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -4915,6 +6060,12 @@ const docTemplate = `{
                         "description": "Program ID fallback (used if not in context)",
                         "name": "X-Program-Id",
                         "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -4927,7 +6078,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -4943,7 +6094,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "Records a conversion event for an experiment metric",
+                "description": "Records a conversion event. Requires experiments.write as a workspace member or with an admin API key.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4961,27 +6112,45 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.RecordConversionRequest"
+                            "$ref": "#/definitions/dto.RecordConversionRequest"
                         }
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MessageResponse"
+                            "$ref": "#/definitions/dto.MessageResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ErrorResponse"
+                            "$ref": "#/definitions/dto.ErrorResponse"
                         }
                     }
                 }
@@ -5001,7 +6170,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.HealthResponse"
+                            "$ref": "#/definitions/dto.HealthResponse"
                         }
                     }
                 }
@@ -5017,7 +6186,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "OpenFeature Remote Evaluation Protocol endpoint for bulk flag evaluation. Returns all enabled flags with ETag support. NOTE: This endpoint is served under /ofrep/v1, not under the /features BasePath.",
+                "description": "OpenFeature Remote Evaluation Protocol endpoint for bulk flag evaluation. Returns all enabled flags with ETag support. Also available at the standard root path /ofrep/v1.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5035,7 +6204,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPBulkRequest"
+                            "$ref": "#/definitions/dto.OFREPBulkRequest"
                         }
                     },
                     {
@@ -5049,13 +6218,37 @@ const docTemplate = `{
                         "description": "Environment override",
                         "name": "X-Environment",
                         "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant ID fallback (used if not in context)",
+                        "name": "X-Tenant-Id",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Campus ID fallback (used if not in context)",
+                        "name": "X-Campus-Id",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Program ID fallback (used if not in context)",
+                        "name": "X-Program-Id",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPBulkResponse"
+                            "$ref": "#/definitions/dto.OFREPBulkResponse"
                         }
                     },
                     "304": {
@@ -5064,7 +6257,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPBulkErrorResponse"
+                            "$ref": "#/definitions/dto.OFREPBulkErrorResponse"
                         }
                     }
                 }
@@ -5080,7 +6273,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "OpenFeature Remote Evaluation Protocol endpoint for evaluating a single flag. NOTE: This endpoint is served under /ofrep/v1, not under the /features BasePath.",
+                "description": "OpenFeature Remote Evaluation Protocol endpoint for evaluating a single flag. Also available at the standard root path /ofrep/v1.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5105,7 +6298,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPEvalRequest"
+                            "$ref": "#/definitions/dto.OFREPEvalRequest"
                         }
                     },
                     {
@@ -5113,37 +6306,61 @@ const docTemplate = `{
                         "description": "Environment override",
                         "name": "X-Environment",
                         "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tenant ID fallback (used if not in context)",
+                        "name": "X-Tenant-Id",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Campus ID fallback (used if not in context)",
+                        "name": "X-Campus-Id",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Program ID fallback (used if not in context)",
+                        "name": "X-Program-Id",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Workspace key (defaults to default)",
+                        "name": "X-Workspace",
+                        "in": "header"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPEvalResponse"
+                            "$ref": "#/definitions/dto.OFREPEvalResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPErrorResponse"
+                            "$ref": "#/definitions/dto.OFREPErrorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPErrorResponse"
+                            "$ref": "#/definitions/dto.OFREPErrorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPErrorResponse"
+                            "$ref": "#/definitions/dto.OFREPErrorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.OFREPErrorResponse"
+                            "$ref": "#/definitions/dto.OFREPErrorResponse"
                         }
                     }
                 }
@@ -5163,13 +6380,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.HealthResponse"
+                            "$ref": "#/definitions/dto.HealthResponse"
                         }
                     },
                     "503": {
                         "description": "Service Unavailable",
                         "schema": {
-                            "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.HealthResponse"
+                            "$ref": "#/definitions/dto.HealthResponse"
                         }
                     }
                 }
@@ -5177,6 +6394,3188 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "apierror.APIError": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "details": {},
+                "message": {
+                    "type": "string"
+                },
+                "messageKey": {
+                    "type": "string"
+                },
+                "requestId": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.APIKeyCreatedResponse": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "expiresAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "prefix": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ActivatePackRequest": {
+            "type": "object",
+            "required": [
+                "targetId",
+                "targetType"
+            ],
+            "properties": {
+                "expiresAt": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "targetId": {
+                    "type": "string"
+                },
+                "targetType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ActivationResponse": {
+            "type": "object",
+            "properties": {
+                "activatedAt": {
+                    "type": "string"
+                },
+                "activatedBy": {
+                    "type": "string"
+                },
+                "expiresAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "packKey": {
+                    "type": "string"
+                },
+                "targetId": {
+                    "type": "string"
+                },
+                "targetType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.AuditErrorResponse": {
+            "type": "object",
+            "properties": {
+                "campusId": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "errorType": {
+                    "type": "string"
+                },
+                "featureKey": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "programId": {
+                    "type": "string"
+                },
+                "requestId": {
+                    "type": "string"
+                },
+                "ruleId": {
+                    "type": "string"
+                },
+                "tenantId": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.AuthProfileResponse": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "cacheEnabled": {
+                    "type": "boolean"
+                },
+                "cacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "config": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "hasSecret": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "updatedBy": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.AuthProfileTestResponse": {
+            "type": "object",
+            "properties": {
+                "attempted": {
+                    "type": "boolean"
+                },
+                "cached": {
+                    "type": "boolean"
+                },
+                "details": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "httpStatus": {
+                    "type": "integer"
+                },
+                "ok": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "dto.ChangeEntryResponse": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "actor": {
+                    "type": "string"
+                },
+                "actorType": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "entityKey": {
+                    "type": "string"
+                },
+                "entityType": {
+                    "type": "string"
+                },
+                "fieldChanges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.FieldChangeResponse"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "parentKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CreateAPIKeyRequest": {
+            "type": "object",
+            "required": [
+                "name",
+                "type"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "expiresAt": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CreateAuthProfileRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name",
+                "type"
+            ],
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "cacheEnabled": {
+                    "type": "boolean"
+                },
+                "cacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "config": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "secretPayload": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "type": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_authprofile.Type"
+                }
+            }
+        },
+        "dto.CreateExperimentRequest": {
+            "type": "object",
+            "required": [
+                "featureKey",
+                "name",
+                "variants"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "featureKey": {
+                    "type": "string"
+                },
+                "lookupCacheEnabled": {
+                    "type": "boolean"
+                },
+                "lookupCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.MetricRequest"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "variants": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                        "$ref": "#/definitions/dto.VariantRequest"
+                    }
+                }
+            }
+        },
+        "dto.CreateExternalAPIRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name",
+                "request",
+                "responseValidation"
+            ],
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "expressionVariables": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ExpressionVariable"
+                    }
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.Param"
+                    }
+                },
+                "request": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.RequestConfig"
+                },
+                "responseValidation": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ResponseValidation"
+                },
+                "secretPayload": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.CreateFeatureRequest": {
+            "type": "object",
+            "required": [
+                "defaultValue",
+                "key",
+                "name",
+                "valueType"
+            ],
+            "properties": {
+                "accessPolicy": {
+                    "type": "string"
+                },
+                "activeFrom": {
+                    "type": "string"
+                },
+                "activeUntil": {
+                    "type": "string"
+                },
+                "authProfileKey": {
+                    "type": "string"
+                },
+                "defaultValue": {},
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "environments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "evalCacheEnabled": {
+                    "type": "boolean"
+                },
+                "evalCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "inputContract": {
+                    "$ref": "#/definitions/dto.InputContractRequest"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "trialUntil": {
+                    "type": "string"
+                },
+                "trialValue": {},
+                "valueType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CreateMemberRequest": {
+            "type": "object",
+            "required": [
+                "email",
+                "role"
+            ],
+            "properties": {
+                "displayName": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CreatePackRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "featureKeys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "inheritsFrom": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "key": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tierKey": {
+                    "type": "string"
+                },
+                "trialUntil": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CreateRuleRequest": {
+            "type": "object",
+            "required": [
+                "expression",
+                "name",
+                "value"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "expression": {
+                    "type": "string"
+                },
+                "expressionMode": {
+                    "description": "Use advanced for manually authored expressions that cannot be represented by the visual editor.",
+                    "type": "string",
+                    "enum": [
+                        "guided",
+                        "advanced"
+                    ]
+                },
+                "externalApiBindings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ExternalAPIBindingRequest"
+                    }
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "priority": {
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 0
+                },
+                "rolloutPercentage": {
+                    "type": "integer"
+                },
+                "sourceBindings": {
+                    "$ref": "#/definitions/dto.SourceBindingsRequest"
+                },
+                "value": {}
+            }
+        },
+        "dto.CreateScheduleRequest": {
+            "type": "object",
+            "required": [
+                "changeType",
+                "payload",
+                "scheduledAt"
+            ],
+            "properties": {
+                "changeType": {
+                    "type": "string",
+                    "enum": [
+                        "toggle",
+                        "update",
+                        "default_value",
+                        "environment"
+                    ]
+                },
+                "payload": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "scheduledAt": {
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "dto.CreateSegmentRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "membershipCacheEnabled": {
+                    "type": "boolean"
+                },
+                "membershipCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "recordCacheEnabled": {
+                    "type": "boolean"
+                },
+                "recordCacheTTLSeconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.CreateTagRequest": {
+            "type": "object",
+            "required": [
+                "color",
+                "name"
+            ],
+            "properties": {
+                "color": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CreateWorkspaceRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.DashboardActivityItem": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "featureKey": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.DashboardErrorSummaryResponse": {
+            "type": "object",
+            "properties": {
+                "byType": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_dashboard.ErrorCount"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.DashboardOperationsMetrics": {
+            "type": "object",
+            "properties": {
+                "cacheAccesses": {
+                    "type": "integer"
+                },
+                "cacheHitRatio": {
+                    "type": "number"
+                },
+                "circuitBreakerCloseEvents": {
+                    "type": "integer"
+                },
+                "circuitBreakerOpenEvents": {
+                    "type": "integer"
+                },
+                "errorsToday": {
+                    "type": "integer"
+                },
+                "evaluationsToday": {
+                    "type": "integer"
+                },
+                "externalLatencySamples": {
+                    "description": "ExternalLatencySamples counts valid values in the retained latency window.",
+                    "type": "integer"
+                },
+                "externalP50Ms": {
+                    "type": "number"
+                },
+                "externalP95Ms": {
+                    "type": "number"
+                },
+                "rateLimitRejectsToday": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.DashboardOperationsResponse": {
+            "type": "object",
+            "properties": {
+                "checkedAt": {
+                    "type": "string"
+                },
+                "metrics": {
+                    "$ref": "#/definitions/dto.DashboardOperationsMetrics"
+                },
+                "overallStatus": {
+                    "type": "string"
+                },
+                "services": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "dto.DashboardStatsResponse": {
+            "type": "object",
+            "properties": {
+                "activeFeatures": {
+                    "type": "integer"
+                },
+                "totalFeatures": {
+                    "type": "integer"
+                },
+                "totalSegmentMembers": {
+                    "type": "integer"
+                },
+                "totalSegments": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.DeactivatePackRequest": {
+            "type": "object",
+            "required": [
+                "targetId",
+                "targetType"
+            ],
+            "properties": {
+                "expectedId": {
+                    "type": "string"
+                },
+                "targetId": {
+                    "type": "string"
+                },
+                "targetType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.DeclareWinnerRequest": {
+            "type": "object",
+            "required": [
+                "variantKey"
+            ],
+            "properties": {
+                "variantKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.DeclareWinnerResponse": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string"
+                },
+                "variantKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ErrorResponse": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "$ref": "#/definitions/apierror.APIError"
+                }
+            }
+        },
+        "dto.ExperimentResponse": {
+            "type": "object",
+            "properties": {
+                "completedAt": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "featureKey": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lookupCacheEnabled": {
+                    "type": "boolean"
+                },
+                "lookupCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.MetricResponse"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.VariantResponse"
+                    }
+                },
+                "winnerKey": {
+                    "type": "string"
+                },
+                "workspaceKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ExpressionSchemaResponse": {
+            "type": "object",
+            "properties": {
+                "fields": {},
+                "functions": {},
+                "notes": {},
+                "operators": {}
+            }
+        },
+        "dto.ExternalAPIBindingRequest": {
+            "type": "object",
+            "required": [
+                "externalApiKey"
+            ],
+            "properties": {
+                "cacheEnabled": {
+                    "type": "boolean"
+                },
+                "cacheTTL": {
+                    "type": "integer"
+                },
+                "externalApiKey": {
+                    "type": "string"
+                },
+                "failMode": {
+                    "type": "string"
+                },
+                "paramMappings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ParamMappingRequest"
+                    }
+                }
+            }
+        },
+        "dto.ExternalAPIBindingResponse": {
+            "type": "object",
+            "properties": {
+                "cacheEnabled": {
+                    "type": "boolean"
+                },
+                "cacheTTL": {
+                    "type": "integer"
+                },
+                "externalApiKey": {
+                    "type": "string"
+                },
+                "failMode": {
+                    "type": "string"
+                },
+                "paramMappings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ParamMappingResponse"
+                    }
+                }
+            }
+        },
+        "dto.ExternalAPIExpressionActionResponse": {
+            "type": "object",
+            "properties": {
+                "appliesTo": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "category": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "priority": {
+                    "type": "integer"
+                },
+                "template": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ExternalAPIExpressionProfileResponse": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ExternalAPIExpressionActionResponse"
+                    }
+                },
+                "keywords": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "symbols": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ExternalAPIExpressionSymbolResponse"
+                    }
+                }
+            }
+        },
+        "dto.ExternalAPIExpressionSymbolResponse": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ExternalAPIResponse": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "expressionVariables": {},
+                "hasSecrets": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "params": {},
+                "request": {},
+                "responseValidation": {},
+                "updatedAt": {
+                    "type": "string"
+                },
+                "updatedBy": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.ExternalAPITestDetailsResponse": {
+            "type": "object",
+            "properties": {
+                "evaluations": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_external.APIEvaluationDetails"
+                },
+                "request": {
+                    "$ref": "#/definitions/dto.ExternalAPITestRequestResponse"
+                },
+                "responseBody": {},
+                "responseHeaders": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "responseText": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ExternalAPITestRequestResponse": {
+            "type": "object",
+            "properties": {
+                "body": {},
+                "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "method": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ExternalAPITestResponse": {
+            "type": "object",
+            "properties": {
+                "attempted": {
+                    "type": "boolean"
+                },
+                "details": {
+                    "$ref": "#/definitions/dto.ExternalAPITestDetailsResponse"
+                },
+                "httpStatus": {
+                    "type": "integer"
+                },
+                "ok": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "dto.FeatureDetailResponse": {
+            "type": "object",
+            "properties": {
+                "accessPolicy": {
+                    "type": "string"
+                },
+                "activeFrom": {
+                    "type": "string"
+                },
+                "activeUntil": {
+                    "type": "string"
+                },
+                "authProfileKey": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "defaultValue": {},
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "environments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "evalCacheEnabled": {
+                    "type": "boolean"
+                },
+                "evalCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "inputContract": {
+                    "$ref": "#/definitions/dto.InputContractResponse"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "packs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.PackRef"
+                    }
+                },
+                "rolloutSalt": {
+                    "type": "string"
+                },
+                "ruleCount": {
+                    "type": "integer"
+                },
+                "rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.RuleResponse"
+                    }
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TagResponse"
+                    }
+                },
+                "tiers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TierRef"
+                    }
+                },
+                "trialUntil": {
+                    "type": "string"
+                },
+                "trialValue": {},
+                "updatedAt": {
+                    "type": "string"
+                },
+                "updatedBy": {
+                    "type": "string"
+                },
+                "valueType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.FeatureExpressionFieldResponse": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "example": {},
+                "group": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.FeatureExpressionSchemaResponse": {
+            "type": "object",
+            "properties": {
+                "advancedMode": {
+                    "type": "boolean"
+                },
+                "derived": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.FeatureExpressionFieldResponse"
+                    }
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.FeatureExpressionFieldResponse"
+                    }
+                },
+                "requestBody": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.FeatureExpressionFieldResponse"
+                    }
+                }
+            }
+        },
+        "dto.FeatureExpressionTestRequest": {
+            "type": "object",
+            "required": [
+                "expression",
+                "scenario"
+            ],
+            "properties": {
+                "expression": {
+                    "type": "string"
+                },
+                "externalApiBindings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ExternalAPIBindingRequest"
+                    }
+                },
+                "scenario": {
+                    "$ref": "#/definitions/dto.FeatureTestScenario"
+                },
+                "sourceBindings": {
+                    "$ref": "#/definitions/dto.SourceBindingsRequest"
+                }
+            }
+        },
+        "dto.FeatureExpressionTestResponse": {
+            "type": "object",
+            "properties": {
+                "derived": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "error": {
+                    "type": "string"
+                },
+                "explanation": {
+                    "type": "string"
+                },
+                "matched": {
+                    "type": "boolean"
+                },
+                "resolvedSources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ResolvedSegmentSourceResponse"
+                    }
+                },
+                "result": {}
+            }
+        },
+        "dto.FeatureSummaryResponse": {
+            "type": "object",
+            "properties": {
+                "accessPolicy": {
+                    "type": "string"
+                },
+                "activeFrom": {
+                    "type": "string"
+                },
+                "activeUntil": {
+                    "type": "string"
+                },
+                "authProfileKey": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "environments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "evalCacheEnabled": {
+                    "type": "boolean"
+                },
+                "evalCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "packCount": {
+                    "type": "integer"
+                },
+                "ruleCount": {
+                    "type": "integer"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TagResponse"
+                    }
+                },
+                "tiers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TierRef"
+                    }
+                },
+                "trialUntil": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "updatedBy": {
+                    "type": "string"
+                },
+                "valueType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.FeatureTestScenario": {
+            "type": "object",
+            "properties": {
+                "authenticated": {
+                    "description": "Authenticated simulates the profile result without validating credentials.",
+                    "type": "boolean"
+                },
+                "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "requestBody": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "dto.FieldChangeResponse": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "newValue": {},
+                "oldValue": {}
+            }
+        },
+        "dto.HealthResponse": {
+            "type": "object",
+            "properties": {
+                "checks": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ImportResultResponse": {
+            "type": "object",
+            "properties": {
+                "datasetVersion": {
+                    "type": "string"
+                },
+                "inserted": {
+                    "type": "integer"
+                },
+                "previewFields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.ImportSegmentDataRequest": {
+            "type": "object",
+            "required": [
+                "mode",
+                "recordKeyPath",
+                "records",
+                "schema",
+                "sourceType"
+            ],
+            "properties": {
+                "expectedUpdatedAt": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "recordKeyPath": {
+                    "type": "string"
+                },
+                "records": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                },
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "sourceType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.InputContractRequest": {
+            "type": "object",
+            "properties": {
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.InputHeaderRequest"
+                    }
+                },
+                "requestBodyExample": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "dto.InputContractResponse": {
+            "type": "object",
+            "properties": {
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.InputHeaderResponse"
+                    }
+                },
+                "requestBodyExample": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "requestBodySchema": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "dto.InputHeaderRequest": {
+            "type": "object",
+            "required": [
+                "headerName"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "expressionKey": {
+                    "type": "string"
+                },
+                "headerName": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.InputHeaderResponse": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "expressionKey": {
+                    "type": "string"
+                },
+                "headerName": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MemberResponse": {
+            "type": "object",
+            "properties": {
+                "addedBy": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "displayName": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MessageResponse": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MetricRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MetricResponse": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MetricsCacheResponse": {
+            "type": "object",
+            "properties": {
+                "hits": {
+                    "type": "integer"
+                },
+                "misses": {
+                    "type": "integer"
+                },
+                "ratio": {
+                    "type": "number"
+                }
+            }
+        },
+        "dto.MetricsExternalResponse": {
+            "type": "object",
+            "properties": {
+                "cbCloseEvents": {
+                    "type": "integer"
+                },
+                "cbOpenEvents": {
+                    "type": "integer"
+                },
+                "p50Ms": {
+                    "type": "number"
+                },
+                "p95Ms": {
+                    "type": "number"
+                }
+            }
+        },
+        "dto.MetricsFeatureEntry": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "featureKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.MetricsOverviewResponse": {
+            "type": "object",
+            "properties": {
+                "today": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "trend": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                }
+            }
+        },
+        "dto.MetricsTenantEntry": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "tenantId": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.OFREPBulkErrorResponse": {
+            "type": "object",
+            "properties": {
+                "errorCode": {
+                    "type": "string"
+                },
+                "errorDetails": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.OFREPBulkRequest": {
+            "type": "object",
+            "required": [
+                "context"
+            ],
+            "properties": {
+                "context": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "dto.OFREPBulkResponse": {
+            "type": "object",
+            "properties": {
+                "flags": {
+                    "type": "array",
+                    "items": {}
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "dto.OFREPErrorResponse": {
+            "type": "object",
+            "properties": {
+                "errorCode": {
+                    "type": "string"
+                },
+                "errorDetails": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "dto.OFREPEvalRequest": {
+            "type": "object",
+            "required": [
+                "context"
+            ],
+            "properties": {
+                "context": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "dto.OFREPEvalResponse": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "value": {},
+                "variant": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ObservabilityComponentResponse": {
+            "type": "object",
+            "properties": {
+                "cacheBackend": {
+                    "type": "string"
+                },
+                "cacheEnabled": {
+                    "type": "boolean"
+                },
+                "cacheStatus": {
+                    "type": "string"
+                },
+                "computedCount": {
+                    "type": "integer"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "disabledCount": {
+                    "type": "integer"
+                },
+                "hitCount": {
+                    "type": "integer"
+                },
+                "missCount": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "notApplicableCount": {
+                    "type": "integer"
+                },
+                "totalDurationMs": {
+                    "type": "integer"
+                },
+                "ttlSeconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.ObservabilityComponentTraceResponse": {
+            "type": "object",
+            "properties": {
+                "cacheBackend": {
+                    "type": "string"
+                },
+                "cacheEnabled": {
+                    "type": "boolean"
+                },
+                "cacheStatus": {
+                    "type": "string"
+                },
+                "durationMs": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "outcome": {
+                    "type": "string"
+                },
+                "ttlSeconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.ObservabilityExternalCallResponse": {
+            "type": "object",
+            "properties": {
+                "apiKey": {
+                    "type": "string"
+                },
+                "computedCount": {
+                    "type": "integer"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "disabledCount": {
+                    "type": "integer"
+                },
+                "hitCount": {
+                    "type": "integer"
+                },
+                "missCount": {
+                    "type": "integer"
+                },
+                "notApplicableCount": {
+                    "type": "integer"
+                },
+                "totalDurationMs": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.ObservabilityExternalCallTraceResponse": {
+            "type": "object",
+            "properties": {
+                "apiKey": {
+                    "type": "string"
+                },
+                "cacheStatus": {
+                    "type": "string"
+                },
+                "durationMs": {
+                    "type": "integer"
+                },
+                "httpStatus": {
+                    "type": "integer"
+                },
+                "passed": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "dto.ObservabilityOverviewResponse": {
+            "type": "object",
+            "properties": {
+                "components": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ObservabilityComponentResponse"
+                    }
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "errorCount": {
+                    "type": "integer"
+                },
+                "featureKey": {
+                    "type": "string"
+                },
+                "totalDurationMs": {
+                    "type": "integer"
+                },
+                "usedRedisCount": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.ObservabilityRuleResponse": {
+            "type": "object",
+            "properties": {
+                "compileCacheHitCount": {
+                    "type": "integer"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "expressionDurationMs": {
+                    "type": "integer"
+                },
+                "externalCalls": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ObservabilityExternalCallResponse"
+                    }
+                },
+                "matchedCount": {
+                    "type": "integer"
+                },
+                "priority": {
+                    "type": "integer"
+                },
+                "ruleId": {
+                    "type": "string"
+                },
+                "totalDurationMs": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.ObservabilityRuleTraceResponse": {
+            "type": "object",
+            "properties": {
+                "compileCacheHit": {
+                    "type": "boolean"
+                },
+                "durationMs": {
+                    "type": "integer"
+                },
+                "expressionDurationMs": {
+                    "type": "integer"
+                },
+                "externalCalls": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ObservabilityExternalCallTraceResponse"
+                    }
+                },
+                "matched": {
+                    "type": "boolean"
+                },
+                "priority": {
+                    "type": "integer"
+                },
+                "ruleId": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ObservabilityTraceResponse": {
+            "type": "object",
+            "properties": {
+                "cacheStatus": {
+                    "type": "string"
+                },
+                "components": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ObservabilityComponentTraceResponse"
+                    }
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "environment": {
+                    "type": "string"
+                },
+                "errorCode": {
+                    "type": "string"
+                },
+                "featureKey": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "requestId": {
+                    "type": "string"
+                },
+                "resultReason": {
+                    "type": "string"
+                },
+                "rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ObservabilityRuleTraceResponse"
+                    }
+                },
+                "totalDurationMs": {
+                    "type": "integer"
+                },
+                "usedRedis": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "dto.PackRef": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.PackResponse": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "featureKeys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "inheritedFeatureKeys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "inheritsFrom": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "key": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "resolvedFeatureCount": {
+                    "type": "integer"
+                },
+                "tier": {
+                    "$ref": "#/definitions/dto.TierRef"
+                },
+                "tierKey": {
+                    "type": "string"
+                },
+                "trialUntil": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "updatedBy": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.PaginationResponse": {
+            "type": "object",
+            "properties": {
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                },
+                "totalPages": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.ParamMappingRequest": {
+            "type": "object",
+            "required": [
+                "mode",
+                "paramName"
+            ],
+            "properties": {
+                "inputPath": {
+                    "type": "string"
+                },
+                "literalValue": {
+                    "type": "string"
+                },
+                "mode": {
+                    "description": "\"input\" or \"literal\"",
+                    "type": "string"
+                },
+                "paramName": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ParamMappingResponse": {
+            "type": "object",
+            "properties": {
+                "inputPath": {
+                    "type": "string"
+                },
+                "literalValue": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "paramName": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.RecordConversionRequest": {
+            "type": "object",
+            "required": [
+                "experimentId",
+                "metricKey",
+                "userId"
+            ],
+            "properties": {
+                "experimentId": {
+                    "type": "string"
+                },
+                "metricKey": {
+                    "type": "string"
+                },
+                "userId": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "number"
+                }
+            }
+        },
+        "dto.ReorderRulesRequest": {
+            "type": "object",
+            "required": [
+                "ruleIds"
+            ],
+            "properties": {
+                "expectedUpdatedAt": {
+                    "description": "ExpectedUpdatedAt is the feature's updatedAt timestamp.",
+                    "type": "string"
+                },
+                "ruleIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.ResolvedSegmentSourceResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "found": {
+                    "type": "boolean"
+                },
+                "lookupPath": {
+                    "type": "string"
+                },
+                "lookupValue": {},
+                "segmentKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.RuleResponse": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "expression": {
+                    "type": "string"
+                },
+                "externalApiBindings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ExternalAPIBindingResponse"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "priority": {
+                    "type": "integer"
+                },
+                "rolloutPercentage": {
+                    "type": "integer"
+                },
+                "sourceBindings": {
+                    "$ref": "#/definitions/dto.SourceBindingsResponse"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "value": {}
+            }
+        },
+        "dto.SecurityPolicyListResponse": {
+            "type": "object",
+            "properties": {
+                "effective": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "inherited": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "managed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.SecurityPolicyResponse": {
+            "type": "object",
+            "properties": {
+                "corsOrigins": {
+                    "$ref": "#/definitions/dto.SecurityPolicyListResponse"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "updatedBy": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SegmentRecordResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "recordKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SegmentResponse": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "lastImportAt": {
+                    "type": "string"
+                },
+                "membershipCacheEnabled": {
+                    "type": "boolean"
+                },
+                "membershipCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "previewFields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "recordCacheEnabled": {
+                    "type": "boolean"
+                },
+                "recordCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "recordCount": {
+                    "type": "integer"
+                },
+                "recordKeyPath": {
+                    "type": "string"
+                },
+                "sourceType": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "updatedBy": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SegmentSchemaResponse": {
+            "type": "object",
+            "properties": {
+                "activeDatasetVersion": {
+                    "type": "string"
+                },
+                "lastImportAt": {
+                    "type": "string"
+                },
+                "previewFields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "recordCount": {
+                    "type": "integer"
+                },
+                "recordKeyPath": {
+                    "type": "string"
+                },
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "segmentKey": {
+                    "type": "string"
+                },
+                "sourceType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SegmentSourceBindingRequest": {
+            "type": "object",
+            "required": [
+                "lookupPath",
+                "segmentKey"
+            ],
+            "properties": {
+                "lookupPath": {
+                    "type": "string"
+                },
+                "segmentKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SegmentSourceBindingResponse": {
+            "type": "object",
+            "properties": {
+                "lookupPath": {
+                    "type": "string"
+                },
+                "segmentKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SourceBindingsRequest": {
+            "type": "object",
+            "properties": {
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.SegmentSourceBindingRequest"
+                    }
+                }
+            }
+        },
+        "dto.SourceBindingsResponse": {
+            "type": "object",
+            "properties": {
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.SegmentSourceBindingResponse"
+                    }
+                }
+            }
+        },
+        "dto.TagDetailResponse": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "createdBy": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TagResponse": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TestAuthProfileRequest": {
+            "type": "object",
+            "required": [
+                "type"
+            ],
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "cacheEnabled": {
+                    "type": "boolean"
+                },
+                "cacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "config": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "secretPayload": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "testRequest": {
+                    "$ref": "#/definitions/dto.TestAuthProfileRequestInput"
+                },
+                "type": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_authprofile.Type"
+                }
+            }
+        },
+        "dto.TestAuthProfileRequestInput": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "query": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.TestExpressionRequest": {
+            "type": "object",
+            "required": [
+                "context",
+                "expression"
+            ],
+            "properties": {
+                "context": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "expression": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TestExpressionResponse": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "matched": {
+                    "type": "boolean"
+                },
+                "result": {}
+            }
+        },
+        "dto.TestExternalAPIRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name",
+                "request",
+                "responseValidation"
+            ],
+            "properties": {
+                "currentKey": {
+                    "type": "string"
+                },
+                "expressionVariables": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ExpressionVariable"
+                    }
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "paramValues": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "params": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.Param"
+                    }
+                },
+                "replaceSecret": {
+                    "type": "boolean"
+                },
+                "request": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.RequestConfig"
+                },
+                "responseValidation": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ResponseValidation"
+                },
+                "secretPayload": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.TierRef": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ToggleFeatureRequest": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "dto.ToggleMessageResponse": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TransferOwnershipRequest": {
+            "type": "object",
+            "required": [
+                "toMemberId"
+            ],
+            "properties": {
+                "toMemberId": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.UpdateAuthProfileRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name",
+                "type"
+            ],
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "cacheEnabled": {
+                    "type": "boolean"
+                },
+                "cacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "config": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "expectedId": {
+                    "type": "string"
+                },
+                "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "replaceSecret": {
+                    "type": "boolean"
+                },
+                "secretPayload": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "type": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_authprofile.Type"
+                }
+            }
+        },
+        "dto.UpdateExperimentRequest": {
+            "type": "object",
+            "required": [
+                "name",
+                "variants"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "expectedUpdatedAt": {
+                    "type": "string"
+                },
+                "lookupCacheEnabled": {
+                    "type": "boolean"
+                },
+                "lookupCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.MetricRequest"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "variants": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                        "$ref": "#/definitions/dto.VariantRequest"
+                    }
+                }
+            }
+        },
+        "dto.UpdateExternalAPIRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "name",
+                "request",
+                "responseValidation"
+            ],
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "expectedId": {
+                    "type": "string"
+                },
+                "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "expressionVariables": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ExpressionVariable"
+                    }
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.Param"
+                    }
+                },
+                "replaceSecret": {
+                    "type": "boolean"
+                },
+                "request": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.RequestConfig"
+                },
+                "responseValidation": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ResponseValidation"
+                },
+                "secretPayload": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.UpdateFeatureRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "accessPolicy": {
+                    "type": "string"
+                },
+                "activeFrom": {
+                    "type": "string"
+                },
+                "activeUntil": {
+                    "type": "string"
+                },
+                "authProfileKey": {
+                    "type": "string"
+                },
+                "defaultValue": {},
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "environments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "evalCacheEnabled": {
+                    "type": "boolean"
+                },
+                "evalCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "expectedUpdatedAt": {
+                    "type": "string"
+                },
+                "inputContract": {
+                    "$ref": "#/definitions/dto.InputContractRequest"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "trialUntil": {
+                    "type": "string"
+                },
+                "trialValue": {},
+                "valueType": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.UpdatePackRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "expectedUpdatedAt": {
+                    "type": "string"
+                },
+                "featureKeys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "inheritsFrom": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tierKey": {
+                    "type": "string"
+                },
+                "trialUntil": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.UpdateRoleRequest": {
+            "type": "object",
+            "required": [
+                "role"
+            ],
+            "properties": {
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.UpdateRuleRequest": {
+            "type": "object",
+            "required": [
+                "expression",
+                "name",
+                "value"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "expectedUpdatedAt": {
+                    "type": "string"
+                },
+                "expression": {
+                    "type": "string"
+                },
+                "expressionMode": {
+                    "description": "Use advanced for manually authored expressions that cannot be represented by the visual editor.",
+                    "type": "string",
+                    "enum": [
+                        "guided",
+                        "advanced"
+                    ]
+                },
+                "externalApiBindings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ExternalAPIBindingRequest"
+                    }
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "priority": {
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 0
+                },
+                "rolloutPercentage": {
+                    "type": "integer"
+                },
+                "sourceBindings": {
+                    "$ref": "#/definitions/dto.SourceBindingsRequest"
+                },
+                "value": {}
+            }
+        },
+        "dto.UpdateSecurityPolicyRequest": {
+            "type": "object",
+            "properties": {
+                "corsOrigins": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "expectedUpdatedAt": {
+                    "description": "Send the last updatedAt, or 0001-01-01T00:00:00Z if the policy has never been saved.",
+                    "type": "string"
+                }
+            }
+        },
+        "dto.UpdateSegmentRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "expectedUpdatedAt": {
+                    "type": "string"
+                },
+                "membershipCacheEnabled": {
+                    "type": "boolean"
+                },
+                "membershipCacheTTLSeconds": {
+                    "type": "integer"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "name": {
+                    "type": "string"
+                },
+                "recordCacheEnabled": {
+                    "type": "boolean"
+                },
+                "recordCacheTTLSeconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.UpdateTagRequest": {
+            "type": "object",
+            "required": [
+                "color",
+                "name"
+            ],
+            "properties": {
+                "color": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.UpdateWorkspaceRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "expectedUpdatedAt": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ValidateExpressionRequest": {
+            "type": "object",
+            "required": [
+                "expression"
+            ],
+            "properties": {
+                "expression": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ValidateExpressionResponse": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "valid": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "dto.ValidateExternalAPIExpressionRequest": {
+            "type": "object",
+            "properties": {
+                "expression": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.VariantRequest": {
+            "type": "object",
+            "required": [
+                "key",
+                "value"
+            ],
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "value": {},
+                "weight": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.VariantResponse": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "value": {},
+                "weight": {
+                    "type": "integer"
+                }
+            }
+        },
+        "external.APIExpressionValidationDetails": {
+            "type": "object",
+            "properties": {
+                "applied": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "expression": {
+                    "type": "string"
+                },
+                "passed": {
+                    "type": "boolean"
+                },
+                "resolvedExpression": {
+                    "type": "string"
+                }
+            }
+        },
+        "external.APIFinalEvaluation": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ValidationMode"
+                },
+                "passed": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "external.APIHTTPValidationDetails": {
+            "type": "object",
+            "properties": {
+                "actualStatus": {
+                    "type": "integer"
+                },
+                "applied": {
+                    "type": "boolean"
+                },
+                "expectedCodes": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "mode": {
+                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.HTTPValidationMode"
+                },
+                "passed": {
+                    "type": "boolean"
+                }
+            }
+        },
         "github_com_rendis_feature-evaluator_internal_domain_apikey.APIKey": {
             "type": "object",
             "properties": {
@@ -5249,6 +9648,17 @@ const docTemplate = `{
                 "TypeCustom"
             ]
         },
+        "github_com_rendis_feature-evaluator_internal_domain_dashboard.ErrorCount": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_rendis_feature-evaluator_internal_domain_evaluation.AllRequest": {
             "type": "object",
             "properties": {
@@ -5292,9 +9702,13 @@ const docTemplate = `{
         },
         "github_com_rendis_feature-evaluator_internal_domain_evaluation.BulkRequest": {
             "type": "object",
+            "required": [
+                "features"
+            ],
             "properties": {
                 "features": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_evaluation.Request"
                     }
@@ -5376,6 +9790,9 @@ const docTemplate = `{
         },
         "github_com_rendis_feature-evaluator_internal_domain_evaluation.Request": {
             "type": "object",
+            "required": [
+                "featureKey"
+            ],
             "properties": {
                 "context": {
                     "type": "object",
@@ -5751,6 +10168,26 @@ const docTemplate = `{
                 "StatusCancelled"
             ]
         },
+        "github_com_rendis_feature-evaluator_internal_domain_tier.Def": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string"
+                },
+                "color": {
+                    "type": "string"
+                },
+                "icon": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_rendis_feature-evaluator_internal_domain_workspace.Workspace": {
             "type": "object",
             "properties": {
@@ -5760,6 +10197,9 @@ const docTemplate = `{
                 "archivedBy": {
                     "type": "string"
                 },
+                "bootstrapAvailable": {
+                    "type": "boolean"
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -5773,6 +10213,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "key": {
+                    "type": "string"
+                },
+                "membershipRole": {
                     "type": "string"
                 },
                 "metadata": {
@@ -5787,651 +10230,91 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.APIKeyCreatedResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_ActivationResponse": {
             "type": "object",
             "properties": {
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "expiresAt": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "permissions": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "$ref": "#/definitions/dto.ActivationResponse"
                     }
-                },
-                "prefix": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.ActivatePackRequest": {
-            "type": "object",
-            "required": [
-                "targetId",
-                "targetType"
-            ],
-            "properties": {
-                "expiresAt": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "targetId": {
-                    "type": "string"
-                },
-                "targetType": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ActivationResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_AuthProfileResponse": {
             "type": "object",
             "properties": {
-                "activatedAt": {
-                    "type": "string"
-                },
-                "activatedBy": {
-                    "type": "string"
-                },
-                "expiresAt": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "packKey": {
-                    "type": "string"
-                },
-                "targetId": {
-                    "type": "string"
-                },
-                "targetType": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.AuditErrorResponse": {
-            "type": "object",
-            "properties": {
-                "campusId": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "errorType": {
-                    "type": "string"
-                },
-                "featureKey": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "message": {
-                    "type": "string"
-                },
-                "programId": {
-                    "type": "string"
-                },
-                "requestId": {
-                    "type": "string"
-                },
-                "ruleId": {
-                    "type": "string"
-                },
-                "tenantId": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.AuthProfileResponse": {
-            "type": "object",
-            "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "cacheEnabled": {
-                    "type": "boolean"
-                },
-                "cacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "config": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "hasSecret": {
-                    "type": "boolean"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                },
-                "updatedBy": {
-                    "type": "string"
-                },
-                "version": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.AuthProfileTestResponse": {
-            "type": "object",
-            "properties": {
-                "attempted": {
-                    "type": "boolean"
-                },
-                "cached": {
-                    "type": "boolean"
-                },
-                "details": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "httpStatus": {
-                    "type": "integer"
-                },
-                "ok": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ChangeEntryResponse": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string"
-                },
-                "actor": {
-                    "type": "string"
-                },
-                "actorType": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "entityKey": {
-                    "type": "string"
-                },
-                "entityType": {
-                    "type": "string"
-                },
-                "fieldChanges": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FieldChangeResponse"
+                        "$ref": "#/definitions/dto.AuthProfileResponse"
                     }
-                },
-                "id": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "parentKey": {
-                    "type": "string"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.CreateAuthProfileRequest": {
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_ExperimentResponse": {
             "type": "object",
-            "required": [
-                "key",
-                "name",
-                "type"
-            ],
             "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "cacheEnabled": {
-                    "type": "boolean"
-                },
-                "cacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "config": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "secretPayload": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "type": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_authprofile.Type"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.CreateExperimentRequest": {
-            "type": "object",
-            "required": [
-                "featureKey",
-                "name",
-                "variants"
-            ],
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "featureKey": {
-                    "type": "string"
-                },
-                "lookupCacheEnabled": {
-                    "type": "boolean"
-                },
-                "lookupCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "metrics": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MetricRequest"
-                    }
-                },
-                "name": {
-                    "type": "string"
-                },
-                "variants": {
-                    "type": "array",
-                    "minItems": 2,
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.VariantRequest"
+                        "$ref": "#/definitions/dto.ExperimentResponse"
                     }
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.CreateExternalAPIRequest": {
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_ExternalAPIResponse": {
             "type": "object",
-            "required": [
-                "key",
-                "name",
-                "request",
-                "responseValidation"
-            ],
             "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "expressionVariables": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ExpressionVariable"
+                        "$ref": "#/definitions/dto.ExternalAPIResponse"
                     }
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "params": {
+                }
+            }
+        },
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_MemberResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.Param"
-                    }
-                },
-                "request": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.RequestConfig"
-                },
-                "responseValidation": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ResponseValidation"
-                },
-                "secretPayload": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
+                        "$ref": "#/definitions/dto.MemberResponse"
                     }
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.CreateFeatureRequest": {
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_ObservabilityRuleResponse": {
             "type": "object",
-            "required": [
-                "defaultValue",
-                "key",
-                "name",
-                "valueType"
-            ],
             "properties": {
-                "accessPolicy": {
-                    "type": "string"
-                },
-                "activeFrom": {
-                    "type": "string"
-                },
-                "activeUntil": {
-                    "type": "string"
-                },
-                "authProfileKey": {
-                    "type": "string"
-                },
-                "defaultValue": {},
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "environments": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "$ref": "#/definitions/dto.ObservabilityRuleResponse"
                     }
-                },
-                "evalCacheEnabled": {
-                    "type": "boolean"
-                },
-                "evalCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "inputContract": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.InputContractRequest"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "tags": {
+                }
+            }
+        },
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_RuleResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "$ref": "#/definitions/dto.RuleResponse"
                     }
-                },
-                "trialUntil": {
-                    "type": "string"
-                },
-                "trialValue": {},
-                "valueType": {
-                    "type": "string"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.CreateMemberRequest": {
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_dto_TagDetailResponse": {
             "type": "object",
-            "required": [
-                "email",
-                "role"
-            ],
             "properties": {
-                "displayName": {
-                    "type": "string"
-                },
-                "email": {
-                    "type": "string"
-                },
-                "role": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.CreatePackRequest": {
-            "type": "object",
-            "required": [
-                "key",
-                "name"
-            ],
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "featureKeys": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "$ref": "#/definitions/dto.TagDetailResponse"
                     }
-                },
-                "inheritsFrom": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "key": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "tierKey": {
-                    "type": "string"
-                },
-                "trialUntil": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.CreateRuleRequest": {
-            "type": "object",
-            "required": [
-                "expression",
-                "name",
-                "value"
-            ],
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "expression": {
-                    "type": "string"
-                },
-                "externalApiBindings": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIBindingRequest"
-                    }
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "priority": {
-                    "type": "integer"
-                },
-                "rolloutPercentage": {
-                    "type": "integer"
-                },
-                "sourceBindings": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SourceBindingsRequest"
-                },
-                "value": {}
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.CreateScheduleRequest": {
-            "type": "object",
-            "required": [
-                "changeType",
-                "payload",
-                "scheduledAt"
-            ],
-            "properties": {
-                "changeType": {
-                    "type": "string"
-                },
-                "payload": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "scheduledAt": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.CreateSegmentRequest": {
-            "type": "object",
-            "required": [
-                "key",
-                "name"
-            ],
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "membershipCacheEnabled": {
-                    "type": "boolean"
-                },
-                "membershipCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "recordCacheEnabled": {
-                    "type": "boolean"
-                },
-                "recordCacheTTLSeconds": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DashboardActivityItem": {
-            "type": "object",
-            "properties": {
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "featureKey": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DashboardErrorSummaryResponse": {
-            "type": "object",
-            "properties": {
-                "byType": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "integer"
-                    }
-                },
-                "total": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DashboardOperationsResponse": {
-            "type": "object",
-            "properties": {
-                "checkedAt": {
-                    "type": "string"
-                },
-                "metrics": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "overallStatus": {
-                    "type": "string"
-                },
-                "services": {
-                    "type": "object",
-                    "additionalProperties": {}
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DashboardStatsResponse": {
-            "type": "object",
-            "properties": {
-                "activeFeatures": {
-                    "type": "integer"
-                },
-                "totalFeatures": {
-                    "type": "integer"
-                },
-                "totalSegmentMembers": {
-                    "type": "integer"
-                },
-                "totalSegments": {
-                    "type": "integer"
                 }
             }
         },
@@ -6457,2439 +10340,126 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_domain_workspace_Workspace": {
+        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_domain_tier_Def": {
             "type": "object",
             "properties": {
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_workspace.Workspace"
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_tier.Def"
                     }
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ActivationResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_ActivationResponse": {
             "type": "object",
             "properties": {
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ActivationResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_AuthProfileResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.AuthProfileResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ExperimentResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExperimentResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ExternalAPIResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_MemberResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MemberResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_ObservabilityRuleResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityRuleResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_PackResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PackResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_RuleResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.RuleResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DataResponse-array_github_com_rendis_feature-evaluator_internal_dto_TagDetailResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TagDetailResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DeactivatePackRequest": {
-            "type": "object",
-            "required": [
-                "targetId",
-                "targetType"
-            ],
-            "properties": {
-                "targetId": {
-                    "type": "string"
-                },
-                "targetType": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DeclareWinnerRequest": {
-            "type": "object",
-            "required": [
-                "variantKey"
-            ],
-            "properties": {
-                "variantKey": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.DeclareWinnerResponse": {
-            "type": "object",
-            "properties": {
-                "message": {
-                    "type": "string"
-                },
-                "variantKey": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ErrorResponse": {
-            "type": "object",
-            "properties": {
-                "error": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_pkg_apierror.APIError"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExperimentResponse": {
-            "type": "object",
-            "properties": {
-                "completedAt": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "featureKey": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "lookupCacheEnabled": {
-                    "type": "boolean"
-                },
-                "lookupCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "metrics": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MetricResponse"
-                    }
-                },
-                "name": {
-                    "type": "string"
-                },
-                "startedAt": {
-                    "type": "string"
-                },
-                "status": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                },
-                "variants": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.VariantResponse"
-                    }
-                },
-                "winnerKey": {
-                    "type": "string"
-                },
-                "workspaceKey": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExpressionSchemaResponse": {
-            "type": "object",
-            "properties": {
-                "fields": {},
-                "functions": {},
-                "notes": {},
-                "operators": {}
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPIBindingRequest": {
-            "type": "object",
-            "required": [
-                "externalApiKey"
-            ],
-            "properties": {
-                "cacheEnabled": {
-                    "type": "boolean"
-                },
-                "cacheTTL": {
-                    "type": "integer"
-                },
-                "externalApiKey": {
-                    "type": "string"
-                },
-                "failMode": {
-                    "type": "string"
-                },
-                "paramMappings": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ParamMappingRequest"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPIBindingResponse": {
-            "type": "object",
-            "properties": {
-                "cacheEnabled": {
-                    "type": "boolean"
-                },
-                "cacheTTL": {
-                    "type": "integer"
-                },
-                "externalApiKey": {
-                    "type": "string"
-                },
-                "failMode": {
-                    "type": "string"
-                },
-                "paramMappings": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ParamMappingResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPIExpressionActionResponse": {
-            "type": "object",
-            "properties": {
-                "appliesTo": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "category": {
-                    "type": "string"
-                },
-                "detail": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "priority": {
-                    "type": "integer"
-                },
-                "template": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPIExpressionProfileResponse": {
-            "type": "object",
-            "properties": {
-                "actions": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIExpressionActionResponse"
-                    }
-                },
-                "keywords": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "symbols": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIExpressionSymbolResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPIExpressionSymbolResponse": {
-            "type": "object",
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "path": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPIResponse": {
-            "type": "object",
-            "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "expressionVariables": {},
-                "hasSecrets": {
-                    "type": "boolean"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "params": {},
-                "request": {},
-                "responseValidation": {},
-                "updatedAt": {
-                    "type": "string"
-                },
-                "updatedBy": {
-                    "type": "string"
-                },
-                "version": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPITestDetailsResponse": {
-            "type": "object",
-            "properties": {
-                "evaluations": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_external.APIEvaluationDetails"
-                },
-                "request": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPITestRequestResponse"
-                },
-                "responseBody": {},
-                "responseHeaders": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "responseText": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPITestRequestResponse": {
-            "type": "object",
-            "properties": {
-                "body": {},
-                "headers": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "method": {
-                    "type": "string"
-                },
-                "url": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ExternalAPITestResponse": {
-            "type": "object",
-            "properties": {
-                "attempted": {
-                    "type": "boolean"
-                },
-                "details": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPITestDetailsResponse"
-                },
-                "httpStatus": {
-                    "type": "integer"
-                },
-                "ok": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.FeatureDetailResponse": {
-            "type": "object",
-            "properties": {
-                "accessPolicy": {
-                    "type": "string"
-                },
-                "activeFrom": {
-                    "type": "string"
-                },
-                "activeUntil": {
-                    "type": "string"
-                },
-                "authProfileKey": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "defaultValue": {},
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "environments": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "evalCacheEnabled": {
-                    "type": "boolean"
-                },
-                "evalCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "inputContract": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.InputContractResponse"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "packs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PackRef"
-                    }
-                },
-                "rolloutSalt": {
-                    "type": "string"
-                },
-                "ruleCount": {
-                    "type": "integer"
-                },
-                "rules": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.RuleResponse"
-                    }
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TagResponse"
-                    }
-                },
-                "tiers": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TierRef"
-                    }
-                },
-                "trialUntil": {
-                    "type": "string"
-                },
-                "trialValue": {},
-                "updatedAt": {
-                    "type": "string"
-                },
-                "updatedBy": {
-                    "type": "string"
-                },
-                "valueType": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionFieldResponse": {
-            "type": "object",
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "example": {},
-                "group": {
-                    "type": "string"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "path": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionSchemaResponse": {
-            "type": "object",
-            "properties": {
-                "advancedMode": {
-                    "type": "boolean"
-                },
-                "derived": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionFieldResponse"
-                    }
-                },
-                "headers": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionFieldResponse"
-                    }
-                },
-                "requestBody": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionFieldResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionTestRequest": {
-            "type": "object",
-            "required": [
-                "expression",
-                "scenario"
-            ],
-            "properties": {
-                "expression": {
-                    "type": "string"
-                },
-                "externalApiBindings": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIBindingRequest"
-                    }
-                },
-                "scenario": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureTestScenario"
-                },
-                "sourceBindings": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SourceBindingsRequest"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.FeatureExpressionTestResponse": {
-            "type": "object",
-            "properties": {
-                "derived": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "error": {
-                    "type": "string"
-                },
-                "explanation": {
-                    "type": "string"
-                },
-                "matched": {
-                    "type": "boolean"
-                },
-                "resolvedSources": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ResolvedSegmentSourceResponse"
-                    }
-                },
-                "result": {}
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.FeatureSummaryResponse": {
-            "type": "object",
-            "properties": {
-                "accessPolicy": {
-                    "type": "string"
-                },
-                "authProfileKey": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "environments": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "evalCacheEnabled": {
-                    "type": "boolean"
-                },
-                "evalCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "packCount": {
-                    "type": "integer"
-                },
-                "ruleCount": {
-                    "type": "integer"
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TagResponse"
-                    }
-                },
-                "tiers": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TierRef"
-                    }
-                },
-                "trialUntil": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                },
-                "updatedBy": {
-                    "type": "string"
-                },
-                "valueType": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.FeatureTestScenario": {
-            "type": "object",
-            "properties": {
-                "headers": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "requestBody": {
-                    "type": "object",
-                    "additionalProperties": {}
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.FieldChangeResponse": {
-            "type": "object",
-            "properties": {
-                "field": {
-                    "type": "string"
-                },
-                "newValue": {},
-                "oldValue": {}
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.HealthResponse": {
-            "type": "object",
-            "properties": {
-                "checks": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "status": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ImportResultResponse": {
-            "type": "object",
-            "properties": {
-                "datasetVersion": {
-                    "type": "string"
-                },
-                "inserted": {
-                    "type": "integer"
-                },
-                "previewFields": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ImportSegmentDataRequest": {
-            "type": "object",
-            "required": [
-                "mode",
-                "recordKeyPath",
-                "records",
-                "schema",
-                "sourceType"
-            ],
-            "properties": {
-                "mode": {
-                    "type": "string"
-                },
-                "recordKeyPath": {
-                    "type": "string"
-                },
-                "records": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {}
-                    }
-                },
-                "schema": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "sourceType": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.InputContractRequest": {
-            "type": "object",
-            "properties": {
-                "headers": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.InputHeaderRequest"
-                    }
-                },
-                "requestBodyExample": {
-                    "type": "object",
-                    "additionalProperties": {}
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.InputContractResponse": {
-            "type": "object",
-            "properties": {
-                "headers": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.InputHeaderResponse"
-                    }
-                },
-                "requestBodyExample": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "requestBodySchema": {
-                    "type": "object",
-                    "additionalProperties": {}
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.InputHeaderRequest": {
-            "type": "object",
-            "required": [
-                "headerName"
-            ],
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "expressionKey": {
-                    "type": "string"
-                },
-                "headerName": {
-                    "type": "string"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "required": {
-                    "type": "boolean"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.InputHeaderResponse": {
-            "type": "object",
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "expressionKey": {
-                    "type": "string"
-                },
-                "headerName": {
-                    "type": "string"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "required": {
-                    "type": "boolean"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_AuditErrorResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.AuditErrorResponse"
+                        "$ref": "#/definitions/dto.ActivationResponse"
                     }
                 },
                 "pagination": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PaginationResponse"
+                    "$ref": "#/definitions/dto.PaginationResponse"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_ChangeEntryResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_AuditErrorResponse": {
             "type": "object",
             "properties": {
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ChangeEntryResponse"
+                        "$ref": "#/definitions/dto.AuditErrorResponse"
                     }
                 },
                 "pagination": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PaginationResponse"
+                    "$ref": "#/definitions/dto.PaginationResponse"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_FeatureSummaryResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_ChangeEntryResponse": {
             "type": "object",
             "properties": {
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.FeatureSummaryResponse"
+                        "$ref": "#/definitions/dto.ChangeEntryResponse"
                     }
                 },
                 "pagination": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PaginationResponse"
+                    "$ref": "#/definitions/dto.PaginationResponse"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_ObservabilityTraceResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_FeatureSummaryResponse": {
             "type": "object",
             "properties": {
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityTraceResponse"
+                        "$ref": "#/definitions/dto.FeatureSummaryResponse"
                     }
                 },
                 "pagination": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PaginationResponse"
+                    "$ref": "#/definitions/dto.PaginationResponse"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_SegmentRecordResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_ObservabilityTraceResponse": {
             "type": "object",
             "properties": {
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SegmentRecordResponse"
+                        "$ref": "#/definitions/dto.ObservabilityTraceResponse"
                     }
                 },
                 "pagination": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PaginationResponse"
+                    "$ref": "#/definitions/dto.PaginationResponse"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-github_com_rendis_feature-evaluator_internal_dto_SegmentResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_PackResponse": {
             "type": "object",
             "properties": {
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SegmentResponse"
+                        "$ref": "#/definitions/dto.PackResponse"
                     }
                 },
                 "pagination": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.PaginationResponse"
+                    "$ref": "#/definitions/dto.PaginationResponse"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.MemberResponse": {
-            "type": "object",
-            "properties": {
-                "addedBy": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "displayName": {
-                    "type": "string"
-                },
-                "email": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "role": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.MessageResponse": {
-            "type": "object",
-            "properties": {
-                "message": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.MetricRequest": {
-            "type": "object",
-            "required": [
-                "key",
-                "name"
-            ],
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.MetricResponse": {
-            "type": "object",
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.MetricsCacheResponse": {
-            "type": "object",
-            "properties": {
-                "hits": {
-                    "type": "integer"
-                },
-                "misses": {
-                    "type": "integer"
-                },
-                "ratio": {
-                    "type": "number"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.MetricsExternalResponse": {
-            "type": "object",
-            "properties": {
-                "cbCloseEvents": {
-                    "type": "integer"
-                },
-                "cbOpenEvents": {
-                    "type": "integer"
-                },
-                "p50Ms": {
-                    "type": "number"
-                },
-                "p95Ms": {
-                    "type": "number"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.MetricsFeatureEntry": {
-            "type": "object",
-            "properties": {
-                "count": {
-                    "type": "integer"
-                },
-                "featureKey": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.MetricsOverviewResponse": {
-            "type": "object",
-            "properties": {
-                "today": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "trend": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {}
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.MetricsTenantEntry": {
-            "type": "object",
-            "properties": {
-                "count": {
-                    "type": "integer"
-                },
-                "tenantId": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.OFREPBulkErrorResponse": {
-            "type": "object",
-            "properties": {
-                "errorCode": {
-                    "type": "string"
-                },
-                "errorDetails": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.OFREPBulkRequest": {
-            "type": "object",
-            "properties": {
-                "context": {
-                    "type": "object",
-                    "additionalProperties": {}
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.OFREPBulkResponse": {
-            "type": "object",
-            "properties": {
-                "flags": {
-                    "type": "array",
-                    "items": {}
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.OFREPErrorResponse": {
-            "type": "object",
-            "properties": {
-                "errorCode": {
-                    "type": "string"
-                },
-                "errorDetails": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.OFREPEvalRequest": {
-            "type": "object",
-            "properties": {
-                "context": {
-                    "type": "object",
-                    "additionalProperties": {}
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.OFREPEvalResponse": {
-            "type": "object",
-            "properties": {
-                "key": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "reason": {
-                    "type": "string"
-                },
-                "value": {},
-                "variant": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ObservabilityComponentResponse": {
-            "type": "object",
-            "properties": {
-                "cacheBackend": {
-                    "type": "string"
-                },
-                "cacheEnabled": {
-                    "type": "boolean"
-                },
-                "cacheStatus": {
-                    "type": "string"
-                },
-                "computedCount": {
-                    "type": "integer"
-                },
-                "count": {
-                    "type": "integer"
-                },
-                "disabledCount": {
-                    "type": "integer"
-                },
-                "hitCount": {
-                    "type": "integer"
-                },
-                "missCount": {
-                    "type": "integer"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "notApplicableCount": {
-                    "type": "integer"
-                },
-                "totalDurationMs": {
-                    "type": "integer"
-                },
-                "ttlSeconds": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ObservabilityComponentTraceResponse": {
-            "type": "object",
-            "properties": {
-                "cacheBackend": {
-                    "type": "string"
-                },
-                "cacheEnabled": {
-                    "type": "boolean"
-                },
-                "cacheStatus": {
-                    "type": "string"
-                },
-                "durationMs": {
-                    "type": "integer"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "outcome": {
-                    "type": "string"
-                },
-                "ttlSeconds": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ObservabilityExternalCallResponse": {
-            "type": "object",
-            "properties": {
-                "apiKey": {
-                    "type": "string"
-                },
-                "computedCount": {
-                    "type": "integer"
-                },
-                "count": {
-                    "type": "integer"
-                },
-                "disabledCount": {
-                    "type": "integer"
-                },
-                "hitCount": {
-                    "type": "integer"
-                },
-                "missCount": {
-                    "type": "integer"
-                },
-                "notApplicableCount": {
-                    "type": "integer"
-                },
-                "totalDurationMs": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ObservabilityExternalCallTraceResponse": {
-            "type": "object",
-            "properties": {
-                "apiKey": {
-                    "type": "string"
-                },
-                "cacheStatus": {
-                    "type": "string"
-                },
-                "durationMs": {
-                    "type": "integer"
-                },
-                "httpStatus": {
-                    "type": "integer"
-                },
-                "passed": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ObservabilityOverviewResponse": {
-            "type": "object",
-            "properties": {
-                "components": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityComponentResponse"
-                    }
-                },
-                "count": {
-                    "type": "integer"
-                },
-                "errorCount": {
-                    "type": "integer"
-                },
-                "featureKey": {
-                    "type": "string"
-                },
-                "totalDurationMs": {
-                    "type": "integer"
-                },
-                "usedRedisCount": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ObservabilityRuleResponse": {
-            "type": "object",
-            "properties": {
-                "compileCacheHitCount": {
-                    "type": "integer"
-                },
-                "count": {
-                    "type": "integer"
-                },
-                "expressionDurationMs": {
-                    "type": "integer"
-                },
-                "externalCalls": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityExternalCallResponse"
-                    }
-                },
-                "matchedCount": {
-                    "type": "integer"
-                },
-                "priority": {
-                    "type": "integer"
-                },
-                "ruleId": {
-                    "type": "string"
-                },
-                "totalDurationMs": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ObservabilityRuleTraceResponse": {
-            "type": "object",
-            "properties": {
-                "compileCacheHit": {
-                    "type": "boolean"
-                },
-                "durationMs": {
-                    "type": "integer"
-                },
-                "expressionDurationMs": {
-                    "type": "integer"
-                },
-                "externalCalls": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityExternalCallTraceResponse"
-                    }
-                },
-                "matched": {
-                    "type": "boolean"
-                },
-                "priority": {
-                    "type": "integer"
-                },
-                "ruleId": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ObservabilityTraceResponse": {
-            "type": "object",
-            "properties": {
-                "cacheStatus": {
-                    "type": "string"
-                },
-                "components": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityComponentTraceResponse"
-                    }
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "environment": {
-                    "type": "string"
-                },
-                "errorCode": {
-                    "type": "string"
-                },
-                "featureKey": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "requestId": {
-                    "type": "string"
-                },
-                "resultReason": {
-                    "type": "string"
-                },
-                "rules": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ObservabilityRuleTraceResponse"
-                    }
-                },
-                "totalDurationMs": {
-                    "type": "integer"
-                },
-                "usedRedis": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.PackRef": {
-            "type": "object",
-            "properties": {
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.PackResponse": {
-            "type": "object",
-            "properties": {
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "featureKeys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "id": {
-                    "type": "string"
-                },
-                "inheritsFrom": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "key": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "resolvedFeatureCount": {
-                    "type": "integer"
-                },
-                "tier": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TierRef"
-                },
-                "tierKey": {
-                    "type": "string"
-                },
-                "trialUntil": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                },
-                "updatedBy": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.PaginationResponse": {
-            "type": "object",
-            "properties": {
-                "page": {
-                    "type": "integer"
-                },
-                "pageSize": {
-                    "type": "integer"
-                },
-                "total": {
-                    "type": "integer"
-                },
-                "totalPages": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ParamMappingRequest": {
-            "type": "object",
-            "required": [
-                "mode",
-                "paramName"
-            ],
-            "properties": {
-                "inputPath": {
-                    "type": "string"
-                },
-                "literalValue": {
-                    "type": "string"
-                },
-                "mode": {
-                    "description": "\"input\" or \"literal\"",
-                    "type": "string"
-                },
-                "paramName": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ParamMappingResponse": {
-            "type": "object",
-            "properties": {
-                "inputPath": {
-                    "type": "string"
-                },
-                "literalValue": {
-                    "type": "string"
-                },
-                "mode": {
-                    "type": "string"
-                },
-                "paramName": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.RecordConversionRequest": {
-            "type": "object",
-            "required": [
-                "experimentId",
-                "metricKey",
-                "userId"
-            ],
-            "properties": {
-                "experimentId": {
-                    "type": "string"
-                },
-                "metricKey": {
-                    "type": "string"
-                },
-                "userId": {
-                    "type": "string"
-                },
-                "value": {
-                    "type": "number"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ReorderRulesRequest": {
-            "type": "object",
-            "required": [
-                "ruleIds"
-            ],
-            "properties": {
-                "ruleIds": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ResolvedSegmentSourceResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_SegmentRecordResponse": {
             "type": "object",
             "properties": {
                 "data": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "found": {
-                    "type": "boolean"
-                },
-                "lookupPath": {
-                    "type": "string"
-                },
-                "lookupValue": {},
-                "segmentKey": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.RuleResponse": {
-            "type": "object",
-            "properties": {
-                "createdAt": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "expression": {
-                    "type": "string"
-                },
-                "externalApiBindings": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIBindingResponse"
+                        "$ref": "#/definitions/dto.SegmentRecordResponse"
                     }
                 },
-                "id": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "priority": {
-                    "type": "integer"
-                },
-                "rolloutPercentage": {
-                    "type": "integer"
-                },
-                "sourceBindings": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SourceBindingsResponse"
-                },
-                "updatedAt": {
-                    "type": "string"
-                },
-                "value": {}
+                "pagination": {
+                    "$ref": "#/definitions/dto.PaginationResponse"
+                }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_dto.SecurityPolicyListResponse": {
+        "github_com_rendis_feature-evaluator_internal_dto.ListResponse-dto_SegmentResponse": {
             "type": "object",
             "properties": {
-                "effective": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "$ref": "#/definitions/dto.SegmentResponse"
                     }
                 },
-                "inherited": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "managed": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.SecurityPolicyResponse": {
-            "type": "object",
-            "properties": {
-                "corsOrigins": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SecurityPolicyListResponse"
-                },
-                "updatedAt": {
-                    "type": "string"
-                },
-                "updatedBy": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.SegmentRecordResponse": {
-            "type": "object",
-            "properties": {
-                "attributes": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "recordKey": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.SegmentResponse": {
-            "type": "object",
-            "properties": {
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "lastImportAt": {
-                    "type": "string"
-                },
-                "membershipCacheEnabled": {
-                    "type": "boolean"
-                },
-                "membershipCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "previewFields": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "recordCacheEnabled": {
-                    "type": "boolean"
-                },
-                "recordCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "recordCount": {
-                    "type": "integer"
-                },
-                "recordKeyPath": {
-                    "type": "string"
-                },
-                "sourceType": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                },
-                "updatedBy": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.SegmentSchemaResponse": {
-            "type": "object",
-            "properties": {
-                "activeDatasetVersion": {
-                    "type": "string"
-                },
-                "lastImportAt": {
-                    "type": "string"
-                },
-                "previewFields": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "recordCount": {
-                    "type": "integer"
-                },
-                "recordKeyPath": {
-                    "type": "string"
-                },
-                "schema": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "segmentKey": {
-                    "type": "string"
-                },
-                "sourceType": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.SegmentSourceBindingRequest": {
-            "type": "object",
-            "required": [
-                "lookupPath",
-                "segmentKey"
-            ],
-            "properties": {
-                "lookupPath": {
-                    "type": "string"
-                },
-                "segmentKey": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.SegmentSourceBindingResponse": {
-            "type": "object",
-            "properties": {
-                "lookupPath": {
-                    "type": "string"
-                },
-                "segmentKey": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.SourceBindingsRequest": {
-            "type": "object",
-            "properties": {
-                "segments": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SegmentSourceBindingRequest"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.SourceBindingsResponse": {
-            "type": "object",
-            "properties": {
-                "segments": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SegmentSourceBindingResponse"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TagDetailResponse": {
-            "type": "object",
-            "properties": {
-                "color": {
-                    "type": "string"
-                },
-                "createdAt": {
-                    "type": "string"
-                },
-                "createdBy": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "updatedAt": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TagResponse": {
-            "type": "object",
-            "properties": {
-                "color": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TestAuthProfileRequest": {
-            "type": "object",
-            "required": [
-                "type"
-            ],
-            "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "cacheEnabled": {
-                    "type": "boolean"
-                },
-                "cacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "config": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "secretPayload": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "testRequest": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.TestAuthProfileRequestInput"
-                },
-                "type": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_authprofile.Type"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TestAuthProfileRequestInput": {
-            "type": "object",
-            "properties": {
-                "body": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "headers": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "query": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TestExpressionRequest": {
-            "type": "object",
-            "required": [
-                "context",
-                "expression"
-            ],
-            "properties": {
-                "context": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "expression": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TestExpressionResponse": {
-            "type": "object",
-            "properties": {
-                "error": {
-                    "type": "string"
-                },
-                "matched": {
-                    "type": "boolean"
-                },
-                "result": {}
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TestExternalAPIRequest": {
-            "type": "object",
-            "required": [
-                "key",
-                "name",
-                "request",
-                "responseValidation"
-            ],
-            "properties": {
-                "currentKey": {
-                    "type": "string"
-                },
-                "expressionVariables": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ExpressionVariable"
-                    }
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "paramValues": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "params": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.Param"
-                    }
-                },
-                "replaceSecret": {
-                    "type": "boolean"
-                },
-                "request": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.RequestConfig"
-                },
-                "responseValidation": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ResponseValidation"
-                },
-                "secretPayload": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TierRef": {
-            "type": "object",
-            "properties": {
-                "color": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ToggleFeatureRequest": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ToggleMessageResponse": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "message": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.TransferOwnershipRequest": {
-            "type": "object",
-            "required": [
-                "toMemberId"
-            ],
-            "properties": {
-                "toMemberId": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdateAuthProfileRequest": {
-            "type": "object",
-            "required": [
-                "key",
-                "name",
-                "type"
-            ],
-            "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "cacheEnabled": {
-                    "type": "boolean"
-                },
-                "cacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "config": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "replaceSecret": {
-                    "type": "boolean"
-                },
-                "secretPayload": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "type": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_authprofile.Type"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdateExperimentRequest": {
-            "type": "object",
-            "required": [
-                "name",
-                "variants"
-            ],
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "lookupCacheEnabled": {
-                    "type": "boolean"
-                },
-                "lookupCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "metrics": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.MetricRequest"
-                    }
-                },
-                "name": {
-                    "type": "string"
-                },
-                "variants": {
-                    "type": "array",
-                    "minItems": 2,
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.VariantRequest"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdateExternalAPIRequest": {
-            "type": "object",
-            "required": [
-                "key",
-                "name",
-                "request",
-                "responseValidation"
-            ],
-            "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "expressionVariables": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ExpressionVariable"
-                    }
-                },
-                "key": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "params": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.Param"
-                    }
-                },
-                "replaceSecret": {
-                    "type": "boolean"
-                },
-                "request": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.RequestConfig"
-                },
-                "responseValidation": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ResponseValidation"
-                },
-                "secretPayload": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdateFeatureRequest": {
-            "type": "object",
-            "required": [
-                "name"
-            ],
-            "properties": {
-                "accessPolicy": {
-                    "type": "string"
-                },
-                "activeFrom": {
-                    "type": "string"
-                },
-                "activeUntil": {
-                    "type": "string"
-                },
-                "authProfileKey": {
-                    "type": "string"
-                },
-                "defaultValue": {},
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "environments": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "evalCacheEnabled": {
-                    "type": "boolean"
-                },
-                "evalCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "inputContract": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.InputContractRequest"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "trialUntil": {
-                    "type": "string"
-                },
-                "trialValue": {},
-                "valueType": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdatePackRequest": {
-            "type": "object",
-            "required": [
-                "name"
-            ],
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "featureKeys": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "inheritsFrom": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "tierKey": {
-                    "type": "string"
-                },
-                "trialUntil": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdateRoleRequest": {
-            "type": "object",
-            "required": [
-                "role"
-            ],
-            "properties": {
-                "role": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdateRuleRequest": {
-            "type": "object",
-            "required": [
-                "expression",
-                "name",
-                "value"
-            ],
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "expression": {
-                    "type": "string"
-                },
-                "externalApiBindings": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.ExternalAPIBindingRequest"
-                    }
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "priority": {
-                    "type": "integer"
-                },
-                "rolloutPercentage": {
-                    "type": "integer"
-                },
-                "sourceBindings": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_dto.SourceBindingsRequest"
-                },
-                "value": {}
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdateSecurityPolicyRequest": {
-            "type": "object",
-            "properties": {
-                "corsOrigins": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.UpdateSegmentRequest": {
-            "type": "object",
-            "required": [
-                "name"
-            ],
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "membershipCacheEnabled": {
-                    "type": "boolean"
-                },
-                "membershipCacheTTLSeconds": {
-                    "type": "integer"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "recordCacheEnabled": {
-                    "type": "boolean"
-                },
-                "recordCacheTTLSeconds": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ValidateExpressionRequest": {
-            "type": "object",
-            "required": [
-                "expression"
-            ],
-            "properties": {
-                "expression": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ValidateExpressionResponse": {
-            "type": "object",
-            "properties": {
-                "error": {
-                    "type": "string"
-                },
-                "valid": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.ValidateExternalAPIExpressionRequest": {
-            "type": "object",
-            "properties": {
-                "expression": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.VariantRequest": {
-            "type": "object",
-            "required": [
-                "key"
-            ],
-            "properties": {
-                "key": {
-                    "type": "string"
-                },
-                "value": {},
-                "weight": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_dto.VariantResponse": {
-            "type": "object",
-            "properties": {
-                "key": {
-                    "type": "string"
-                },
-                "value": {},
-                "weight": {
-                    "type": "integer"
+                "pagination": {
+                    "$ref": "#/definitions/dto.PaginationResponse"
                 }
             }
         },
@@ -8897,85 +10467,27 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "expression": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_external.APIExpressionValidationDetails"
+                    "$ref": "#/definitions/external.APIExpressionValidationDetails"
                 },
                 "final": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_external.APIFinalEvaluation"
+                    "$ref": "#/definitions/external.APIFinalEvaluation"
                 },
                 "http": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_external.APIHTTPValidationDetails"
+                    "$ref": "#/definitions/external.APIHTTPValidationDetails"
                 }
             }
         },
-        "github_com_rendis_feature-evaluator_internal_external.APIExpressionValidationDetails": {
+        "handler.WorkspaceListResponse": {
             "type": "object",
             "properties": {
-                "applied": {
+                "canBootstrap": {
                     "type": "boolean"
                 },
-                "error": {
-                    "type": "string"
-                },
-                "expression": {
-                    "type": "string"
-                },
-                "passed": {
-                    "type": "boolean"
-                },
-                "resolvedExpression": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_external.APIFinalEvaluation": {
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.ValidationMode"
-                },
-                "passed": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_internal_external.APIHTTPValidationDetails": {
-            "type": "object",
-            "properties": {
-                "actualStatus": {
-                    "type": "integer"
-                },
-                "applied": {
-                    "type": "boolean"
-                },
-                "expectedCodes": {
+                "data": {
                     "type": "array",
                     "items": {
-                        "type": "integer"
+                        "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_workspace.Workspace"
                     }
-                },
-                "mode": {
-                    "$ref": "#/definitions/github_com_rendis_feature-evaluator_internal_domain_externalapi.HTTPValidationMode"
-                },
-                "passed": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "github_com_rendis_feature-evaluator_pkg_apierror.APIError": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "type": "string"
-                },
-                "details": {},
-                "message": {
-                    "type": "string"
-                },
-                "messageKey": {
-                    "type": "string"
-                },
-                "requestId": {
-                    "type": "string"
                 }
             }
         }
@@ -8991,12 +10503,6 @@ const docTemplate = `{
             "description": "Type \"Bearer\" followed by a space and JWT token",
             "type": "apiKey",
             "name": "Authorization",
-            "in": "header"
-        },
-        "WorkspaceHeader": {
-            "description": "Workspace key for multi-tenant isolation",
-            "type": "apiKey",
-            "name": "X-Workspace",
             "in": "header"
         }
     }

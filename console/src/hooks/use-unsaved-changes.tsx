@@ -3,6 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { UnsavedChangesDialog } from '@/components/shared/unsaved-changes-dialog';
 
+// Changing workspace remounts the editor without going through the route blocker.
+const drafts = new Set<{ current: boolean }>();
+
+export function hasUnsavedChanges() {
+  return Array.from(drafts).some((draft) => draft.current);
+}
+
 interface UseUnsavedChangesOptions {
   isDirty: boolean;
   backTo: string;
@@ -29,6 +36,13 @@ export function useUnsavedChanges({
     backToRef.current = backTo;
     backParamsRef.current = backParams;
   });
+
+  useEffect(() => {
+    drafts.add(isDirtyRef);
+    return () => {
+      drafts.delete(isDirtyRef);
+    };
+  }, []);
 
   const navigationBlocker = useBlocker({
     shouldBlockFn: () => isDirtyRef.current,

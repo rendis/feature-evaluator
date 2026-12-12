@@ -2,26 +2,17 @@ import i18n from 'i18next';
 import HttpBackend from 'i18next-http-backend';
 import { initReactI18next } from 'react-i18next';
 
-import { normalizeAppLocale } from '@/lib/locale';
+import { normalizeAppLocale, readLocale } from '@/lib/locale';
 
-const storedLocale = (() => {
-  try {
-    const raw = localStorage.getItem('fe-locale');
-    if (raw) {
-      const parsed = JSON.parse(raw) as { state?: { locale?: string } };
-      return normalizeAppLocale(parsed.state?.locale);
-    }
-  } catch {
-    /* empty */
-  }
-  return 'es';
-})();
+i18n.on('languageChanged', (locale) => {
+  document.documentElement.lang = normalizeAppLocale(locale);
+});
 
 await i18n
   .use(HttpBackend)
   .use(initReactI18next)
   .init({
-    lng: storedLocale,
+    lng: readLocale(),
     fallbackLng: 'es',
     ns: ['common'],
     defaultNS: 'common',

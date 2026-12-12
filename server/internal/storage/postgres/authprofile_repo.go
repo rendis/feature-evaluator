@@ -2,7 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/rendis/feature-evaluator/internal/domain/authprofile"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
@@ -73,26 +77,36 @@ func (r *AuthProfileRepo) Create(ctx context.Context, profile *authprofile.Profi
 	return nil
 }
 
+const authProfileSelect = `
+	SELECT id, workspace_key, key, name, active, type, config, cache_enabled, cache_ttl_seconds,
+	       version, secret_payload_encrypted, has_secret, created_at, updated_at, created_by, updated_by
+	FROM auth_profiles
+`
+
 // GetByKey finds an auth profile by key.
 func (r *AuthProfileRepo) GetByKey(ctx context.Context, key string) (*authprofile.Profile, error) {
-	row := r.client.db(ctx).QueryRow(ctx, `
-		SELECT id, workspace_key, key, name, active, type, config, cache_enabled, cache_ttl_seconds,
-		       version, secret_payload_encrypted, has_secret, created_at, updated_at, created_by, updated_by
-		FROM auth_profiles
-		WHERE workspace_key = $1 AND key = $2
-	`, wsKey(ctx), key)
+	row := r.client.db(ctx).QueryRow(ctx, authProfileSelect+`WHERE workspace_key = $1 AND key = $2`, wsKey(ctx), key)
+	return readAuthProfile(row, key)
+}
 
-	profile, err := scanAuthProfile(row)
+// GetByID finds a workspace-scoped auth profile by its immutable identity.
+func (r *AuthProfileRepo) GetByID(ctx context.Context, id string) (*authprofile.Profile, error) {
+	parsed, err := uuid.Parse(id)
 	if err != nil {
-		if isNoRows(err) {
-			return nil, apierror.NewNotFound(
-				fmt.Sprintf("auth profile %q not found", key),
-				"error.authProfileNotFound",
-			)
-		}
+		return nil, fmt.Errorf("parse auth profile id: %w", err)
+	}
+	row := r.client.db(ctx).QueryRow(ctx, authProfileSelect+`WHERE workspace_key = $1 AND id = $2`, wsKey(ctx), parsed)
+	return readAuthProfile(row, id)
+}
+
+func readAuthProfile(row authProfileScanner, identifier string) (*authprofile.Profile, error) {
+	profile, err := scanAuthProfile(row)
+	if isNoRows(err) {
+		return nil, apierror.NewNotFound(fmt.Sprintf("auth profile %q not found", identifier), "error.authProfileNotFound")
+	}
+	if err != nil {
 		return nil, fmt.Errorf("find auth profile: %w", err)
 	}
-
 	return profile, nil
 }
 
@@ -103,12 +117,13 @@ func (r *AuthProfileRepo) Update(ctx context.Context, currentKey string, profile
 		return fmt.Errorf("marshal auth profile config: %w", err)
 	}
 
-	tag, err := r.client.db(ctx).Exec(ctx, `
+	err = r.client.db(ctx).QueryRow(ctx, `
 		UPDATE auth_profiles
 		SET key = $3, name = $4, active = $5, type = $6, config = $7::jsonb,
-		    cache_enabled = $8, cache_ttl_seconds = $9, version = $10, secret_payload_encrypted = $11,
+		    cache_enabled = $8, cache_ttl_seconds = $9, version = version + 1, secret_payload_encrypted = $11,
 		    has_secret = $12, updated_at = $13, updated_by = $14
-		WHERE workspace_key = $1 AND key = $2
+		WHERE workspace_key = $1 AND key = $2 AND version = $10 AND id = $15
+		RETURNING version, updated_at
 	`,
 		wsKey(ctx),
 		currentKey,
@@ -124,7 +139,11 @@ func (r *AuthProfileRepo) Update(ctx context.Context, currentKey string, profile
 		profile.HasSecret,
 		profile.UpdatedAt,
 		profile.UpdatedBy,
-	)
+		profile.ID,
+	).Scan(&profile.Version, &profile.UpdatedAt)
+	if isNoRows(err) {
+		return apierror.NewConflict("auth profile changed since it was loaded", "error.authProfileConflict")
+	}
 	if isUniqueViolation(err) {
 		return apierror.NewConflict(
 			fmt.Sprintf("auth profile with key %q already exists", profile.Key),
@@ -134,10 +153,6 @@ func (r *AuthProfileRepo) Update(ctx context.Context, currentKey string, profile
 	if err != nil {
 		return fmt.Errorf("update auth profile: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return apierror.NewNotFound("auth profile not found", "error.authProfileNotFound")
-	}
-
 	return nil
 }
 
@@ -147,6 +162,10 @@ func (r *AuthProfileRepo) Delete(ctx context.Context, key string) error {
 		DELETE FROM auth_profiles
 		WHERE workspace_key = $1 AND key = $2
 	`, wsKey(ctx), key)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "features_auth_profile_workspace_fkey" {
+		return apierror.NewConflict("auth profile is used by a feature", "error.authProfileInUse")
+	}
 	if err != nil {
 		return fmt.Errorf("delete auth profile: %w", err)
 	}
@@ -159,13 +178,7 @@ func (r *AuthProfileRepo) Delete(ctx context.Context, key string) error {
 
 // List returns all auth profiles for the workspace.
 func (r *AuthProfileRepo) List(ctx context.Context) ([]authprofile.Profile, error) {
-	rows, err := r.client.db(ctx).Query(ctx, `
-		SELECT id, workspace_key, key, name, active, type, config, cache_enabled, cache_ttl_seconds,
-		       version, secret_payload_encrypted, has_secret, created_at, updated_at, created_by, updated_by
-		FROM auth_profiles
-		WHERE workspace_key = $1
-		ORDER BY updated_at DESC
-	`, wsKey(ctx))
+	rows, err := r.client.db(ctx).Query(ctx, authProfileSelect+`WHERE workspace_key = $1 ORDER BY updated_at DESC`, wsKey(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("list auth profiles: %w", err)
 	}
@@ -187,21 +200,6 @@ func (r *AuthProfileRepo) List(ctx context.Context) ([]authprofile.Profile, erro
 		return []authprofile.Profile{}, nil
 	}
 	return profiles, nil
-}
-
-// CountFeatureUsages counts features referencing an auth profile key.
-func (r *AuthProfileRepo) CountFeatureUsages(ctx context.Context, key string) (int64, error) {
-	var count int64
-	if err := r.client.db(ctx).QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM features f
-		JOIN auth_profiles ap ON ap.id = f.auth_profile_id
-		WHERE ap.workspace_key = $1 AND ap.key = $2
-	`, wsKey(ctx), key).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count auth profile feature usages: %w", err)
-	}
-
-	return count, nil
 }
 
 type authProfileScanner interface {

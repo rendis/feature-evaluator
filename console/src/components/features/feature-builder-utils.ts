@@ -1,8 +1,22 @@
+import { parseFeatureValue, stringifyFeatureValue } from './feature-value';
+
 import type { CreateFeatureRequest, UpdateFeatureRequest } from '@/api/features';
-import type { Feature, FeatureAccessPolicy, InputContract, InputHeader, Tag, ValueType } from '@/api/types';
+import type {
+  Feature,
+  FeatureAccessPolicy,
+  InputContract,
+  InputHeader,
+  Tag,
+  ValueType,
+} from '@/api/types';
 import type { TFunction } from 'i18next';
 
+import { parseJsonWithSafeIntegers } from '@/lib/json-numbers';
 import { RESOURCE_KEY_PATTERN, slugifyResourceKey } from '@/lib/resource-key';
+
+export interface FeatureHeaderDraft extends InputHeader {
+  preserveExpressionKey?: boolean;
+}
 
 export interface FeatureDraft {
   name: string;
@@ -14,46 +28,59 @@ export interface FeatureDraft {
   evalCacheTTLSeconds: string;
   accessPolicy: FeatureAccessPolicy;
   authProfileKey: string;
-  headers: InputHeader[];
+  headers: FeatureHeaderDraft[];
   requestBodyExampleText: string;
   tags: Tag[];
   activeFrom: string;
   activeUntil: string;
   environments: string[];
   trialUntil: string;
-  trialValue: string;
+  trialValue: string | null;
 }
 
 // --- Draft lifecycle ---
 
 export function createDraft(feature?: Feature): FeatureDraft {
   const ic = buildInitialInputContract(feature);
+  const source: Partial<Feature> = feature ?? {};
   return {
-    name: feature?.name ?? '',
-    key: feature?.key ?? '',
-    description: feature?.description ?? '',
-    valueType: feature?.valueType ?? 'boolean',
-    defaultValue: feature ? stringifyDefault(feature.defaultValue, feature.valueType) : 'false',
-    evalCacheEnabled: feature?.evalCacheEnabled ?? (feature?.evalCacheTTLSeconds ?? 0) > 0,
-    evalCacheTTLSeconds: feature?.evalCacheTTLSeconds ? String(feature.evalCacheTTLSeconds) : '300',
-    accessPolicy: feature?.accessPolicy ?? 'required',
-    authProfileKey: feature?.authProfileKey ?? '',
-    headers: ic.headers,
+    name: source.name ?? '',
+    key: source.key ?? '',
+    description: source.description ?? '',
+    valueType: source.valueType ?? 'boolean',
+    defaultValue: feature
+      ? stringifyFeatureValue(feature.defaultValue, feature.valueType)
+      : 'false',
+    ...initialCacheSettings(source),
+    accessPolicy: source.accessPolicy ?? 'required',
+    authProfileKey: source.authProfileKey ?? '',
+    headers: ic.headers.map((header) => ({
+      ...header,
+      preserveExpressionKey: !!header.expressionKey,
+    })),
     requestBodyExampleText: stringifyRequestBodyExample(ic),
-    tags: feature?.tags ?? [],
-    activeFrom: utcToLocal(feature?.activeFrom),
-    activeUntil: utcToLocal(feature?.activeUntil),
-    environments: feature?.environments ?? [],
-    trialUntil: utcToLocal(feature?.trialUntil),
+    tags: source.tags ?? [],
+    activeFrom: utcToLocal(source.activeFrom),
+    activeUntil: utcToLocal(source.activeUntil),
+    environments: source.environments ?? [],
+    trialUntil: utcToLocal(source.trialUntil),
     trialValue:
-      feature?.trialValue !== undefined && feature?.trialValue !== null
-        ? stringifyDefault(feature.trialValue, feature.valueType)
-        : '',
+      feature?.trialValue != null
+        ? stringifyFeatureValue(feature.trialValue, feature.valueType)
+        : null,
+  };
+}
+
+function initialCacheSettings({ evalCacheEnabled, evalCacheTTLSeconds }: Partial<Feature>) {
+  return {
+    evalCacheEnabled: evalCacheEnabled ?? (evalCacheTTLSeconds ?? 0) > 0,
+    evalCacheTTLSeconds: evalCacheTTLSeconds ? String(evalCacheTTLSeconds) : '300',
   };
 }
 
 export function serializeSnapshot(draft: FeatureDraft): string {
   return JSON.stringify({
+    key: draft.key,
     name: draft.name,
     description: draft.description,
     valueType: draft.valueType,
@@ -75,29 +102,56 @@ export function serializeSnapshot(draft: FeatureDraft): string {
 
 // --- Validation ---
 
-export function validateDraft(draft: FeatureDraft, t: TFunction<'features'>): string | null {
+export function validateDraft(
+  draft: FeatureDraft,
+  t: TFunction<'features'>,
+  feature?: Feature,
+): string | null {
   if (!draft.name.trim()) return t('form.nameRequired');
 
-  const key = slugifyResourceKey(draft.name);
-  if (!draft.key && !key) return t('form.keyInvalid');
-  if (draft.key && !RESOURCE_KEY_PATTERN.test(draft.key)) return t('form.keyInvalid');
-
-  if (!draft.defaultValue.trim()) return t('form.defaultValueRequired');
+  if (!RESOURCE_KEY_PATTERN.test(draft.key || slugifyResourceKey(draft.name)))
+    return t('form.keyInvalid');
 
   if (draft.accessPolicy === 'required' && !draft.authProfileKey.trim()) {
     return t('form.authProfileRequired');
   }
 
-  const activeFrom = localToUtc(draft.activeFrom);
-  const activeUntil = localToUtc(draft.activeUntil);
+  if (draft.evalCacheEnabled && !isValidCacheTTL(draft.evalCacheTTLSeconds)) {
+    return t('cache.feature.invalidTTL');
+  }
+
+  const activeFrom = localToUtc(draft.activeFrom, feature?.activeFrom);
+  const activeUntil = localToUtc(draft.activeUntil, feature?.activeUntil);
   if (activeFrom && activeUntil && new Date(activeFrom) >= new Date(activeUntil)) {
     return t('form.dateRangeError');
   }
 
-  const bodyResult = parseRequestBodyExample(draft.requestBodyExampleText);
-  if (bodyResult.error) return bodyResult.error;
+  if (draft.headers.some((header) => !header.headerName.trim()))
+    return t('form.headerNameRequired');
 
-  return null;
+  return validateDraftValues(draft, t);
+}
+
+function isValidCacheTTL(raw: string) {
+  const ttl = Number(raw);
+  return Number.isInteger(ttl) && ttl >= 30 && ttl <= 3600;
+}
+
+function validateDraftValues(draft: FeatureDraft, t: TFunction<'features'>): string | null {
+  if (draft.valueType !== 'string' && !draft.defaultValue.trim())
+    return t('form.defaultValueRequired');
+  if (parseFeatureValue(draft.defaultValue, draft.valueType) === undefined) {
+    return t('form.defaultValueInvalid');
+  }
+  if (draft.trialUntil && draft.trialValue === null) return t('trial.valueRequired');
+  if (
+    draft.trialValue !== null &&
+    parseFeatureValue(draft.trialValue, draft.valueType) === undefined
+  ) {
+    return t('trial.valueInvalid');
+  }
+  const { error } = parseRequestBodyExample(draft.requestBodyExampleText);
+  return error ? t(`form.requestBodyErrors.${error}`) : null;
 }
 
 // --- Payload builders ---
@@ -114,9 +168,11 @@ export function buildCreatePayload(draft: FeatureDraft): CreateFeatureRequest {
     name: draft.name,
     description: draft.description,
     valueType: draft.valueType,
-    defaultValue: parseDefaultValue(draft.defaultValue, draft.valueType),
+    defaultValue: parseFeatureValue(draft.defaultValue, draft.valueType),
     evalCacheEnabled: draft.evalCacheEnabled,
-    evalCacheTTLSeconds: draft.evalCacheEnabled ? normalizePositiveInt(draft.evalCacheTTLSeconds, 300) : 0,
+    evalCacheTTLSeconds: draft.evalCacheEnabled
+      ? normalizePositiveInt(draft.evalCacheTTLSeconds, 300)
+      : 0,
     accessPolicy: draft.accessPolicy,
     authProfileKey: draft.accessPolicy === 'public' ? '' : draft.authProfileKey,
     inputContract: normalizedIC,
@@ -125,32 +181,36 @@ export function buildCreatePayload(draft: FeatureDraft): CreateFeatureRequest {
     activeUntil,
     environments,
     trialUntil: localToUtc(draft.trialUntil),
-    trialValue: draft.trialValue ? parseDefaultValue(draft.trialValue, draft.valueType) : undefined,
+    trialValue:
+      draft.trialValue === null ? undefined : parseFeatureValue(draft.trialValue, draft.valueType),
   };
 }
 
-export function buildUpdatePayload(draft: FeatureDraft): UpdateFeatureRequest {
+export function buildUpdatePayload(draft: FeatureDraft, feature?: Feature): UpdateFeatureRequest {
   const normalizedIC = buildNormalizedInputContract(draft);
-  const activeFrom = localToUtc(draft.activeFrom);
-  const activeUntil = localToUtc(draft.activeUntil);
+  const activeFrom = localToUtc(draft.activeFrom, feature?.activeFrom);
+  const activeUntil = localToUtc(draft.activeUntil, feature?.activeUntil);
   const tagKeys = draft.tags.map((t) => t.key);
-  const environments = draft.environments.length > 0 ? draft.environments : undefined;
 
   return {
+    expectedUpdatedAt: feature?.updatedAt,
     name: draft.name,
     description: draft.description,
-    defaultValue: parseDefaultValue(draft.defaultValue, draft.valueType),
+    defaultValue: parseFeatureValue(draft.defaultValue, draft.valueType),
     evalCacheEnabled: draft.evalCacheEnabled,
-    evalCacheTTLSeconds: draft.evalCacheEnabled ? normalizePositiveInt(draft.evalCacheTTLSeconds, 300) : 0,
+    evalCacheTTLSeconds: draft.evalCacheEnabled
+      ? normalizePositiveInt(draft.evalCacheTTLSeconds, 300)
+      : 0,
     accessPolicy: draft.accessPolicy,
     authProfileKey: draft.accessPolicy === 'public' ? '' : draft.authProfileKey,
     inputContract: normalizedIC,
     tags: tagKeys,
     activeFrom,
     activeUntil,
-    environments,
-    trialUntil: localToUtc(draft.trialUntil),
-    trialValue: draft.trialValue ? parseDefaultValue(draft.trialValue, draft.valueType) : undefined,
+    environments: draft.environments,
+    trialUntil: localToUtc(draft.trialUntil, feature?.trialUntil),
+    trialValue:
+      draft.trialValue === null ? null : parseFeatureValue(draft.trialValue, draft.valueType),
   };
 }
 
@@ -160,10 +220,10 @@ export function summarizeDraft(draft: FeatureDraft, t: TFunction<'features'>): s
   parts.push(`${t('fields.valueType')}: ${t(`valueTypes.${draft.valueType}`)}`);
   parts.push(`${t('fields.accessPolicy')}: ${t(`accessPolicy.${draft.accessPolicy}`)}`);
   if (draft.headers.length > 0) {
-    parts.push(`Headers: ${draft.headers.length}`);
+    parts.push(`${t('form.headersTitle')}: ${draft.headers.length}`);
   }
   if (draft.tags.length > 0) {
-    parts.push(`Tags: ${draft.tags.map((tg) => tg.name).join(', ')}`);
+    parts.push(`${t('fields.tags')}: ${draft.tags.map((tg) => tg.name).join(', ')}`);
   }
   if (draft.environments.length > 0) {
     parts.push(`${t('fields.environments')}: ${draft.environments.join(', ')}`);
@@ -176,24 +236,12 @@ export function summarizeDraft(draft: FeatureDraft, t: TFunction<'features'>): s
 
 // --- Helpers ---
 
-export function parseDefaultValue(raw: string, vt: ValueType): unknown {
-  if (vt === 'boolean') return raw === 'true';
-  if (vt === 'number') return Number(raw);
-  if (vt === 'json') return JSON.parse(raw) as unknown;
-  return raw;
-}
-
 function normalizePositiveInt(raw: string, fallback: number): number {
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return fallback;
   }
   return parsed;
-}
-
-export function stringifyDefault(val: unknown, vt: ValueType): string {
-  if (vt === 'json') return JSON.stringify(val, null, 2);
-  return String(val ?? '');
 }
 
 export function utcToLocal(utc: string | null | undefined): string {
@@ -205,9 +253,11 @@ export function utcToLocal(utc: string | null | undefined): string {
   return local.toISOString().slice(0, 16);
 }
 
-export function localToUtc(local: string): string | null {
+export function localToUtc(local: string, original?: string | null): string | null {
   if (!local) return null;
-  return new Date(local).toISOString();
+  if (original && local === utcToLocal(original)) return original;
+  const date = new Date(local);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 function buildInitialInputContract(feature: Feature | undefined): InputContract {
@@ -228,35 +278,39 @@ function stringifyRequestBodyExample(inputContract: InputContract): string {
   return JSON.stringify(inputContract.requestBodyExample, null, 2);
 }
 
-export function parseRequestBodyExample(text: string): {
+function parseRequestBodyExample(text: string): {
   value: Record<string, unknown> | undefined;
-  error: string | null;
+  error: 'notObject' | 'invalidJson' | 'unsafeNumber' | null;
 } {
   const trimmed = text.trim();
   if (!trimmed) return { value: undefined, error: null };
   try {
-    const parsed = JSON.parse(trimmed) as unknown;
+    const parsed = parseJsonWithSafeIntegers(trimmed);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { value: undefined, error: 'El ejemplo de request body debe ser un objeto JSON.' };
+      return { value: undefined, error: 'notObject' };
     }
     return { value: parsed as Record<string, unknown>, error: null };
-  } catch {
-    return { value: undefined, error: 'El ejemplo de request body no es JSON valido.' };
+  } catch (error) {
+    return {
+      value: undefined,
+      error: error instanceof RangeError ? 'unsafeNumber' : 'invalidJson',
+    };
   }
 }
 
 function buildNormalizedInputContract(draft: FeatureDraft): InputContract {
   const bodyResult = parseRequestBodyExample(draft.requestBodyExampleText);
   return {
-    headers: draft.headers
-      .map((h) => ({
-        ...h,
-        headerName: h.headerName.trim(),
-        expressionKey: h.expressionKey.trim(),
-        label: h.label.trim(),
-        description: h.description?.trim() ?? '',
-      }))
-      .filter((h) => h.headerName.length > 0),
+    headers: draft.headers.map(
+      ({ headerName, expressionKey, label, description, required, type }) => ({
+        headerName: headerName.trim(),
+        expressionKey: expressionKey.trim(),
+        label: label.trim(),
+        description: description?.trim() ?? '',
+        required,
+        type,
+      }),
+    ),
     requestBodyExample: bodyResult.value,
   };
 }

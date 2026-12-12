@@ -5,8 +5,6 @@ import type {
   FeatureExpressionSchema,
   FeatureExpressionScenario,
   FeatureExpressionTestResponse,
-  ExpressionSchema,
-  ExpressionTestResponse,
   ExpressionValidateResponse,
   SourceBindings,
 } from './types';
@@ -14,13 +12,10 @@ import type {
 const BASE = '/admin/expression';
 
 export const expressionApi = {
-  validate: (expression: string) =>
-    api.post<ExpressionValidateResponse>(`${BASE}/validate`, { expression }),
-  test: (expression: string, context: Record<string, unknown>) =>
-    api.post<ExpressionTestResponse>(`${BASE}/test`, { expression, context }),
-  schema: () => api.get<ExpressionSchema>(`${BASE}/schema`),
-  featureSchema: (featureKey: string) =>
-    api.get<FeatureExpressionSchema>(`/admin/features/${featureKey}/expression-schema`),
+  validate: (expression: string, signal?: AbortSignal) =>
+    api.post<ExpressionValidateResponse>(`${BASE}/validate`, { expression }, signal),
+  featureSchema: (featureKey: string, signal?: AbortSignal) =>
+    api.get<FeatureExpressionSchema>(`/admin/features/${featureKey}/expression-schema`, signal),
   featureTest: (
     featureKey: string,
     payload: {

@@ -10,20 +10,6 @@ import (
 	"github.com/rendis/feature-evaluator/internal/engine"
 )
 
-// mockPackService implements the subset of pack.Service used by resolveTrial/resolveTierKeys.
-type mockPackService struct {
-	packs []pack.Pack
-	err   error
-}
-
-func (m *mockPackService) FindByFeatureKey(_ context.Context, _ string) ([]pack.Pack, error) {
-	return m.packs, m.err
-}
-
-func (m *mockPackService) FindActiveFeatureKeys(_ context.Context, _, _, _ string) ([]string, error) {
-	return nil, nil
-}
-
 func newTestService(t *testing.T, f *feature.Feature) *Service {
 	t.Helper()
 	eng, err := engine.New()
@@ -182,39 +168,19 @@ func TestResolveTrial_FeatureLevelPriority(t *testing.T) {
 		TrialValue: true,
 	}
 
-	eng, err := engine.New()
-	if err != nil {
-		t.Fatalf("engine.New() error = %v", err)
-	}
-	repo := &mockEvaluationFeatureRepo{feature: feat}
-	svc := NewService(repo, nil, nil, eng)
-
-	// Set up a pack service with a pack trial too
-	mockPack := &mockPackService{
-		packs: []pack.Pack{
-			{
-				Key:        "pack-a",
-				Enabled:    true,
-				TrialUntil: &packTrialEnd,
-				TierKey:    &tierKey,
-			},
-		},
-	}
-	// We can't directly set packSvc as *pack.Service from a mock,
-	// so we test resolveTrial directly with a nil packSvc first.
-	// Feature-level trial should take priority.
+	packs := []pack.Match{{Key: "pack-a", Granted: true, TrialUntil: &packTrialEnd, TierKey: &tierKey}}
 	now := time.Now().UTC()
-
-	active, endsAt := svc.resolveTrial(context.Background(), feat, now)
-	if !active {
-		t.Fatal("trial active = false, want true")
-	}
+	endsAt := resolveTrial(feat, packs, now)
 	if endsAt == nil || !endsAt.Equal(featureTrialEnd) {
 		t.Fatalf("trialEndsAt = %v, want %v", endsAt, featureTrialEnd)
 	}
-
-	// Verify that it's the feature trial (not pack) even without pack service
-	_ = mockPack // avoid unused variable
+	feat.TrialUntil = nil
+	if endsAt = resolveTrial(feat, packs, now); endsAt == nil || !endsAt.Equal(packTrialEnd) {
+		t.Fatalf("trialEndsAt = %v, want %v", endsAt, packTrialEnd)
+	}
+	if keys := resolveTierKeys(packs); len(keys) != 1 || keys[0] != tierKey {
+		t.Fatalf("tier keys = %v, want [%s]", keys, tierKey)
+	}
 }
 
 func TestResolveTrial_NoTrial(t *testing.T) {
@@ -225,18 +191,7 @@ func TestResolveTrial_NoTrial(t *testing.T) {
 		Enabled: true,
 	}
 
-	eng, err := engine.New()
-	if err != nil {
-		t.Fatalf("engine.New() error = %v", err)
-	}
-	repo := &mockEvaluationFeatureRepo{feature: feat}
-	svc := NewService(repo, nil, nil, eng)
-
-	now := time.Now().UTC()
-	active, endsAt := svc.resolveTrial(context.Background(), feat, now)
-	if active {
-		t.Fatal("trial active = true, want false")
-	}
+	endsAt := resolveTrial(feat, nil, time.Now().UTC())
 	if endsAt != nil {
 		t.Fatalf("trialEndsAt = %v, want nil", endsAt)
 	}

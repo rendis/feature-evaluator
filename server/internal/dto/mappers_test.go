@@ -59,3 +59,29 @@ func TestToRuleResponse_PreservesPersistedBuilderMetadata(t *testing.T) {
 		t.Fatalf("builder metadata was overwritten: got %v, want %v", got, persisted)
 	}
 }
+
+func TestRestoreLegacyV2ConditionsWithoutChangingStoredMetadata(t *testing.T) {
+	t.Parallel()
+	const key = engine.ConditionsBuilderMetadataKey
+	old := map[string]any{"version": float64(2), "root": "stale"}
+	saved := map[string]any{key: old, "owner": "feature-team"}
+	r := &feature.Rule{Expression: `user.score in [1,2]`, Metadata: saved}
+	resp := ToRuleResponse(r)
+	tree := resp.Metadata[key].(map[string]any)
+	root := tree["root"].(map[string]any)
+	item := root["items"].([]any)[0].(map[string]any)
+	if item["left"].(map[string]any)["type"] != "number" || item["rightLiteral"] != "1,2" || resp.Metadata["owner"] != "feature-team" {
+		t.Fatalf("restored=%+v", resp.Metadata)
+	}
+	r.Expression = `user.tier in ["gold,platinum","x"]`
+	if _, ok := ToRuleResponse(r).Metadata[key]; ok {
+		t.Fatal("ambiguous list became a guided rule")
+	}
+	if saved[key].(map[string]any)["root"] != "stale" {
+		t.Fatal("mutated stored rule")
+	}
+	old["version"] = 999
+	if got := ToRuleResponse(r).Metadata[key].(map[string]any)["root"]; got != "stale" {
+		t.Fatal("overwrote unknown metadata version")
+	}
+}

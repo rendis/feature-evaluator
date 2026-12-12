@@ -4,84 +4,53 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rendis/feature-evaluator/internal/config"
+	"github.com/rendis/feature-evaluator/internal/secrets"
 )
 
 const defaultStartupPreflightTimeout = 3 * time.Second
 
-func runStartupPreflight(ctx context.Context, cfg *config.Config) error {
+func runStartupPreflight(ctx context.Context, cfg *config.Config) (*secrets.Cipher, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(cfg.Postgres.DatabaseURL) == "" {
-		return fmt.Errorf("DATABASE_URL is required; set it in server/.env before starting the backend")
+		return nil, fmt.Errorf("DATABASE_URL is required")
 	}
-	if strings.TrimSpace(cfg.Redis.URI) == "" {
-		return fmt.Errorf("REDIS_URI is required; set it in server/.env before starting the backend")
-	}
-
-	if err := checkPostgresReachable(ctx, cfg.Postgres.DatabaseURL, cfg.Postgres.ConnectTimeout); err != nil {
-		return err
-	}
-	if err := checkRedisReachable(ctx, cfg.Redis.URI); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func checkPostgresReachable(ctx context.Context, databaseURL string, timeout time.Duration) error {
-	cfg, err := pgxpool.ParseConfig(databaseURL)
+	address, err := redisAddress(cfg.Redis.URI)
 	if err != nil {
-		return fmt.Errorf("invalid DATABASE_URL: %w", err)
+		return nil, err
 	}
+	cfg.Redis.URI = address
 
-	address := net.JoinHostPort(cfg.ConnConfig.Host, strconv.Itoa(int(cfg.ConnConfig.Port)))
-	if err := dialAddress(ctx, address, timeout); err != nil {
-		return fmt.Errorf(
-			"cannot reach PostgreSQL at %s: %w; ensure your local PostgreSQL container is running and DATABASE_URL points to it",
-			address,
-			err,
-		)
-	}
-
-	return nil
+	// The pool validates the DSN and probes PostgreSQL, including any fallback
+	// hosts or Unix sockets. A separate TCP dial would bypass pgx's selection.
+	return secrets.NewCipher(cfg.Auth.SecretsMasterKey)
 }
 
-func checkRedisReachable(ctx context.Context, redisURI string) error {
-	address := strings.TrimSpace(redisURI)
+var redisHostname = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]*(\.[a-zA-Z0-9_][a-zA-Z0-9_-]*)*\.?$`)
+
+// Validate configuration here. The Redis client's ping decides whether to start degraded.
+func redisAddress(raw string) (string, error) {
+	address := strings.TrimSpace(raw)
 	if address == "" {
-		return fmt.Errorf("REDIS_URI is required")
+		return "", fmt.Errorf("REDIS_URI is required")
 	}
 	if !strings.Contains(address, ":") {
 		address = net.JoinHostPort(address, "6379")
 	}
-	if _, _, err := net.SplitHostPort(address); err != nil {
-		return fmt.Errorf("invalid REDIS_URI %q: expected host:port", redisURI)
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || (!redisHostname.MatchString(host) && net.ParseIP(host) == nil) {
+		return "", fmt.Errorf("invalid REDIS_URI: expected host:port")
 	}
-
-	if err := dialAddress(ctx, address, defaultStartupPreflightTimeout); err != nil {
-		return fmt.Errorf(
-			"cannot reach Redis at %s: %w; start Redis locally with `make redis` or update REDIS_URI",
-			address,
-			err,
-		)
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return "", fmt.Errorf("invalid REDIS_URI: expected port between 1 and 65535")
 	}
-
-	return nil
-}
-
-func dialAddress(ctx context.Context, address string, timeout time.Duration) error {
-	if timeout <= 0 {
-		timeout = defaultStartupPreflightTimeout
-	}
-
-	dialer := net.Dialer{Timeout: timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", address)
-	if err != nil {
-		return err
-	}
-	return conn.Close()
+	return address, nil
 }

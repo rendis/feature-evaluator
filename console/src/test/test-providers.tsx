@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@radix-ui/react-tooltip';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createInstance } from 'i18next';
 import { type ReactNode } from 'react';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
@@ -45,7 +45,7 @@ function createTestI18n({
     defaultNS: resolvedNamespaces[0] ?? 'common',
     resources,
     interpolation: { escapeValue: false },
-    initImmediate: false,
+    initAsync: false,
   });
 
   return i18n;

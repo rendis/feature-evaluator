@@ -2,11 +2,15 @@ import { useRef } from 'react';
 
 const TEMPLATE_REGEX = /(\{\{[^}]*(?:\}\}|$))/g;
 
-export function renderHighlightedText(
-  text: string,
+export function HighlightedText({
+  text,
   defaultClass = 'text-content-body',
-  placeholder?: string,
-) {
+  placeholder,
+}: {
+  text: string;
+  defaultClass?: string;
+  placeholder?: string;
+}) {
   if (!text) {
     return placeholder ? <span className="text-content-subtle">{placeholder}</span> : null;
   }
@@ -40,6 +44,7 @@ export function renderHighlightedText(
 }
 
 interface HighlightedInputProps {
+  label?: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -47,6 +52,7 @@ interface HighlightedInputProps {
 }
 
 export function HighlightedTemplateInput({
+  label,
   value,
   onChange,
   placeholder,
@@ -62,9 +68,10 @@ export function HighlightedTemplateInput({
         className="pointer-events-none absolute inset-0 overflow-hidden px-4 py-2 font-mono text-sm whitespace-pre"
         aria-hidden="true"
       >
-        {renderHighlightedText(value, 'text-content-body', placeholder)}
+        <HighlightedText text={value} placeholder={placeholder} />
       </div>
       <input
+        aria-label={label}
         ref={inputRef}
         type="text"
         value={value}
@@ -97,6 +104,7 @@ export function HighlightedTemplateInput({
 }
 
 interface HighlightedTextareaProps {
+  label?: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -104,6 +112,7 @@ interface HighlightedTextareaProps {
 }
 
 export function HighlightedTemplateTextarea({
+  label,
   value,
   onChange,
   placeholder,
@@ -119,9 +128,10 @@ export function HighlightedTemplateTextarea({
         className="pointer-events-none absolute inset-0 overflow-hidden p-4 font-mono text-sm whitespace-pre-wrap break-words"
         aria-hidden="true"
       >
-        {renderHighlightedText(value, 'text-content-body', placeholder)}
+        <HighlightedText text={value} placeholder={placeholder} />
       </div>
       <textarea
+        aria-label={label}
         ref={textareaRef}
         value={value}
         onChange={(event) => onChange(event.target.value)}

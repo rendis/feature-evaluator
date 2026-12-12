@@ -1,4 +1,5 @@
 import { api } from './client';
+import { buildActivityQuery } from './query-string';
 
 import type { PaginatedResponse } from './types';
 
@@ -34,18 +35,17 @@ export interface ListChangelogParams {
 
 const BASE = '/admin/changelog';
 
-function buildQuery(params: ListChangelogParams): string {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== '') p.set(k, String(v));
-  }
-  const qs = p.toString();
-  return qs ? `?${qs}` : '';
-}
-
 export const changelogApi = {
-  list: (params: ListChangelogParams = {}) =>
-    api.get<PaginatedResponse<ChangeEntry>>(`${BASE}${buildQuery(params)}`),
-  listByEntity: (entityType: string, entityKey: string, params: Omit<ListChangelogParams, 'entityType' | 'entityKey'> = {}) =>
-    api.get<PaginatedResponse<ChangeEntry>>(`${BASE}/${entityType}/${entityKey}${buildQuery(params)}`),
+  list: (params: ListChangelogParams = {}, signal?: AbortSignal) =>
+    api.get<PaginatedResponse<ChangeEntry>>(`${BASE}${buildActivityQuery(params)}`, signal),
+  listByEntity: (
+    entityType: string,
+    entityKey: string,
+    params: Omit<ListChangelogParams, 'entityType' | 'entityKey'> = {},
+    signal?: AbortSignal,
+  ) =>
+    api.get<PaginatedResponse<ChangeEntry>>(
+      `${BASE}/${entityType}/${entityKey}${buildActivityQuery(params)}`,
+      signal,
+    ),
 };

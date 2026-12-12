@@ -1,42 +1,49 @@
 {
   "title": "Políticas globales de seguridad",
-  "description": "Administra los origins del navegador permitidos por CORS para acceder al evaluator desde el frontend.",
+  "description": "Configura los orígenes desde los que el navegador puede acceder al servicio de evaluación mediante CORS.",
   "actions": {
     "save": "Guardar cambios"
   },
   "managed": {
-    "title": "Entradas administradas desde la aplicación",
-    "empty": "No hay entradas administradas desde la aplicación.",
+    "title": "Orígenes configurados en la aplicación",
+    "empty": "No hay orígenes configurados en la aplicación.",
     "removeValue": "Quitar {{value}}"
   },
   "inherited": {
-    "title": "Entradas heredadas del servidor",
-    "description": "Estas entradas provienen de variables de entorno y solo pueden cambiarse en el despliegue del servidor.",
-    "empty": "No hay entradas heredadas del servidor."
+    "title": "Orígenes heredados del servidor",
+    "description": "Estos orígenes provienen de las variables de entorno del servidor. Puedes cambiarlos en la configuración del despliegue.",
+    "empty": "No hay orígenes heredados del servidor."
   },
   "effective": {
-    "title": "Vista efectiva",
-    "empty": "No hay entradas efectivas."
+    "title": "Orígenes permitidos en este momento",
+    "empty": "No hay orígenes permitidos."
   },
   "cors": {
-    "title": "Origins permitidos para CORS",
-    "description": "Usa origins exactos del navegador en formato scheme://host[:port].",
-    "add": "Agregar origin",
-    "placeholder": "https://console.example.com"
+    "title": "Orígenes permitidos por CORS",
+    "description": "Ingresa el origen exacto del navegador con el formato scheme://host[:port].",
+    "add": "Agregar origen",
+    "placeholder": "https://console.example.com",
+    "origin": "Origen permitido"
   },
   "notes": {
     "title": "Cómo se aplica",
-    "description": "El valor efectivo es la unión entre lo heredado por configuración del servidor y lo administrado desde la aplicación. Esta pantalla solo controla CORS del navegador y no afecta callers backend server-to-server con Bearer o API key.",
+    "description": "La lista efectiva combina los orígenes del servidor y los de la aplicación. CORS se aplica a las solicitudes del navegador. Las solicitudes entre servidores siguen usando sus credenciales Bearer o claves de API.",
     "updatedBy": "Última actualización: {{updatedAt}} por {{updatedBy}}",
     "system": "sistema"
   },
   "warning": {
     "title": "Podrías perder acceso desde este navegador",
-    "description": "El origin actual {{origin}} dejará de estar permitido por CORS después de guardar.",
+    "description": "Después de guardar, CORS dejará de permitir el origen actual {{origin}}.",
     "confirm": "Guardar de todos modos"
   },
   "messages": {
     "saved": "Política de seguridad actualizada",
     "saveError": "No se pudo actualizar la política de seguridad"
+  },
+  "conflict": {
+    "reloadError": "No se pudo cargar la lista actual. Tu borrador se conserva.",
+    "message": "Los orígenes permitidos cambiaron mientras editabas. Tu borrador se conserva.",
+    "reload": "Cargar la lista actual",
+    "discard": "¿Quieres descartar tu borrador y cargar la lista guardada?"
   }
 }

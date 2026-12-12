@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { DraftState } from './auth-profile-builder-utils';
@@ -19,6 +20,14 @@ interface APIKeyEditorProps {
 
 export function APIKeyEditor({ draft, onChange }: APIKeyEditorProps) {
   const { t } = useTranslation('settings');
+  const id = useId();
+
+  const updateField = <Field extends keyof DraftState['apiKey']>(
+    field: Field,
+    value: DraftState['apiKey'][Field],
+  ) => {
+    onChange((current) => ({ ...current, apiKey: { ...current.apiKey, [field]: value } }));
+  };
 
   return (
     <div className="space-y-4">
@@ -28,20 +37,14 @@ export function APIKeyEditor({ draft, onChange }: APIKeyEditorProps) {
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2">
-          <Label>{t('authProfiles.apiKeyForm.location')}</Label>
+          <Label htmlFor={`${id}-location`}>{t('authProfiles.apiKeyForm.location')}</Label>
           <Select
             value={draft.apiKey.location}
-            onValueChange={(next) =>
-              onChange((current) => ({
-                ...current,
-                apiKey: {
-                  ...current.apiKey,
-                  location: next as DraftState['apiKey']['location'],
-                },
-              }))
+            onValueChange={(next: DraftState['apiKey']['location']) =>
+              updateField('location', next)
             }
           >
-            <SelectTrigger>
+            <SelectTrigger id={`${id}-location`}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -55,47 +58,35 @@ export function APIKeyEditor({ draft, onChange }: APIKeyEditorProps) {
           </Select>
         </div>
         <div className="space-y-2">
-          <Label>
+          <Label htmlFor={`${id}-name`}>
             {draft.apiKey.location === 'header'
               ? t('authProfiles.apiKeyForm.headerName')
               : t('authProfiles.apiKeyForm.queryParamName')}
           </Label>
           <Input
+            id={`${id}-name`}
             value={draft.apiKey.name}
-            onChange={(event) =>
-              onChange((current) => ({
-                ...current,
-                apiKey: { ...current.apiKey, name: event.target.value },
-              }))
-            }
+            onChange={(event) => updateField('name', event.target.value)}
             placeholder={draft.apiKey.location === 'header' ? 'X-Api-Key' : 'api_key'}
           />
         </div>
         <div className="space-y-2">
-          <Label>{t('authProfiles.apiKeyForm.prefix')}</Label>
+          <Label htmlFor={`${id}-prefix`}>{t('authProfiles.apiKeyForm.prefix')}</Label>
           <Input
+            id={`${id}-prefix`}
             value={draft.apiKey.prefix}
-            onChange={(event) =>
-              onChange((current) => ({
-                ...current,
-                apiKey: { ...current.apiKey, prefix: event.target.value },
-              }))
-            }
+            onChange={(event) => updateField('prefix', event.target.value)}
             placeholder="Bearer"
           />
           <p className="text-muted-foreground text-xs">{t('authProfiles.apiKeyForm.prefixHelp')}</p>
         </div>
         <div className="space-y-2">
-          <Label>{t('authProfiles.apiKeyForm.secret')}</Label>
+          <Label htmlFor={`${id}-secret`}>{t('authProfiles.apiKeyForm.secret')}</Label>
           <Input
             type="password"
+            id={`${id}-secret`}
             value={draft.apiKey.secret}
-            onChange={(event) =>
-              onChange((current) => ({
-                ...current,
-                apiKey: { ...current.apiKey, secret: event.target.value },
-              }))
-            }
+            onChange={(event) => updateField('secret', event.target.value)}
             placeholder={t('authProfiles.apiKeyForm.secretPlaceholder')}
           />
         </div>

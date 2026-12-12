@@ -9,52 +9,52 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
-import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
-import { Route as AuthAccessDeniedRouteImport } from './routes/auth/access-denied'
-import { Route as AuthenticatedHistoryRouteImport } from './routes/_authenticated/history'
-import { Route as AuthenticatedExperimentsRouteImport } from './routes/_authenticated/experiments'
 import { Route as AuthenticatedAuditRouteImport } from './routes/_authenticated/audit'
-import { Route as AuthenticatedSegmentsIndexRouteImport } from './routes/_authenticated/segments/index'
-import { Route as AuthenticatedHistoryIndexRouteImport } from './routes/_authenticated/history/index'
-import { Route as AuthenticatedFeaturesIndexRouteImport } from './routes/_authenticated/features/index'
+import { Route as AuthenticatedExperimentsRouteImport } from './routes/_authenticated/experiments'
+import { Route as AuthenticatedHistoryRouteImport } from './routes/_authenticated/history'
+import { Route as AuthAccessDeniedRouteImport } from './routes/auth/access-denied'
+import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as AuthenticatedExperimentsIndexRouteImport } from './routes/_authenticated/experiments/index'
-import { Route as AuthenticatedSettingsWorkspacesRouteImport } from './routes/_authenticated/settings/workspaces'
-import { Route as AuthenticatedSettingsSecurityRouteImport } from './routes/_authenticated/settings/security'
-import { Route as AuthenticatedSettingsMembersRouteImport } from './routes/_authenticated/settings/members'
-import { Route as AuthenticatedSettingsExternalApisRouteImport } from './routes/_authenticated/settings/external-apis'
-import { Route as AuthenticatedSettingsAuthProfilesRouteImport } from './routes/_authenticated/settings/auth-profiles'
-import { Route as AuthenticatedSettingsApiKeysRouteImport } from './routes/_authenticated/settings/api-keys'
-import { Route as AuthenticatedSegmentsSegmentKeyRouteImport } from './routes/_authenticated/segments/$segmentKey'
-import { Route as AuthenticatedFeaturesNewRouteImport } from './routes/_authenticated/features/new'
-import { Route as AuthenticatedFeaturesFeatureKeyRouteImport } from './routes/_authenticated/features/$featureKey'
-import { Route as AuthenticatedExperimentsNewRouteImport } from './routes/_authenticated/experiments/new'
 import { Route as AuthenticatedExperimentsExperimentIdRouteImport } from './routes/_authenticated/experiments/$experimentId'
-import { Route as AuthenticatedSettingsPacksIndexRouteImport } from './routes/_authenticated/settings/packs/index'
-import { Route as AuthenticatedSettingsExternalApisIndexRouteImport } from './routes/_authenticated/settings/external-apis/index'
-import { Route as AuthenticatedSettingsAuthProfilesIndexRouteImport } from './routes/_authenticated/settings/auth-profiles/index'
-import { Route as AuthenticatedSegmentsSegmentKeyIndexRouteImport } from './routes/_authenticated/segments/$segmentKey/index'
+import { Route as AuthenticatedExperimentsNewRouteImport } from './routes/_authenticated/experiments/new'
+import { Route as AuthenticatedFeaturesIndexRouteImport } from './routes/_authenticated/features/index'
+import { Route as AuthenticatedFeaturesFeatureKeyRouteImport } from './routes/_authenticated/features/$featureKey'
+import { Route as AuthenticatedFeaturesNewRouteImport } from './routes/_authenticated/features/new'
+import { Route as AuthenticatedHistoryIndexRouteImport } from './routes/_authenticated/history/index'
+import { Route as AuthenticatedSegmentsIndexRouteImport } from './routes/_authenticated/segments/index'
+import { Route as AuthenticatedSegmentsSegmentKeyRouteImport } from './routes/_authenticated/segments/$segmentKey'
+import { Route as AuthenticatedSettingsApiKeysRouteImport } from './routes/_authenticated/settings/api-keys'
+import { Route as AuthenticatedSettingsAuthProfilesRouteImport } from './routes/_authenticated/settings/auth-profiles'
+import { Route as AuthenticatedSettingsExternalApisRouteImport } from './routes/_authenticated/settings/external-apis'
+import { Route as AuthenticatedSettingsMembersRouteImport } from './routes/_authenticated/settings/members'
+import { Route as AuthenticatedSettingsSecurityRouteImport } from './routes/_authenticated/settings/security'
+import { Route as AuthenticatedSettingsWorkspacesRouteImport } from './routes/_authenticated/settings/workspaces'
 import { Route as AuthenticatedFeaturesFeatureKeyIndexRouteImport } from './routes/_authenticated/features/$featureKey/index'
-import { Route as AuthenticatedSettingsPacksPackKeyRouteImport } from './routes/_authenticated/settings/packs/$packKey'
-import { Route as AuthenticatedSettingsExternalApisNewRouteImport } from './routes/_authenticated/settings/external-apis/new'
-import { Route as AuthenticatedSettingsExternalApisKeyRouteImport } from './routes/_authenticated/settings/external-apis/$key'
-import { Route as AuthenticatedSettingsAuthProfilesNewRouteImport } from './routes/_authenticated/settings/auth-profiles/new'
-import { Route as AuthenticatedSettingsAuthProfilesKeyRouteImport } from './routes/_authenticated/settings/auth-profiles/$key'
-import { Route as AuthenticatedFeaturesFeatureKeyObservabilityRouteImport } from './routes/_authenticated/features/$featureKey/observability'
 import { Route as AuthenticatedFeaturesFeatureKeyEditRouteImport } from './routes/_authenticated/features/$featureKey/edit'
-import { Route as AuthenticatedSettingsPacksPackKeyIndexRouteImport } from './routes/_authenticated/settings/packs/$packKey/index'
+import { Route as AuthenticatedFeaturesFeatureKeyObservabilityRouteImport } from './routes/_authenticated/features/$featureKey/observability'
+import { Route as AuthenticatedSegmentsSegmentKeyIndexRouteImport } from './routes/_authenticated/segments/$segmentKey/index'
+import { Route as AuthenticatedSettingsAuthProfilesIndexRouteImport } from './routes/_authenticated/settings/auth-profiles/index'
+import { Route as AuthenticatedSettingsAuthProfilesKeyRouteImport } from './routes/_authenticated/settings/auth-profiles/$key'
+import { Route as AuthenticatedSettingsAuthProfilesNewRouteImport } from './routes/_authenticated/settings/auth-profiles/new'
+import { Route as AuthenticatedSettingsExternalApisIndexRouteImport } from './routes/_authenticated/settings/external-apis/index'
+import { Route as AuthenticatedSettingsExternalApisKeyRouteImport } from './routes/_authenticated/settings/external-apis/$key'
+import { Route as AuthenticatedSettingsExternalApisNewRouteImport } from './routes/_authenticated/settings/external-apis/new'
+import { Route as AuthenticatedSettingsPacksIndexRouteImport } from './routes/_authenticated/settings/packs/index'
+import { Route as AuthenticatedSettingsPacksPackKeyRouteImport } from './routes/_authenticated/settings/packs/$packKey'
 import { Route as AuthenticatedFeaturesFeatureKeyRulesNewRouteImport } from './routes/_authenticated/features/$featureKey/rules/new'
+import { Route as AuthenticatedSettingsPacksPackKeyIndexRouteImport } from './routes/_authenticated/settings/packs/$packKey/index'
 import { Route as AuthenticatedFeaturesFeatureKeyRulesRuleIdEditRouteImport } from './routes/_authenticated/features/$featureKey/rules/$ruleId.edit'
 
+const AuthenticatedRoute = AuthenticatedRouteImport.update({
+  id: '/_authenticated',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthenticatedRoute = AuthenticatedRouteImport.update({
-  id: '/_authenticated',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
@@ -62,19 +62,9 @@ const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
-const AuthCallbackRoute = AuthCallbackRouteImport.update({
-  id: '/auth/callback',
-  path: '/auth/callback',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthAccessDeniedRoute = AuthAccessDeniedRouteImport.update({
-  id: '/auth/access-denied',
-  path: '/auth/access-denied',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthenticatedHistoryRoute = AuthenticatedHistoryRouteImport.update({
-  id: '/history',
-  path: '/history',
+const AuthenticatedAuditRoute = AuthenticatedAuditRouteImport.update({
+  id: '/audit',
+  path: '/audit',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const AuthenticatedExperimentsRoute =
@@ -83,93 +73,25 @@ const AuthenticatedExperimentsRoute =
     path: '/experiments',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
-const AuthenticatedAuditRoute = AuthenticatedAuditRouteImport.update({
-  id: '/audit',
-  path: '/audit',
+const AuthenticatedHistoryRoute = AuthenticatedHistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
-const AuthenticatedSegmentsIndexRoute =
-  AuthenticatedSegmentsIndexRouteImport.update({
-    id: '/segments/',
-    path: '/segments/',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedHistoryIndexRoute =
-  AuthenticatedHistoryIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedHistoryRoute,
-  } as any)
-const AuthenticatedFeaturesIndexRoute =
-  AuthenticatedFeaturesIndexRouteImport.update({
-    id: '/features/',
-    path: '/features/',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
+const AuthAccessDeniedRoute = AuthAccessDeniedRouteImport.update({
+  id: '/auth/access-denied',
+  path: '/auth/access-denied',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthCallbackRoute = AuthCallbackRouteImport.update({
+  id: '/auth/callback',
+  path: '/auth/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedExperimentsIndexRoute =
   AuthenticatedExperimentsIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AuthenticatedExperimentsRoute,
-  } as any)
-const AuthenticatedSettingsWorkspacesRoute =
-  AuthenticatedSettingsWorkspacesRouteImport.update({
-    id: '/settings/workspaces',
-    path: '/settings/workspaces',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedSettingsSecurityRoute =
-  AuthenticatedSettingsSecurityRouteImport.update({
-    id: '/settings/security',
-    path: '/settings/security',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedSettingsMembersRoute =
-  AuthenticatedSettingsMembersRouteImport.update({
-    id: '/settings/members',
-    path: '/settings/members',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedSettingsExternalApisRoute =
-  AuthenticatedSettingsExternalApisRouteImport.update({
-    id: '/settings/external-apis',
-    path: '/settings/external-apis',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedSettingsAuthProfilesRoute =
-  AuthenticatedSettingsAuthProfilesRouteImport.update({
-    id: '/settings/auth-profiles',
-    path: '/settings/auth-profiles',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedSettingsApiKeysRoute =
-  AuthenticatedSettingsApiKeysRouteImport.update({
-    id: '/settings/api-keys',
-    path: '/settings/api-keys',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedSegmentsSegmentKeyRoute =
-  AuthenticatedSegmentsSegmentKeyRouteImport.update({
-    id: '/segments/$segmentKey',
-    path: '/segments/$segmentKey',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedFeaturesNewRoute =
-  AuthenticatedFeaturesNewRouteImport.update({
-    id: '/features/new',
-    path: '/features/new',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedFeaturesFeatureKeyRoute =
-  AuthenticatedFeaturesFeatureKeyRouteImport.update({
-    id: '/features/$featureKey',
-    path: '/features/$featureKey',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedExperimentsNewRoute =
-  AuthenticatedExperimentsNewRouteImport.update({
-    id: '/new',
-    path: '/new',
     getParentRoute: () => AuthenticatedExperimentsRoute,
   } as any)
 const AuthenticatedExperimentsExperimentIdRoute =
@@ -178,70 +100,88 @@ const AuthenticatedExperimentsExperimentIdRoute =
     path: '/$experimentId',
     getParentRoute: () => AuthenticatedExperimentsRoute,
   } as any)
-const AuthenticatedSettingsPacksIndexRoute =
-  AuthenticatedSettingsPacksIndexRouteImport.update({
-    id: '/settings/packs/',
-    path: '/settings/packs/',
+const AuthenticatedExperimentsNewRoute =
+  AuthenticatedExperimentsNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => AuthenticatedExperimentsRoute,
+  } as any)
+const AuthenticatedFeaturesIndexRoute =
+  AuthenticatedFeaturesIndexRouteImport.update({
+    id: '/features/',
+    path: '/features/',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
-const AuthenticatedSettingsExternalApisIndexRoute =
-  AuthenticatedSettingsExternalApisIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedSettingsExternalApisRoute,
+const AuthenticatedFeaturesFeatureKeyRoute =
+  AuthenticatedFeaturesFeatureKeyRouteImport.update({
+    id: '/features/$featureKey',
+    path: '/features/$featureKey',
+    getParentRoute: () => AuthenticatedRoute,
   } as any)
-const AuthenticatedSettingsAuthProfilesIndexRoute =
-  AuthenticatedSettingsAuthProfilesIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedSettingsAuthProfilesRoute,
+const AuthenticatedFeaturesNewRoute =
+  AuthenticatedFeaturesNewRouteImport.update({
+    id: '/features/new',
+    path: '/features/new',
+    getParentRoute: () => AuthenticatedRoute,
   } as any)
-const AuthenticatedSegmentsSegmentKeyIndexRoute =
-  AuthenticatedSegmentsSegmentKeyIndexRouteImport.update({
+const AuthenticatedHistoryIndexRoute =
+  AuthenticatedHistoryIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AuthenticatedSegmentsSegmentKeyRoute,
+    getParentRoute: () => AuthenticatedHistoryRoute,
+  } as any)
+const AuthenticatedSegmentsIndexRoute =
+  AuthenticatedSegmentsIndexRouteImport.update({
+    id: '/segments/',
+    path: '/segments/',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedSegmentsSegmentKeyRoute =
+  AuthenticatedSegmentsSegmentKeyRouteImport.update({
+    id: '/segments/$segmentKey',
+    path: '/segments/$segmentKey',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedSettingsApiKeysRoute =
+  AuthenticatedSettingsApiKeysRouteImport.update({
+    id: '/settings/api-keys',
+    path: '/settings/api-keys',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedSettingsAuthProfilesRoute =
+  AuthenticatedSettingsAuthProfilesRouteImport.update({
+    id: '/settings/auth-profiles',
+    path: '/settings/auth-profiles',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedSettingsExternalApisRoute =
+  AuthenticatedSettingsExternalApisRouteImport.update({
+    id: '/settings/external-apis',
+    path: '/settings/external-apis',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedSettingsMembersRoute =
+  AuthenticatedSettingsMembersRouteImport.update({
+    id: '/settings/members',
+    path: '/settings/members',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedSettingsSecurityRoute =
+  AuthenticatedSettingsSecurityRouteImport.update({
+    id: '/settings/security',
+    path: '/settings/security',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedSettingsWorkspacesRoute =
+  AuthenticatedSettingsWorkspacesRouteImport.update({
+    id: '/settings/workspaces',
+    path: '/settings/workspaces',
+    getParentRoute: () => AuthenticatedRoute,
   } as any)
 const AuthenticatedFeaturesFeatureKeyIndexRoute =
   AuthenticatedFeaturesFeatureKeyIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AuthenticatedFeaturesFeatureKeyRoute,
-  } as any)
-const AuthenticatedSettingsPacksPackKeyRoute =
-  AuthenticatedSettingsPacksPackKeyRouteImport.update({
-    id: '/settings/packs/$packKey',
-    path: '/settings/packs/$packKey',
-    getParentRoute: () => AuthenticatedRoute,
-  } as any)
-const AuthenticatedSettingsExternalApisNewRoute =
-  AuthenticatedSettingsExternalApisNewRouteImport.update({
-    id: '/new',
-    path: '/new',
-    getParentRoute: () => AuthenticatedSettingsExternalApisRoute,
-  } as any)
-const AuthenticatedSettingsExternalApisKeyRoute =
-  AuthenticatedSettingsExternalApisKeyRouteImport.update({
-    id: '/$key',
-    path: '/$key',
-    getParentRoute: () => AuthenticatedSettingsExternalApisRoute,
-  } as any)
-const AuthenticatedSettingsAuthProfilesNewRoute =
-  AuthenticatedSettingsAuthProfilesNewRouteImport.update({
-    id: '/new',
-    path: '/new',
-    getParentRoute: () => AuthenticatedSettingsAuthProfilesRoute,
-  } as any)
-const AuthenticatedSettingsAuthProfilesKeyRoute =
-  AuthenticatedSettingsAuthProfilesKeyRouteImport.update({
-    id: '/$key',
-    path: '/$key',
-    getParentRoute: () => AuthenticatedSettingsAuthProfilesRoute,
-  } as any)
-const AuthenticatedFeaturesFeatureKeyObservabilityRoute =
-  AuthenticatedFeaturesFeatureKeyObservabilityRouteImport.update({
-    id: '/observability',
-    path: '/observability',
     getParentRoute: () => AuthenticatedFeaturesFeatureKeyRoute,
   } as any)
 const AuthenticatedFeaturesFeatureKeyEditRoute =
@@ -250,17 +190,77 @@ const AuthenticatedFeaturesFeatureKeyEditRoute =
     path: '/edit',
     getParentRoute: () => AuthenticatedFeaturesFeatureKeyRoute,
   } as any)
-const AuthenticatedSettingsPacksPackKeyIndexRoute =
-  AuthenticatedSettingsPacksPackKeyIndexRouteImport.update({
+const AuthenticatedFeaturesFeatureKeyObservabilityRoute =
+  AuthenticatedFeaturesFeatureKeyObservabilityRouteImport.update({
+    id: '/observability',
+    path: '/observability',
+    getParentRoute: () => AuthenticatedFeaturesFeatureKeyRoute,
+  } as any)
+const AuthenticatedSegmentsSegmentKeyIndexRoute =
+  AuthenticatedSegmentsSegmentKeyIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => AuthenticatedSettingsPacksPackKeyRoute,
+    getParentRoute: () => AuthenticatedSegmentsSegmentKeyRoute,
+  } as any)
+const AuthenticatedSettingsAuthProfilesIndexRoute =
+  AuthenticatedSettingsAuthProfilesIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedSettingsAuthProfilesRoute,
+  } as any)
+const AuthenticatedSettingsAuthProfilesKeyRoute =
+  AuthenticatedSettingsAuthProfilesKeyRouteImport.update({
+    id: '/$key',
+    path: '/$key',
+    getParentRoute: () => AuthenticatedSettingsAuthProfilesRoute,
+  } as any)
+const AuthenticatedSettingsAuthProfilesNewRoute =
+  AuthenticatedSettingsAuthProfilesNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => AuthenticatedSettingsAuthProfilesRoute,
+  } as any)
+const AuthenticatedSettingsExternalApisIndexRoute =
+  AuthenticatedSettingsExternalApisIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedSettingsExternalApisRoute,
+  } as any)
+const AuthenticatedSettingsExternalApisKeyRoute =
+  AuthenticatedSettingsExternalApisKeyRouteImport.update({
+    id: '/$key',
+    path: '/$key',
+    getParentRoute: () => AuthenticatedSettingsExternalApisRoute,
+  } as any)
+const AuthenticatedSettingsExternalApisNewRoute =
+  AuthenticatedSettingsExternalApisNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => AuthenticatedSettingsExternalApisRoute,
+  } as any)
+const AuthenticatedSettingsPacksIndexRoute =
+  AuthenticatedSettingsPacksIndexRouteImport.update({
+    id: '/settings/packs/',
+    path: '/settings/packs/',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedSettingsPacksPackKeyRoute =
+  AuthenticatedSettingsPacksPackKeyRouteImport.update({
+    id: '/settings/packs/$packKey',
+    path: '/settings/packs/$packKey',
+    getParentRoute: () => AuthenticatedRoute,
   } as any)
 const AuthenticatedFeaturesFeatureKeyRulesNewRoute =
   AuthenticatedFeaturesFeatureKeyRulesNewRouteImport.update({
     id: '/rules/new',
     path: '/rules/new',
     getParentRoute: () => AuthenticatedFeaturesFeatureKeyRoute,
+  } as any)
+const AuthenticatedSettingsPacksPackKeyIndexRoute =
+  AuthenticatedSettingsPacksPackKeyIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthenticatedSettingsPacksPackKeyRoute,
   } as any)
 const AuthenticatedFeaturesFeatureKeyRulesRuleIdEditRoute =
   AuthenticatedFeaturesFeatureKeyRulesRuleIdEditRouteImport.update({
@@ -504,18 +504,18 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/login': {
-      id: '/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof LoginRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_authenticated': {
       id: '/_authenticated'
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AuthenticatedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/': {
@@ -525,25 +525,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedIndexRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/auth/callback': {
-      id: '/auth/callback'
-      path: '/auth/callback'
-      fullPath: '/auth/callback'
-      preLoaderRoute: typeof AuthCallbackRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/auth/access-denied': {
-      id: '/auth/access-denied'
-      path: '/auth/access-denied'
-      fullPath: '/auth/access-denied'
-      preLoaderRoute: typeof AuthAccessDeniedRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated/history': {
-      id: '/_authenticated/history'
-      path: '/history'
-      fullPath: '/history'
-      preLoaderRoute: typeof AuthenticatedHistoryRouteImport
+    '/_authenticated/audit': {
+      id: '/_authenticated/audit'
+      path: '/audit'
+      fullPath: '/audit'
+      preLoaderRoute: typeof AuthenticatedAuditRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/experiments': {
@@ -553,109 +539,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedExperimentsRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/audit': {
-      id: '/_authenticated/audit'
-      path: '/audit'
-      fullPath: '/audit'
-      preLoaderRoute: typeof AuthenticatedAuditRouteImport
+    '/_authenticated/history': {
+      id: '/_authenticated/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof AuthenticatedHistoryRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/segments/': {
-      id: '/_authenticated/segments/'
-      path: '/segments'
-      fullPath: '/segments/'
-      preLoaderRoute: typeof AuthenticatedSegmentsIndexRouteImport
-      parentRoute: typeof AuthenticatedRoute
+    '/auth/access-denied': {
+      id: '/auth/access-denied'
+      path: '/auth/access-denied'
+      fullPath: '/auth/access-denied'
+      preLoaderRoute: typeof AuthAccessDeniedRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_authenticated/history/': {
-      id: '/_authenticated/history/'
-      path: '/'
-      fullPath: '/history/'
-      preLoaderRoute: typeof AuthenticatedHistoryIndexRouteImport
-      parentRoute: typeof AuthenticatedHistoryRoute
-    }
-    '/_authenticated/features/': {
-      id: '/_authenticated/features/'
-      path: '/features'
-      fullPath: '/features/'
-      preLoaderRoute: typeof AuthenticatedFeaturesIndexRouteImport
-      parentRoute: typeof AuthenticatedRoute
+    '/auth/callback': {
+      id: '/auth/callback'
+      path: '/auth/callback'
+      fullPath: '/auth/callback'
+      preLoaderRoute: typeof AuthCallbackRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/experiments/': {
       id: '/_authenticated/experiments/'
       path: '/'
       fullPath: '/experiments/'
       preLoaderRoute: typeof AuthenticatedExperimentsIndexRouteImport
-      parentRoute: typeof AuthenticatedExperimentsRoute
-    }
-    '/_authenticated/settings/workspaces': {
-      id: '/_authenticated/settings/workspaces'
-      path: '/settings/workspaces'
-      fullPath: '/settings/workspaces'
-      preLoaderRoute: typeof AuthenticatedSettingsWorkspacesRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/settings/security': {
-      id: '/_authenticated/settings/security'
-      path: '/settings/security'
-      fullPath: '/settings/security'
-      preLoaderRoute: typeof AuthenticatedSettingsSecurityRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/settings/members': {
-      id: '/_authenticated/settings/members'
-      path: '/settings/members'
-      fullPath: '/settings/members'
-      preLoaderRoute: typeof AuthenticatedSettingsMembersRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/settings/external-apis': {
-      id: '/_authenticated/settings/external-apis'
-      path: '/settings/external-apis'
-      fullPath: '/settings/external-apis'
-      preLoaderRoute: typeof AuthenticatedSettingsExternalApisRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/settings/auth-profiles': {
-      id: '/_authenticated/settings/auth-profiles'
-      path: '/settings/auth-profiles'
-      fullPath: '/settings/auth-profiles'
-      preLoaderRoute: typeof AuthenticatedSettingsAuthProfilesRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/settings/api-keys': {
-      id: '/_authenticated/settings/api-keys'
-      path: '/settings/api-keys'
-      fullPath: '/settings/api-keys'
-      preLoaderRoute: typeof AuthenticatedSettingsApiKeysRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/segments/$segmentKey': {
-      id: '/_authenticated/segments/$segmentKey'
-      path: '/segments/$segmentKey'
-      fullPath: '/segments/$segmentKey'
-      preLoaderRoute: typeof AuthenticatedSegmentsSegmentKeyRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/features/new': {
-      id: '/_authenticated/features/new'
-      path: '/features/new'
-      fullPath: '/features/new'
-      preLoaderRoute: typeof AuthenticatedFeaturesNewRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/features/$featureKey': {
-      id: '/_authenticated/features/$featureKey'
-      path: '/features/$featureKey'
-      fullPath: '/features/$featureKey'
-      preLoaderRoute: typeof AuthenticatedFeaturesFeatureKeyRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/experiments/new': {
-      id: '/_authenticated/experiments/new'
-      path: '/new'
-      fullPath: '/experiments/new'
-      preLoaderRoute: typeof AuthenticatedExperimentsNewRouteImport
       parentRoute: typeof AuthenticatedExperimentsRoute
     }
     '/_authenticated/experiments/$experimentId': {
@@ -665,81 +574,102 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedExperimentsExperimentIdRouteImport
       parentRoute: typeof AuthenticatedExperimentsRoute
     }
-    '/_authenticated/settings/packs/': {
-      id: '/_authenticated/settings/packs/'
-      path: '/settings/packs'
-      fullPath: '/settings/packs/'
-      preLoaderRoute: typeof AuthenticatedSettingsPacksIndexRouteImport
+    '/_authenticated/experiments/new': {
+      id: '/_authenticated/experiments/new'
+      path: '/new'
+      fullPath: '/experiments/new'
+      preLoaderRoute: typeof AuthenticatedExperimentsNewRouteImport
+      parentRoute: typeof AuthenticatedExperimentsRoute
+    }
+    '/_authenticated/features/': {
+      id: '/_authenticated/features/'
+      path: '/features'
+      fullPath: '/features/'
+      preLoaderRoute: typeof AuthenticatedFeaturesIndexRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/settings/external-apis/': {
-      id: '/_authenticated/settings/external-apis/'
-      path: '/'
-      fullPath: '/settings/external-apis/'
-      preLoaderRoute: typeof AuthenticatedSettingsExternalApisIndexRouteImport
-      parentRoute: typeof AuthenticatedSettingsExternalApisRoute
+    '/_authenticated/features/$featureKey': {
+      id: '/_authenticated/features/$featureKey'
+      path: '/features/$featureKey'
+      fullPath: '/features/$featureKey'
+      preLoaderRoute: typeof AuthenticatedFeaturesFeatureKeyRouteImport
+      parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/settings/auth-profiles/': {
-      id: '/_authenticated/settings/auth-profiles/'
-      path: '/'
-      fullPath: '/settings/auth-profiles/'
-      preLoaderRoute: typeof AuthenticatedSettingsAuthProfilesIndexRouteImport
-      parentRoute: typeof AuthenticatedSettingsAuthProfilesRoute
+    '/_authenticated/features/new': {
+      id: '/_authenticated/features/new'
+      path: '/features/new'
+      fullPath: '/features/new'
+      preLoaderRoute: typeof AuthenticatedFeaturesNewRouteImport
+      parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/segments/$segmentKey/': {
-      id: '/_authenticated/segments/$segmentKey/'
+    '/_authenticated/history/': {
+      id: '/_authenticated/history/'
       path: '/'
-      fullPath: '/segments/$segmentKey/'
-      preLoaderRoute: typeof AuthenticatedSegmentsSegmentKeyIndexRouteImport
-      parentRoute: typeof AuthenticatedSegmentsSegmentKeyRoute
+      fullPath: '/history/'
+      preLoaderRoute: typeof AuthenticatedHistoryIndexRouteImport
+      parentRoute: typeof AuthenticatedHistoryRoute
+    }
+    '/_authenticated/segments/': {
+      id: '/_authenticated/segments/'
+      path: '/segments'
+      fullPath: '/segments/'
+      preLoaderRoute: typeof AuthenticatedSegmentsIndexRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/segments/$segmentKey': {
+      id: '/_authenticated/segments/$segmentKey'
+      path: '/segments/$segmentKey'
+      fullPath: '/segments/$segmentKey'
+      preLoaderRoute: typeof AuthenticatedSegmentsSegmentKeyRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/settings/api-keys': {
+      id: '/_authenticated/settings/api-keys'
+      path: '/settings/api-keys'
+      fullPath: '/settings/api-keys'
+      preLoaderRoute: typeof AuthenticatedSettingsApiKeysRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/settings/auth-profiles': {
+      id: '/_authenticated/settings/auth-profiles'
+      path: '/settings/auth-profiles'
+      fullPath: '/settings/auth-profiles'
+      preLoaderRoute: typeof AuthenticatedSettingsAuthProfilesRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/settings/external-apis': {
+      id: '/_authenticated/settings/external-apis'
+      path: '/settings/external-apis'
+      fullPath: '/settings/external-apis'
+      preLoaderRoute: typeof AuthenticatedSettingsExternalApisRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/settings/members': {
+      id: '/_authenticated/settings/members'
+      path: '/settings/members'
+      fullPath: '/settings/members'
+      preLoaderRoute: typeof AuthenticatedSettingsMembersRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/settings/security': {
+      id: '/_authenticated/settings/security'
+      path: '/settings/security'
+      fullPath: '/settings/security'
+      preLoaderRoute: typeof AuthenticatedSettingsSecurityRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/settings/workspaces': {
+      id: '/_authenticated/settings/workspaces'
+      path: '/settings/workspaces'
+      fullPath: '/settings/workspaces'
+      preLoaderRoute: typeof AuthenticatedSettingsWorkspacesRouteImport
+      parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/features/$featureKey/': {
       id: '/_authenticated/features/$featureKey/'
       path: '/'
       fullPath: '/features/$featureKey/'
       preLoaderRoute: typeof AuthenticatedFeaturesFeatureKeyIndexRouteImport
-      parentRoute: typeof AuthenticatedFeaturesFeatureKeyRoute
-    }
-    '/_authenticated/settings/packs/$packKey': {
-      id: '/_authenticated/settings/packs/$packKey'
-      path: '/settings/packs/$packKey'
-      fullPath: '/settings/packs/$packKey'
-      preLoaderRoute: typeof AuthenticatedSettingsPacksPackKeyRouteImport
-      parentRoute: typeof AuthenticatedRoute
-    }
-    '/_authenticated/settings/external-apis/new': {
-      id: '/_authenticated/settings/external-apis/new'
-      path: '/new'
-      fullPath: '/settings/external-apis/new'
-      preLoaderRoute: typeof AuthenticatedSettingsExternalApisNewRouteImport
-      parentRoute: typeof AuthenticatedSettingsExternalApisRoute
-    }
-    '/_authenticated/settings/external-apis/$key': {
-      id: '/_authenticated/settings/external-apis/$key'
-      path: '/$key'
-      fullPath: '/settings/external-apis/$key'
-      preLoaderRoute: typeof AuthenticatedSettingsExternalApisKeyRouteImport
-      parentRoute: typeof AuthenticatedSettingsExternalApisRoute
-    }
-    '/_authenticated/settings/auth-profiles/new': {
-      id: '/_authenticated/settings/auth-profiles/new'
-      path: '/new'
-      fullPath: '/settings/auth-profiles/new'
-      preLoaderRoute: typeof AuthenticatedSettingsAuthProfilesNewRouteImport
-      parentRoute: typeof AuthenticatedSettingsAuthProfilesRoute
-    }
-    '/_authenticated/settings/auth-profiles/$key': {
-      id: '/_authenticated/settings/auth-profiles/$key'
-      path: '/$key'
-      fullPath: '/settings/auth-profiles/$key'
-      preLoaderRoute: typeof AuthenticatedSettingsAuthProfilesKeyRouteImport
-      parentRoute: typeof AuthenticatedSettingsAuthProfilesRoute
-    }
-    '/_authenticated/features/$featureKey/observability': {
-      id: '/_authenticated/features/$featureKey/observability'
-      path: '/observability'
-      fullPath: '/features/$featureKey/observability'
-      preLoaderRoute: typeof AuthenticatedFeaturesFeatureKeyObservabilityRouteImport
       parentRoute: typeof AuthenticatedFeaturesFeatureKeyRoute
     }
     '/_authenticated/features/$featureKey/edit': {
@@ -749,12 +679,75 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedFeaturesFeatureKeyEditRouteImport
       parentRoute: typeof AuthenticatedFeaturesFeatureKeyRoute
     }
-    '/_authenticated/settings/packs/$packKey/': {
-      id: '/_authenticated/settings/packs/$packKey/'
+    '/_authenticated/features/$featureKey/observability': {
+      id: '/_authenticated/features/$featureKey/observability'
+      path: '/observability'
+      fullPath: '/features/$featureKey/observability'
+      preLoaderRoute: typeof AuthenticatedFeaturesFeatureKeyObservabilityRouteImport
+      parentRoute: typeof AuthenticatedFeaturesFeatureKeyRoute
+    }
+    '/_authenticated/segments/$segmentKey/': {
+      id: '/_authenticated/segments/$segmentKey/'
       path: '/'
-      fullPath: '/settings/packs/$packKey/'
-      preLoaderRoute: typeof AuthenticatedSettingsPacksPackKeyIndexRouteImport
-      parentRoute: typeof AuthenticatedSettingsPacksPackKeyRoute
+      fullPath: '/segments/$segmentKey/'
+      preLoaderRoute: typeof AuthenticatedSegmentsSegmentKeyIndexRouteImport
+      parentRoute: typeof AuthenticatedSegmentsSegmentKeyRoute
+    }
+    '/_authenticated/settings/auth-profiles/': {
+      id: '/_authenticated/settings/auth-profiles/'
+      path: '/'
+      fullPath: '/settings/auth-profiles/'
+      preLoaderRoute: typeof AuthenticatedSettingsAuthProfilesIndexRouteImport
+      parentRoute: typeof AuthenticatedSettingsAuthProfilesRoute
+    }
+    '/_authenticated/settings/auth-profiles/$key': {
+      id: '/_authenticated/settings/auth-profiles/$key'
+      path: '/$key'
+      fullPath: '/settings/auth-profiles/$key'
+      preLoaderRoute: typeof AuthenticatedSettingsAuthProfilesKeyRouteImport
+      parentRoute: typeof AuthenticatedSettingsAuthProfilesRoute
+    }
+    '/_authenticated/settings/auth-profiles/new': {
+      id: '/_authenticated/settings/auth-profiles/new'
+      path: '/new'
+      fullPath: '/settings/auth-profiles/new'
+      preLoaderRoute: typeof AuthenticatedSettingsAuthProfilesNewRouteImport
+      parentRoute: typeof AuthenticatedSettingsAuthProfilesRoute
+    }
+    '/_authenticated/settings/external-apis/': {
+      id: '/_authenticated/settings/external-apis/'
+      path: '/'
+      fullPath: '/settings/external-apis/'
+      preLoaderRoute: typeof AuthenticatedSettingsExternalApisIndexRouteImport
+      parentRoute: typeof AuthenticatedSettingsExternalApisRoute
+    }
+    '/_authenticated/settings/external-apis/$key': {
+      id: '/_authenticated/settings/external-apis/$key'
+      path: '/$key'
+      fullPath: '/settings/external-apis/$key'
+      preLoaderRoute: typeof AuthenticatedSettingsExternalApisKeyRouteImport
+      parentRoute: typeof AuthenticatedSettingsExternalApisRoute
+    }
+    '/_authenticated/settings/external-apis/new': {
+      id: '/_authenticated/settings/external-apis/new'
+      path: '/new'
+      fullPath: '/settings/external-apis/new'
+      preLoaderRoute: typeof AuthenticatedSettingsExternalApisNewRouteImport
+      parentRoute: typeof AuthenticatedSettingsExternalApisRoute
+    }
+    '/_authenticated/settings/packs/': {
+      id: '/_authenticated/settings/packs/'
+      path: '/settings/packs'
+      fullPath: '/settings/packs/'
+      preLoaderRoute: typeof AuthenticatedSettingsPacksIndexRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/settings/packs/$packKey': {
+      id: '/_authenticated/settings/packs/$packKey'
+      path: '/settings/packs/$packKey'
+      fullPath: '/settings/packs/$packKey'
+      preLoaderRoute: typeof AuthenticatedSettingsPacksPackKeyRouteImport
+      parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/features/$featureKey/rules/new': {
       id: '/_authenticated/features/$featureKey/rules/new'
@@ -762,6 +755,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/features/$featureKey/rules/new'
       preLoaderRoute: typeof AuthenticatedFeaturesFeatureKeyRulesNewRouteImport
       parentRoute: typeof AuthenticatedFeaturesFeatureKeyRoute
+    }
+    '/_authenticated/settings/packs/$packKey/': {
+      id: '/_authenticated/settings/packs/$packKey/'
+      path: '/'
+      fullPath: '/settings/packs/$packKey/'
+      preLoaderRoute: typeof AuthenticatedSettingsPacksPackKeyIndexRouteImport
+      parentRoute: typeof AuthenticatedSettingsPacksPackKeyRoute
     }
     '/_authenticated/features/$featureKey/rules/$ruleId/edit': {
       id: '/_authenticated/features/$featureKey/rules/$ruleId/edit'

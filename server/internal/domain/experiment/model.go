@@ -30,6 +30,13 @@ type Variant struct {
 	Weight int    `json:"weight"`
 }
 
+// AssignmentConfig contains only what is needed to assign a user to a variant.
+type AssignmentConfig struct {
+	FeatureID string
+	ID        string
+	Variants  []Variant
+}
+
 // Metric defines a tracked conversion metric.
 type Metric struct {
 	Key         string `json:"key"`
@@ -39,6 +46,7 @@ type Metric struct {
 
 // Experiment represents an A/B test associated with a feature.
 type Experiment struct {
+	FeatureID             string     `json:"featureId,omitempty"`
 	ID                    string     `json:"id"`
 	WorkspaceKey          string     `json:"workspaceKey"`
 	FeatureKey            string     `json:"featureKey"`

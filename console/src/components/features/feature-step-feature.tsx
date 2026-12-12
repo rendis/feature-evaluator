@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { FeatureDraft } from './feature-builder-utils';
@@ -18,30 +17,25 @@ import {
 import { normalizeResourceKey, slugifyResourceKey } from '@/lib/resource-key';
 import { authProfileQueries } from '@/queries/auth-profile-queries';
 
-
 interface StepFeatureProps {
   draft: FeatureDraft;
-  derivedKey: string;
   isEditing: boolean;
   onChange: Dispatch<SetStateAction<FeatureDraft>>;
 }
 
-export function StepFeature({ draft, derivedKey, isEditing, onChange }: StepFeatureProps) {
+export function StepFeature({ draft, isEditing, onChange }: StepFeatureProps) {
   const { t } = useTranslation('features');
-  const { data: authProfiles = [] } = useQuery(authProfileQueries.list());
-  const activeProfiles = authProfiles.filter((p) => p.active);
-  const [autoSlug, setAutoSlug] = useState(!isEditing);
-
   const handleNameChange = (value: string) => {
     onChange((c) => ({
       ...c,
       name: value,
-      ...(autoSlug && !isEditing ? { key: slugifyResourceKey(value) } : {}),
+      ...(!isEditing && (!c.key || c.key === slugifyResourceKey(c.name))
+        ? { key: slugifyResourceKey(value) }
+        : {}),
     }));
   };
 
   const handleKeyChange = (value: string) => {
-    setAutoSlug(false);
     onChange((c) => ({ ...c, key: normalizeResourceKey(value) }));
   };
 
@@ -65,7 +59,7 @@ export function StepFeature({ draft, derivedKey, isEditing, onChange }: StepFeat
         {isEditing ? (
           <div className="space-y-2">
             <Label>{t('fields.key')}</Label>
-            <div className="text-muted-foreground border-border/70 bg-muted/35 flex h-10 items-center rounded-md border px-3 font-mono text-sm">
+            <div className="text-muted-foreground border-border/70 bg-muted/35 flex min-h-10 items-center rounded-md border px-3 py-1 font-mono wrap-anywhere text-sm">
               {draft.key}
             </div>
           </div>
@@ -74,7 +68,7 @@ export function StepFeature({ draft, derivedKey, isEditing, onChange }: StepFeat
             <Label htmlFor="feature-key">{t('fields.key')}</Label>
             <Input
               id="feature-key"
-              value={autoSlug ? derivedKey : draft.key}
+              value={draft.key}
               onChange={(e) => handleKeyChange(e.target.value)}
               onBlur={handleKeyBlur}
               placeholder="my_feature"
@@ -94,15 +88,25 @@ export function StepFeature({ draft, derivedKey, isEditing, onChange }: StepFeat
         />
       </div>
 
+      <AccessFields draft={draft} onChange={onChange} />
+    </div>
+  );
+}
+
+function AccessFields({ draft, onChange }: Omit<StepFeatureProps, 'isEditing'>) {
+  const { t } = useTranslation('features');
+  const { data: authProfiles = [], isError, isLoading } = useQuery(authProfileQueries.list());
+  const activeProfiles = authProfiles.filter((p) => p.active);
+
+  return (
+    <>
       <div className="space-y-2">
-        <Label>{t('fields.accessPolicy')}</Label>
+        <Label htmlFor="feature-access">{t('fields.accessPolicy')}</Label>
         <Select
           value={draft.accessPolicy}
-          onValueChange={(v) =>
-            onChange((c) => ({ ...c, accessPolicy: v as FeatureAccessPolicy }))
-          }
+          onValueChange={(v) => onChange((c) => ({ ...c, accessPolicy: v as FeatureAccessPolicy }))}
         >
-          <SelectTrigger>
+          <SelectTrigger id="feature-access">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -118,18 +122,18 @@ export function StepFeature({ draft, derivedKey, isEditing, onChange }: StepFeat
 
       {draft.accessPolicy !== 'public' ? (
         <div className="space-y-2">
-          <Label>Auth Profile</Label>
+          <Label htmlFor="feature-profile">{t('fields.authProfile')}</Label>
           <Select
             value={draft.authProfileKey || '__none__'}
             onValueChange={(v) =>
               onChange((c) => ({ ...c, authProfileKey: v === '__none__' ? '' : v }))
             }
           >
-            <SelectTrigger>
-              <SelectValue placeholder="Selecciona un Auth Profile activo" />
+            <SelectTrigger id="feature-profile">
+              <SelectValue placeholder={t('form.profilePlaceholder')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__none__">Sin Auth Profile</SelectItem>
+              <SelectItem value="__none__">{t('form.noProfile')}</SelectItem>
               {activeProfiles.map((profile) => (
                 <SelectItem key={profile.key} value={profile.key}>
                   {profile.name}
@@ -137,9 +141,17 @@ export function StepFeature({ draft, derivedKey, isEditing, onChange }: StepFeat
               ))}
             </SelectContent>
           </Select>
-          <p className="text-muted-foreground text-xs">Solo se listan Auth Profiles activos.</p>
+          <p className="text-muted-foreground text-xs" role="status">
+            {isError
+              ? t('form.profilesError')
+              : isLoading
+                ? t('actions.loading', { ns: 'common' })
+                : activeProfiles.length
+                  ? t('form.activeProfiles')
+                  : t('form.createProfileFirst')}
+          </p>
         </div>
       ) : null}
-    </div>
+    </>
   );
 }

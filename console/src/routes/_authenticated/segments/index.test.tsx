@@ -1,12 +1,12 @@
 import * as rq from '@tanstack/react-query';
 import { act } from '@testing-library/react';
 
-import { SegmentsPage } from './index';
+import { Route } from './index';
 
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@/test/test-utils';
 import { segmentQueries } from '@/queries/segment-queries';
+import { fireEvent, render, screen } from '@/test/test-utils';
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
@@ -17,7 +17,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
 });
 
 vi.mock('@tanstack/react-router', () => ({
-  createFileRoute: () => () => ({}),
+  createFileRoute: () => (options: unknown) => ({ options }),
   useNavigate: () => vi.fn(),
 }));
 
@@ -59,6 +59,9 @@ vi.mock('@/queries/segment-queries', () => ({
 
 const mockedUseSuspenseQuery = vi.mocked(rq.useSuspenseQuery);
 const mockedSegmentList = vi.mocked(segmentQueries.list);
+
+if (!Route.options.component) throw new Error('Expected a route component');
+const SegmentsPage = Route.options.component;
 
 describe('SegmentsPage', () => {
   it('debounces search before rebuilding the list query', async () => {

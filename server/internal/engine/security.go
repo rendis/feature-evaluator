@@ -3,12 +3,14 @@ package engine
 import (
 	"fmt"
 	"strings"
+
+	"github.com/expr-lang/expr/ast"
+	"github.com/expr-lang/expr/parser"
 )
 
 // Security limits for expression evaluation.
 const (
 	MaxASTDepth        = 10
-	MaxNodes           = 100
 	MaxInSegmentCalls  = 5
 	MaxStringLitLength = 1000
 )
@@ -20,124 +22,108 @@ var denyList = []string{
 	"eval", "Function", "process",
 }
 
-// ValidateExpression checks an expression for security violations.
-func ValidateExpression(expr string) error {
-	// Check deny-list
-	lower := strings.ToLower(expr)
+// ValidateExpression checks an expression before a caller compiles it with a
+// specialized environment, such as an external API response.
+func ValidateExpression(expression string) error {
+	_, err := inspectExpression(expression)
+	return err
+}
+
+func validateSource(expression string) error {
+	lower := strings.ToLower(expression)
 	for _, pattern := range denyList {
 		if strings.Contains(lower, strings.ToLower(pattern)) {
 			return fmt.Errorf("expression contains forbidden pattern: %s", pattern)
 		}
 	}
-
-	// Check string literal length
-	if err := checkStringLiterals(expr); err != nil {
-		return err
-	}
-
-	// Count inSegment calls
-	count := strings.Count(expr, "inSegment(")
-	if count > MaxInSegmentCalls {
-		return fmt.Errorf("expression contains %d inSegment() calls, max is %d", count, MaxInSegmentCalls)
-	}
-
-	// Validate dateBefore/dateAfter argument count
-	if err := validateDateFunctionArgs(expr); err != nil {
-		return err
-	}
-
 	return nil
 }
 
-// validateDateFunctionArgs checks that dateBefore() and dateAfter() calls have exactly 2 arguments.
-func validateDateFunctionArgs(expr string) error {
-	for _, fn := range []string{"dateBefore", "dateAfter"} {
-		if err := checkFunctionArgCount(expr, fn, 2); err != nil {
-			return err
-		}
-	}
-	return nil
+// expressionChecks inspects syntax nodes, never textual lookalikes in
+// comments or strings. It can be used by the compiler or a standalone parse.
+type expressionChecks struct {
+	segments     []string
+	externalAPIs map[string]struct{}
+	err          error
 }
 
-// checkFunctionArgCount verifies every call to fn in expr has exactly expectedArgs arguments.
-func checkFunctionArgCount(expr, fn string, expectedArgs int) error {
-	search := fn + "("
-	idx := 0
-	for {
-		pos := strings.Index(expr[idx:], search)
-		if pos == -1 {
-			return nil
+func (v *expressionChecks) Visit(node *ast.Node) {
+	if v.err != nil {
+		return
+	}
+	switch n := (*node).(type) {
+	case *ast.StringNode:
+		if len(n.Value) > MaxStringLitLength {
+			v.err = fmt.Errorf("string literal exceeds %d bytes", MaxStringLitLength)
 		}
-		argStart := idx + pos + len(search)
-		commas := countTopLevelCommas(expr, argStart)
-		if commas != expectedArgs-1 {
-			return fmt.Errorf("%s() requires exactly %d arguments (dateValue, refValue)", fn, expectedArgs)
-		}
-		idx = argStart
+	case *ast.CallNode:
+		v.visitCall(n)
 	}
 }
 
-// countTopLevelCommas counts commas at parenthesis depth 1 starting from pos until the matching ')'.
-func countTopLevelCommas(expr string, pos int) int {
-	depth, commas := 1, 0
-	for i := pos; i < len(expr) && depth > 0; i++ {
-		switch expr[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case ',':
-			if depth == 1 {
-				commas++
+func (v *expressionChecks) visitCall(n *ast.CallNode) {
+	id, ok := n.Callee.(*ast.IdentifierNode)
+	if !ok {
+		return
+	}
+	name := id.Value
+	switch name {
+	case "dateBefore", "dateAfter":
+		if len(n.Arguments) != 2 {
+			v.err = fmt.Errorf("%s requires exactly two arguments", name)
+		}
+	case "inSegment", "externalApi":
+		key, ok := literalKey(n)
+		if !ok {
+			v.err = fmt.Errorf("%s requires one non-empty string literal", name)
+			return
+		}
+		if name == "inSegment" {
+			v.segments = append(v.segments, key)
+			if len(v.segments) > MaxInSegmentCalls {
+				v.err = fmt.Errorf("expression exceeds the maximum of %d inSegment() calls", MaxInSegmentCalls)
 			}
+		} else {
+			if v.externalAPIs == nil {
+				v.externalAPIs = make(map[string]struct{})
+			}
+			v.externalAPIs[key] = struct{}{}
 		}
 	}
-	return commas
 }
 
-func checkStringLiterals(expr string) error {
-	inStr := false
-	strStart := 0
-	quote := byte(0)
-
-	for i := 0; i < len(expr); i++ {
-		ch := expr[i]
-		if !inStr && (ch == '"' || ch == '\'') {
-			inStr = true
-			strStart = i
-			quote = ch
-		} else if inStr && ch == quote && (i == 0 || expr[i-1] != '\\') {
-			length := i - strStart - 1
-			if length > MaxStringLitLength {
-				return fmt.Errorf("expression contains string literal exceeding %d characters", MaxStringLitLength)
-			}
-			inStr = false
-		}
+func literalKey(n *ast.CallNode) (string, bool) {
+	if len(n.Arguments) != 1 {
+		return "", false
 	}
-	return nil
+	key, ok := n.Arguments[0].(*ast.StringNode)
+	if !ok || strings.TrimSpace(key.Value) == "" {
+		return "", false
+	}
+	return key.Value, true
 }
 
-// ExtractInSegmentKeys extracts all segment keys from inSegment() calls in an expression.
-func ExtractInSegmentKeys(expr string) []string {
-	var keys []string
-	search := "inSegment("
-	idx := 0
-	for {
-		pos := strings.Index(expr[idx:], search)
-		if pos == -1 {
-			break
-		}
-		start := idx + pos + len(search)
-		// Find the closing quote and paren
-		if start < len(expr) && (expr[start] == '"' || expr[start] == '\'') {
-			quoteChar := expr[start]
-			end := strings.IndexByte(expr[start+1:], quoteChar)
-			if end != -1 {
-				key := expr[start+1 : start+1+end]
-				keys = append(keys, key)
-			}
-		}
-		idx = start
+func inspectExpression(expression string) (*expressionChecks, error) {
+	if err := validateSource(expression); err != nil {
+		return nil, err
 	}
-	return keys
+	tree, err := parser.Parse(expression)
+	if err != nil {
+		return nil, fmt.Errorf("parsing expression: %w", err)
+	}
+	checks := &expressionChecks{}
+	ast.Walk(&tree.Node, checks)
+	return checks, checks.err
+}
+
+// ExtractInSegmentKeys reads literal keys from the same syntax as the VM.
+func ExtractInSegmentKeys(expression string) []string {
+	if !strings.Contains(expression, "inSegment") {
+		return nil
+	}
+	checks, err := inspectExpression(expression)
+	if err != nil {
+		return nil
+	}
+	return checks.segments
 }

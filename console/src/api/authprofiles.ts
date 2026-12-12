@@ -16,6 +16,8 @@ export interface CreateAuthProfileRequest {
 }
 
 export interface UpdateAuthProfileRequest {
+  expectedId?: string;
+  expectedVersion?: number;
   key: string;
   name: string;
   active: boolean;
@@ -51,8 +53,9 @@ export interface AuthProfileTestResponse {
 }
 
 export const authProfilesApi = {
-  list: () => api.get<{ data: AuthProfile[] }>(BASE).then((r) => r.data),
-  get: (key: string) => api.get<AuthProfile>(`${BASE}/${key}`),
+  list: (signal?: AbortSignal) =>
+    api.get<{ data: AuthProfile[] }>(BASE, signal).then((r) => r.data),
+  get: (key: string, signal?: AbortSignal) => api.get<AuthProfile>(`${BASE}/${key}`, signal),
   create: (data: CreateAuthProfileRequest) => api.post<AuthProfile>(BASE, data),
   update: (key: string, data: UpdateAuthProfileRequest) =>
     api.put<AuthProfile>(`${BASE}/${key}`, data),

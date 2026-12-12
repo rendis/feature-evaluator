@@ -1,3 +1,4 @@
+import * as Tabs from '@radix-ui/react-tabs';
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -14,61 +15,49 @@ import { packQueries } from '@/queries/pack-queries';
 export const Route = createFileRoute('/_authenticated/settings/packs/$packKey/')({
   component: PackDetailPage,
   pendingComponent: () => <LoadingSkeleton rows={8} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
-
-type TabValue = 'features' | 'activations';
 
 function PackDetailPage() {
   const { packKey } = Route.useParams();
   const { t } = useTranslation('packs');
   const { data: pack } = useSuspenseQuery(packQueries.detail(packKey));
-  const [activeTab, setActiveTab] = useState<TabValue>('features');
-  const [editOpen, setEditOpen] = useState(false);
+  const [editing, setEditing] = useState<typeof pack>();
 
   return (
     <div className="space-y-6">
-      <PackDetailHeader pack={pack} onEdit={() => setEditOpen(true)} />
+      <PackDetailHeader pack={pack} onEdit={() => setEditing(pack)} />
 
-      <div className="border-b">
-        <nav className="flex gap-4">
-          <button
-            type="button"
-            onClick={() => setActiveTab('features')}
-            className={`border-b-2 px-1 pb-3 text-sm font-medium transition-colors ${
-              activeTab === 'features'
-                ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {t('tabs.features')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('activations')}
-            className={`border-b-2 px-1 pb-3 text-sm font-medium transition-colors ${
-              activeTab === 'activations'
-                ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {t('tabs.activations')}
-          </button>
-        </nav>
-      </div>
-
-      {activeTab === 'features' ? (
-        <PackFeaturesTab pack={pack} />
-      ) : (
-        <PackActivationsTab pack={pack} />
-      )}
-
+      <Tabs.Root key={pack.key} defaultValue="features">
+        <Tabs.List className="mb-5 flex gap-5 border-b" aria-label={pack.name}>
+          {(['features', 'activations'] as const).map((tab) => (
+            <Tabs.Trigger
+              key={tab}
+              value={tab}
+              className="border-b-2 border-transparent px-1 pb-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-primary data-[state=active]:text-primary"
+            >
+              {t(`tabs.${tab}`)}
+              {tab === 'features' && (
+                <span aria-hidden="true" className="ml-1.5 text-xs tabular-nums">
+                  {pack.resolvedFeatureCount ?? pack.featureKeys.length}
+                </span>
+              )}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+        <Tabs.Content value="features">
+          <PackFeaturesTab pack={pack} />
+        </Tabs.Content>
+        <Tabs.Content value="activations">
+          <PackActivationsTab pack={pack} />
+        </Tabs.Content>
+      </Tabs.Root>
       <PackForm
-        pack={pack}
-        open={editOpen}
-        onOpenChange={setEditOpen}
+        pack={editing}
+        open={!!editing && editing.key === pack.key}
+        onOpenChange={(open) => {
+          if (!open) setEditing(undefined);
+        }}
       />
     </div>
   );

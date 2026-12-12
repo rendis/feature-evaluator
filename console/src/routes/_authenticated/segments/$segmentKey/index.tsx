@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, useSuspenseQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useSuspenseQueries } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Database, FileJson, Pencil, Trash2, Upload } from 'lucide-react';
 import { useState } from 'react';
@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { ListSegmentRecordsParams } from '@/api/segments';
+import type { Segment } from '@/api/types';
 
 import { ImportWizard } from '@/components/segments/import-wizard/import-wizard';
 import { SegmentForm } from '@/components/segments/segment-form';
@@ -17,36 +18,49 @@ import { ApiErrorState } from '@/components/shared/error-state';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PermissionButton } from '@/components/shared/permission-button';
 import { Button } from '@/components/ui/button';
+import { useDebounce } from '@/hooks/use-debounce';
+import { usePermissions } from '@/hooks/use-permissions';
+import { getVisibleErrorMessage } from '@/lib/display-error';
 import { useDeleteSegment } from '@/mutations/segment-mutations';
 import { segmentQueries } from '@/queries/segment-queries';
 
 export const Route = createFileRoute('/_authenticated/segments/$segmentKey/')({
   component: SegmentDetailPage,
   pendingComponent: () => <LoadingSkeleton rows={8} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function SegmentImportView({
   onClose,
-  segmentKey,
+  onImported,
+  segment,
 }: {
   onClose: () => void;
-  segmentKey: string;
+  onImported: () => void;
+  segment: Segment;
 }) {
   const { t } = useTranslation('segments');
 
   return (
     <div className="min-w-0 space-y-6">
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" onClick={onClose}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t('actions.back', { ns: 'common' })}
+          onClick={onClose}
+        >
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <h1 className="text-2xl font-bold">{t('import.title')}</h1>
       </div>
       <div className="mx-auto max-w-4xl">
-        <ImportWizard segmentKey={segmentKey} onClose={onClose} />
+        <ImportWizard
+          segmentKey={segment.key}
+          expectedUpdatedAt={segment.updatedAt}
+          onClose={onClose}
+          onImported={onImported}
+        />
       </div>
     </div>
   );
@@ -54,49 +68,48 @@ function SegmentImportView({
 
 function SegmentDetailPage() {
   const { segmentKey } = Route.useParams();
+  return <SegmentDetail key={segmentKey} segmentKey={segmentKey} />;
+}
+
+function SegmentDetail({ segmentKey }: { segmentKey: string }) {
+  const { can } = usePermissions();
+  const canWrite = can('segments.write');
   const { t } = useTranslation('segments');
-  const navigate = useNavigate();
-  const deleteSegment = useDeleteSegment();
-
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
+  // Keep the revision visible when the editor opened, even after a background refresh.
+  const [activeEditor, setEditor] = useState<{
+    action: 'edit' | 'delete' | 'import';
+    segment: Segment;
+  } | null>(null);
+  const editor = canWrite ? activeEditor : null;
+  const close = () => setEditor(null);
   const [activeTab, setActiveTab] = useState<'schema' | 'data'>('schema');
-  const [recordParams, setRecordParams] = useState<ListSegmentRecordsParams>({ page: 1, pageSize: 20 });
-
-  const { data: segment } = useSuspenseQuery(segmentQueries.detail(segmentKey));
-  const { data: schemaData } = useSuspenseQuery(segmentQueries.schema(segmentKey));
-  const {
-    data: recordsData,
-    isLoading: isRecordsLoading,
-    isFetching: isRecordsFetching,
-  } = useQuery({
-    ...segmentQueries.records(segmentKey, recordParams),
-    enabled: segment.recordCount > 0 && activeTab === 'data',
-    placeholderData: keepPreviousData,
+  const [recordParams, setRecordParams] = useState<ListSegmentRecordsParams>({
+    page: 1,
+    pageSize: 20,
   });
 
-  const handleDelete = () => {
-    deleteSegment.mutate(segment.key, {
-      onSuccess: () => {
-        toast.success(t('delete.success'));
-        void navigate({ to: '/segments' });
-      },
-      onError: () => toast.error(t('delete.error')),
-    });
-  };
+  const [{ data: segment }, { data: schemaData }] = useSuspenseQueries({
+    queries: [segmentQueries.detail(segmentKey), segmentQueries.schema(segmentKey)],
+  });
+  const showData = segment.recordCount > 0 && activeTab === 'data';
 
-  if (importOpen) {
-    return <SegmentImportView segmentKey={segmentKey} onClose={() => setImportOpen(false)} />;
+  if (editor?.action === 'import') {
+    return (
+      <SegmentImportView
+        segment={editor.segment}
+        onClose={close}
+        onImported={() => setRecordParams({ page: 1, pageSize: 20 })}
+      />
+    );
   }
 
   return (
     <div className="min-w-0 space-y-8">
       <SegmentDetailHeader
         segment={segment}
-        onEdit={() => setEditOpen(true)}
-        onDelete={() => setDeleteOpen(true)}
-        onImport={() => setImportOpen(true)}
+        onEdit={() => setEditor({ action: 'edit', segment })}
+        onDelete={() => setEditor({ action: 'delete', segment })}
+        onImport={() => setEditor({ action: 'import', segment })}
       />
 
       <div className="flex gap-2 border-b">
@@ -115,35 +128,103 @@ function SegmentDetailPage() {
       </div>
 
       {segment.recordCount === 0 ? (
-        <EmptyState title={t('data.empty')} description={t('empty.description')} />
-      ) : null}
-
-      {segment.recordCount > 0 && activeTab === 'schema' ? <SegmentSchemaPanel schemaData={schemaData} /> : null}
-
-      {segment.recordCount > 0 && activeTab === 'data' ? (
-        <SegmentRecordTable
-          data={recordsData}
-          isLoading={isRecordsLoading}
-          isFetching={isRecordsFetching}
-          previewFields={schemaData.previewFields}
-          query={recordParams.q ?? ''}
-          onQueryChange={(q) => setRecordParams((current) => ({ ...current, q, page: 1 }))}
-          onPageChange={(page) => setRecordParams((current) => ({ ...current, page }))}
+        <EmptyState
+          title={t('data.empty')}
+          description={canWrite ? t('data.importHint') : undefined}
         />
       ) : null}
 
-      <ConfirmDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        title={t('delete.title')}
-        description={t('delete.description', { key: segment.key })}
-        variant="destructive"
-        onConfirm={handleDelete}
-        loading={deleteSegment.isPending}
-      />
+      {segment.recordCount > 0 && activeTab === 'schema' ? (
+        <SegmentSchemaPanel schemaData={schemaData} />
+      ) : null}
 
-      <SegmentForm segment={segment} open={editOpen} onOpenChange={setEditOpen} />
+      {showData && (
+        <SegmentRecords
+          segmentKey={segmentKey}
+          previewFields={schemaData.previewFields}
+          params={recordParams}
+          onChange={setRecordParams}
+        />
+      )}
+
+      {editor?.action === 'delete' && (
+        <SegmentDeleteDialog segment={editor.segment} onOpenChange={close} />
+      )}
+      {editor?.action === 'edit' && (
+        <SegmentForm segment={editor.segment} open onOpenChange={close} />
+      )}
     </div>
+  );
+}
+
+function SegmentRecords({
+  segmentKey,
+  previewFields,
+  params,
+  onChange,
+}: {
+  segmentKey: string;
+  previewFields: string[];
+  params: ListSegmentRecordsParams;
+  onChange: (params: ListSegmentRecordsParams) => void;
+}) {
+  const query = useDebounce(params.q, 250);
+  const searching = query !== params.q;
+  const records = useQuery({
+    ...segmentQueries.records(segmentKey, { ...params, q: query }),
+    enabled: !searching,
+    placeholderData: keepPreviousData,
+  });
+
+  if (records.error) {
+    return <ApiErrorState error={records.error} onRetry={() => void records.refetch()} />;
+  }
+
+  return (
+    <SegmentRecordTable
+      data={records.data}
+      isLoading={records.isLoading}
+      isFetching={records.isFetching || searching}
+      previewFields={previewFields}
+      query={params.q ?? ''}
+      onQueryChange={(q) => onChange({ ...params, q, page: 1 })}
+      onPageChange={(page) => onChange({ ...params, page })}
+    />
+  );
+}
+
+function SegmentDeleteDialog({
+  segment,
+  onOpenChange,
+}: {
+  segment: Segment;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { t } = useTranslation('segments');
+  const navigate = useNavigate();
+  const deleteSegment = useDeleteSegment();
+
+  const handleDelete = () => {
+    if (deleteSegment.isPending) return;
+    deleteSegment.mutate(segment, {
+      onSuccess: () => {
+        toast.success(t('delete.success'));
+        void navigate({ to: '/segments' });
+      },
+      onError: (error) => toast.error(getVisibleErrorMessage(error, t('delete.error'))),
+    });
+  };
+
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={onOpenChange}
+      title={t('delete.title')}
+      description={t('delete.description', { key: segment.key })}
+      variant="destructive"
+      onConfirm={handleDelete}
+      loading={deleteSegment.isPending}
+    />
   );
 }
 
@@ -153,7 +234,7 @@ function SegmentDetailHeader({
   onDelete,
   onImport,
 }: {
-  segment: { name: string; key: string; description: string; recordCount: number };
+  segment: Segment;
   onEdit: () => void;
   onDelete: () => void;
   onImport: () => void;
@@ -164,17 +245,29 @@ function SegmentDetailHeader({
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" onClick={() => navigate({ to: '/segments' })}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t('actions.back', { ns: 'common' })}
+          onClick={() => navigate({ to: '/segments' })}
+        >
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <div>
+        <div className="min-w-0 break-words">
           <h1 className="text-2xl font-bold">{segment.name}</h1>
           <p className="text-muted-foreground font-mono text-sm">{segment.key}</p>
-          <p className="text-muted-foreground text-sm">{t('data.recordCountLabel', { count: segment.recordCount })}</p>
+          <p className="text-muted-foreground text-sm">
+            {t('data.recordCountLabel', { count: segment.recordCount })}
+          </p>
         </div>
       </div>
-      <div className="flex items-center gap-2">
-        <PermissionButton permission="segments.write" variant="outline" size="sm" onClick={onImport}>
+      <div className="flex flex-wrap items-center gap-2">
+        <PermissionButton
+          permission="segments.write"
+          variant="outline"
+          size="sm"
+          onClick={onImport}
+        >
           <Upload className="mr-1 h-3 w-3" />
           {t('import.title')}
         </PermissionButton>
@@ -187,6 +280,7 @@ function SegmentDetailHeader({
           variant="outline"
           size="sm"
           className="text-destructive"
+          aria-label={t('delete.title')}
           onClick={onDelete}
         >
           <Trash2 className="h-3 w-3" />
@@ -210,6 +304,7 @@ function TabButton({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium ${
         active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground'

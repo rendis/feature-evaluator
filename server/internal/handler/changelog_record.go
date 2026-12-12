@@ -5,8 +5,8 @@ import (
 	"log/slog"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rendis/feature-evaluator/internal/domain/background"
 	"github.com/rendis/feature-evaluator/internal/domain/changelog"
-	"github.com/rendis/feature-evaluator/internal/domain/workspace"
 	"github.com/rendis/feature-evaluator/internal/server/middleware"
 )
 
@@ -24,11 +24,7 @@ func recordChange(c *gin.Context, svc *changelog.Service, entry *changelog.Chang
 		entry.ActorType = changelog.ActorUser
 	}
 
-	// Carry workspace key into the background goroutine so the repo
-	// correctly scopes the inserted changelog entry.
-	bgCtx := workspace.WithKey(context.Background(), middleware.GetWorkspaceKey(c))
-
-	go func() {
+	background.Go(c.Request.Context(), func(bgCtx context.Context) {
 		if err := svc.Record(bgCtx, entry); err != nil {
 			slog.Error("recording changelog", "error", err,
 				"entityType", entry.EntityType,
@@ -36,5 +32,5 @@ func recordChange(c *gin.Context, svc *changelog.Service, entry *changelog.Chang
 				"action", entry.Action,
 			)
 		}
-	}()
+	})
 }

@@ -24,6 +24,15 @@ function actionVariant(action: string): 'success' | 'destructive' | 'secondary' 
   }
 }
 
+export function ChangeAction({ entry }: { entry: ChangeEntry }) {
+  const { t } = useTranslation('history');
+  const assignment =
+    entry.entityType === 'pack' &&
+    entry.fieldChanges?.find((change) => change.field === 'activation');
+  if (assignment) return t(assignment.newValue ? 'changes.assigned' : 'changes.removed');
+  return t(`action.${entry.action}`);
+}
+
 export function ChangeEventCard({ entry, onClick }: ChangeEventCardProps) {
   const { t } = useTranslation('history');
   const { formatDateTime } = useLocaleFormatters();
@@ -38,14 +47,16 @@ export function ChangeEventCard({ entry, onClick }: ChangeEventCardProps) {
     >
       <div className="flex-1 min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={actionVariant(entry.action)}>{t(`action.${entry.action}`)}</Badge>
+          <Badge variant={actionVariant(entry.action)}>
+            <ChangeAction entry={entry} />
+          </Badge>
           <Badge variant="outline">{t(`entityType.${entry.entityType}`)}</Badge>
           <span className="truncate font-medium text-sm">{entry.entityKey}</span>
           {entry.parentKey ? (
             <span className="text-muted-foreground text-xs">({entry.parentKey})</span>
           ) : null}
         </div>
-        <div className="text-muted-foreground mt-1 flex items-center gap-3 text-xs">
+        <div className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs wrap-anywhere">
           <span>{entry.actor}</span>
           <span>{formatDateTime(entry.createdAt)}</span>
           {hasChanges ? (

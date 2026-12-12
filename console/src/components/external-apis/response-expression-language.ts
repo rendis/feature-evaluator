@@ -1,20 +1,10 @@
-
 import { jsonSchemaToExample } from './external-api-builder-utils';
 
 import type { DraftVariableConfig } from './external-api-builder-utils';
-import type {
-  ExternalApiExpressionAction,
-  ExternalApiExpressionProfile,
-} from '@/api/types';
+import type { ExternalApiExpressionAction, ExternalApiExpressionProfile } from '@/api/types';
 
 export type ResponseExpressionValueType =
-  | 'object'
-  | 'array'
-  | 'string'
-  | 'number'
-  | 'boolean'
-  | 'null'
-  | 'unknown';
+  'object' | 'array' | 'string' | 'number' | 'boolean' | 'null' | 'unknown';
 
 type CompletionKind = 'start' | 'member' | 'predicate' | 'rhs' | 'logic';
 type StartBoundary = 'empty' | 'group' | 'logical' | 'after-not';
@@ -283,7 +273,12 @@ export function buildResponseExpressionCatalog({
     'object',
     'Response envelope. Use response.status, response.header and response.body.',
   );
-  registerNode(symbols, 'response.status', 'number', 'HTTP status code returned by the upstream service.');
+  registerNode(
+    symbols,
+    'response.status',
+    'number',
+    'HTTP status code returned by the upstream service.',
+  );
   registerNode(
     symbols,
     'response.header',
@@ -322,9 +317,30 @@ export function buildResponseExpressionCatalog({
     registerNode(symbols, symbol.path, toValueType(symbol.type), symbol.description);
   }
 
+  registerRequestVariables(symbols, variables);
+
+  const responseValue = resolveResponseSample(sampleResponseText, schema);
+  if (responseValue !== undefined) {
+    const responseBodyType = inferValueType(responseValue);
+    registerNode(symbols, 'response.body', responseBodyType);
+    updateMemberType(symbols, 'response', 'body', responseBodyType);
+    populateResponseValue(symbols, 'response.body', responseValue);
+  }
+
+  registerResponseHeaders(symbols, responseHeaderKeys);
+
+  return { profile, symbols };
+}
+
+function registerRequestVariables(
+  symbols: Map<string, SymbolNode>,
+  variables: Record<string, DraftVariableConfig>,
+) {
   if (Object.keys(variables).length > 0) {
     registerNode(symbols, 'vars', 'object', 'Request variables available to this external API.');
-    for (const variableName of Object.keys(variables).sort((left, right) => left.localeCompare(right))) {
+    for (const variableName of Object.keys(variables).sort((left, right) =>
+      left.localeCompare(right),
+    )) {
       const variablePath = `vars.${variableName}`;
       addMember(symbols, 'vars', {
         label: variableName,
@@ -336,15 +352,9 @@ export function buildResponseExpressionCatalog({
       registerNode(symbols, variablePath, toExpressionVariableType(variables[variableName]?.type));
     }
   }
+}
 
-  const responseValue = resolveResponseSample(sampleResponseText, schema);
-  if (responseValue !== undefined) {
-    const responseBodyType = inferValueType(responseValue);
-    registerNode(symbols, 'response.body', responseBodyType);
-    updateMemberType(symbols, 'response', 'body', responseBodyType);
-    populateResponseValue(symbols, 'response.body', responseValue);
-  }
-
+function registerResponseHeaders(symbols: Map<string, SymbolNode>, responseHeaderKeys: string[]) {
   addMember(symbols, 'response.header', {
     label: '["header-name"]',
     insertText: '["header-name"]',
@@ -368,8 +378,6 @@ export function buildResponseExpressionCatalog({
     });
     registerNode(symbols, path, 'string');
   }
-
-  return { profile, symbols };
 }
 
 export function getResponseExpressionCompletions({
@@ -399,7 +407,11 @@ export function getResponseExpressionCompletions({
   };
 }
 
-export function shouldAutoTriggerCompletion(_previousText: string, nextText: string, cursor: number): boolean {
+export function shouldAutoTriggerCompletion(
+  _previousText: string,
+  nextText: string,
+  cursor: number,
+): boolean {
   if (cursor < 0 || cursor > nextText.length) {
     return false;
   }
@@ -706,7 +718,11 @@ function parseRHSContext(
   };
 }
 
-function parseLogicContext(left: string, cursor: number, explicit: boolean): ParsedCompletionContext | null {
+function parseLogicContext(
+  left: string,
+  cursor: number,
+  explicit: boolean,
+): ParsedCompletionContext | null {
   if (!explicit) {
     return null;
   }
@@ -794,7 +810,12 @@ function getRHSValues(
   type: ResponseExpressionValueType,
   operator: string,
 ): { label: string; insertText: string; selectionOffset?: number }[] {
-  if (operator === 'contains' || operator === 'startsWith' || operator === 'endsWith' || operator === 'matches') {
+  if (
+    operator === 'contains' ||
+    operator === 'startsWith' ||
+    operator === 'endsWith' ||
+    operator === 'matches'
+  ) {
     return [{ label: '""', insertText: '""', selectionOffset: 1 }];
   }
 
@@ -890,7 +911,10 @@ function populateResponseValue(symbols: Map<string, SymbolNode>, path: string, v
   }
 }
 
-function applyActionTemplate(action: ExternalApiExpressionAction, path: string): {
+function applyActionTemplate(
+  action: ExternalApiExpressionAction,
+  path: string,
+): {
   text: string;
   selectionOffset?: number;
 } {
@@ -1015,7 +1039,9 @@ function isCompleteClause(text: string): boolean {
   return COMPLETE_CLAUSE_REGEX.test(text.trimEnd());
 }
 
-function toExpressionVariableType(type: DraftVariableConfig['type'] | undefined): ResponseExpressionValueType {
+function toExpressionVariableType(
+  type: DraftVariableConfig['type'] | undefined,
+): ResponseExpressionValueType {
   switch (type) {
     case 'string':
       return 'string';

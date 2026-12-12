@@ -86,31 +86,114 @@ vi.mock('@/mutations/rule-mutations', () => ({
   }),
 }));
 
-describe('RuleBuilder', () => {
-  const feature = {
-    id: 'feature-id',
-    key: 'feature-a',
-    name: 'Feature A',
-    description: '',
-    enabled: true,
-    valueType: 'string' as const,
-    defaultValue: '',
-    metadata: {},
-    tags: [] as { key: string; name: string; color: string }[],
-    inputContract: { headers: [] },
-    createdAt: '',
-    updatedAt: '',
-    createdBy: '',
-    updatedBy: '',
-  };
+const feature = {
+  id: 'feature-id',
+  key: 'feature-a',
+  name: 'Feature A',
+  description: '',
+  enabled: true,
+  valueType: 'string' as const,
+  defaultValue: '',
+  metadata: {},
+  tags: [] as { key: string; name: string; color: string }[],
+  inputContract: { headers: [] },
+  createdAt: '',
+  updatedAt: '',
+  createdBy: '',
+  updatedBy: '',
+};
 
-  afterEach(() => {
-    ruleMutationState.createMutate.mockReset();
-    ruleMutationState.deleteMutate.mockReset();
-    ruleMutationState.updateMutate.mockReset();
-    ruleMutationState.createPending = false;
-    ruleMutationState.deletePending = false;
-    ruleMutationState.updatePending = false;
+afterEach(() => {
+  ruleMutationState.createMutate.mockReset();
+  ruleMutationState.deleteMutate.mockReset();
+  ruleMutationState.updateMutate.mockReset();
+  ruleMutationState.createPending = false;
+  ruleMutationState.deletePending = false;
+  ruleMutationState.updatePending = false;
+});
+
+const rule = {
+  id: 'existing',
+  name: 'Rule',
+  expression: 'authenticated == true',
+  value: 'yes',
+  metadata: {},
+  sourceBindings: { segments: [] },
+  externalApiBindings: [],
+  updatedAt: '2026-10-11T10:10:02.007234Z',
+  createdAt: '',
+  priority: 1,
+  enabled: true,
+};
+
+describe('RuleBuilder priorities and deletion', () => {
+  it('lets an existing rule keep a legacy priority when editing its name', () => {
+    render(<RuleBuilder feature={feature} rule={{ ...rule, priority: -1 }} />);
+    expect(screen.getByLabelText('fields.priority')).toHaveAttribute('aria-invalid', 'false');
+    fireEvent.change(screen.getByLabelText('fields.name'), { target: { value: 'New name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'actions.save' }));
+    expect(ruleMutationState.updateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ priority: -1 }) }),
+      expect.any(Object),
+    );
+  });
+
+  it('deletes only the revision that was loaded into the editor', async () => {
+    const user = userEvent.setup();
+    const view = render(<RuleBuilder feature={feature} rule={rule} />);
+    view.rerender(
+      <RuleBuilder
+        feature={feature}
+        rule={{ ...rule, updatedAt: '2026-10-11T10:10:02.907234Z' }}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'actions.delete' }));
+    await user.click(screen.getByRole('button', { name: 'actions.confirm' }));
+    expect(ruleMutationState.deleteMutate).toHaveBeenCalledWith(
+      { ruleId: rule.id, expectedUpdatedAt: rule.updatedAt },
+      expect.any(Object),
+    );
+  });
+
+  it('rejects empty, fractional and out of range priorities without truncating the input', () => {
+    render(<RuleBuilder feature={feature} rule={rule} />);
+    const input = screen.getByLabelText('fields.priority');
+    const save = screen.getByRole('button', { name: 'actions.save' });
+    for (const value of ['', '1.5', '-1', '10001']) {
+      fireEvent.change(input, { target: { value } });
+      expect(input).toHaveValue(value === '' ? null : Number(value));
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      fireEvent.click(save);
+      expect(ruleMutationState.updateMutate).not.toHaveBeenCalled();
+    }
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.click(save);
+    expect(ruleMutationState.updateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ priority: 0 }) }),
+      expect.any(Object),
+    );
+  });
+});
+
+describe('RuleBuilder editing', () => {
+  it('sends the original revision after a background refresh while editing', async () => {
+    const user = userEvent.setup();
+    const view = render(<RuleBuilder feature={feature} rule={rule} />);
+    await user.type(screen.getByLabelText('fields.name'), ' edited');
+    view.rerender(
+      <RuleBuilder
+        feature={feature}
+        rule={{ ...rule, updatedAt: '2026-10-11T10:10:02.907234Z' }}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'actions.save' }));
+    expect(ruleMutationState.updateMutate).toHaveBeenCalledWith(
+      {
+        ruleId: rule.id,
+        data: expect.objectContaining({ expectedUpdatedAt: rule.updatedAt, name: 'Rule edited' }),
+      },
+      expect.any(Object),
+    );
   });
 
   it('renders the rule step with enabled switch', () => {
@@ -119,6 +202,30 @@ describe('RuleBuilder', () => {
     expect(screen.getByRole('switch', { name: 'fields.enabled' })).toBeInTheDocument();
   });
 
+  it('keeps a new JSON rule editable while its value is incomplete', async () => {
+    const user = userEvent.setup();
+    render(<RuleBuilder feature={{ ...feature, valueType: 'json', defaultValue: {} }} />);
+
+    await user.type(screen.getByLabelText('fields.name'), 'JSON rule');
+    fireEvent.change(screen.getByLabelText('fields.value'), { target: { value: '{' } });
+    await user.click(screen.getByRole('button', { name: /expresion/i }));
+    const save = screen.getByRole('button', { name: 'actions.save' });
+    await user.click(save);
+    expect(ruleMutationState.createMutate).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Regla' }));
+    const value = screen.getByLabelText('fields.value');
+    expect(value).toHaveValue('{');
+    fireEvent.change(value, { target: { value: '{"limit":0}' } });
+    await user.click(save);
+    expect(ruleMutationState.createMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ value: { limit: 0 } }),
+      expect.any(Object),
+    );
+  });
+});
+
+describe('RuleBuilder rollout', () => {
   it('renders rollout toggle on the rollout step', async () => {
     const user = userEvent.setup();
 
@@ -159,6 +266,20 @@ describe('RuleBuilder', () => {
     await user.click(rolloutToggle);
     expect(rolloutInput).toBeEnabled();
     expect(rolloutInput).toHaveValue(42);
+  });
+});
+
+describe('RuleBuilder creation', () => {
+  it('accepts the empty string as an explicit string rule value', async () => {
+    const user = userEvent.setup();
+    render(<RuleBuilder feature={feature} />);
+    await user.type(screen.getByLabelText('fields.name'), 'Blank title');
+    await user.click(screen.getByRole('button', { name: /expresion/i }));
+    await user.click(screen.getByRole('button', { name: 'actions.save' }));
+    expect(ruleMutationState.createMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Blank title', expressionMode: 'advanced', value: '' }),
+      expect.any(Object),
+    );
   });
 
   it('submits the expected payload for a new rule when optional sections are disabled', async () => {
@@ -233,13 +354,13 @@ describe('RuleBuilder', () => {
     );
     expect(ruleMutationState.updateMutate).not.toHaveBeenCalled();
   });
+});
 
+describe('RuleBuilder legacy features', () => {
   it('renders even when a legacy feature does not include inputContract', async () => {
     const user = userEvent.setup();
 
-    render(
-      <RuleBuilder feature={{ ...feature, inputContract: undefined as never }} />,
-    );
+    render(<RuleBuilder feature={{ ...feature, inputContract: undefined as never }} />);
 
     // Navigate to expression step to see the canvas
     const expressionTab = screen.getByRole('button', { name: /expresion/i });

@@ -2,20 +2,23 @@ import * as rq from '@tanstack/react-query';
 
 import { WorkspaceSelector } from './workspace-selector';
 
+import { useSidebarStore } from '@/stores/sidebar-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
-import { render, screen, waitFor } from '@/test/test-utils';
-
+import { fireEvent, render, screen } from '@/test/test-utils';
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
     ...actual,
     useQuery: vi.fn().mockReturnValue({
-      data: [
-        { key: 'default', name: 'Default' },
-        { key: 'staging', name: 'Staging' },
-        { key: 'prod', name: 'Production' },
-      ],
+      data: {
+        data: [
+          { key: 'default', name: 'Default' },
+          { key: 'staging', name: 'Staging' },
+          { key: 'prod', name: 'Production' },
+        ],
+        canBootstrap: false,
+      },
       isLoading: false,
     }),
   };
@@ -27,53 +30,64 @@ describe('WorkspaceSelector', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ workspaceKey: 'default' });
     mockedUseQuery.mockReturnValue({
-      data: [
-        { key: 'default', name: 'Default' },
-        { key: 'staging', name: 'Staging' },
-        { key: 'prod', name: 'Production' },
-      ],
+      data: {
+        data: [
+          { key: 'default', name: 'Default' },
+          { key: 'staging', name: 'Staging' },
+          { key: 'prod', name: 'Production' },
+        ],
+        canBootstrap: false,
+      },
       isLoading: false,
     } as ReturnType<typeof rq.useQuery>);
   });
 
   it('renders select trigger when not collapsed', () => {
-    render(<WorkspaceSelector collapsed={false} />);
+    render(<WorkspaceSelector />);
     expect(screen.getByRole('combobox')).toBeInTheDocument();
   });
 
-  it('renders collapsed button when collapsed', () => {
-    render(<WorkspaceSelector collapsed={true} />);
-    expect(screen.getByRole('button')).toBeInTheDocument();
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  it('offers an explicit choice without cycling workspaces when the sidebar is collapsed', () => {
+    useSidebarStore.setState({ collapsed: true });
+    render(<WorkspaceSelector />);
+    const selector = screen.getByRole('combobox', { name: 'selector.switch' });
+    fireEvent.keyDown(selector, { key: 'Enter' });
+    expect(useWorkspaceStore.getState().workspaceKey).toBe('default');
+    expect(screen.getByRole('option', { name: 'Production' })).toBeInTheDocument();
+    useSidebarStore.setState({ collapsed: false });
   });
 
   it('renders select trigger when only one workspace exists', () => {
     mockedUseQuery.mockReturnValue({
-      data: [{ key: 'default', name: 'Default' }],
+      data: { data: [{ key: 'default', name: 'Default' }], canBootstrap: false },
       isLoading: false,
     } as ReturnType<typeof rq.useQuery>);
 
-    render(<WorkspaceSelector collapsed={false} />);
+    render(<WorkspaceSelector />);
     expect(screen.getByRole('combobox')).toBeInTheDocument();
   });
 
   it('returns null when no workspaces exist', () => {
     mockedUseQuery.mockReturnValue({
-      data: [],
+      data: { data: [], canBootstrap: true },
       isLoading: false,
     } as ReturnType<typeof rq.useQuery>);
 
-    const { container } = render(<WorkspaceSelector collapsed={false} />);
+    const { container } = render(<WorkspaceSelector />);
     expect(container.firstChild).toBeNull();
   });
 
-  it('reconciles an invalid workspace key to the first active workspace', async () => {
-    useWorkspaceStore.setState({ workspaceKey: 'missing' });
+  it('omits archived workspaces from the available choices', () => {
+    mockedUseQuery.mockReturnValue({
+      data: {
+        data: [{ key: 'default', name: 'Default', archivedAt: '2026-12-01T00:00:00Z' }],
+        canBootstrap: false,
+      },
+      isLoading: false,
+    } as ReturnType<typeof rq.useQuery>);
 
-    render(<WorkspaceSelector collapsed={false} />);
+    render(<WorkspaceSelector />);
 
-    await waitFor(() => {
-      expect(useWorkspaceStore.getState().workspaceKey).toBe('default');
-    });
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 });

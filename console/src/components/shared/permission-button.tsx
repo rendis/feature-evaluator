@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next';
+
 import type { Permission } from '@/auth/roles';
 import type { ButtonProps } from '@/components/ui/button';
 
@@ -10,23 +12,29 @@ interface PermissionButtonProps extends ButtonProps {
   tooltipMessage?: string;
 }
 
-export function PermissionButton({
-  permission,
-  tooltipMessage = 'Sin permisos',
-  ...props
-}: PermissionButtonProps) {
+export function PermissionButton({ permission, tooltipMessage, ...props }: PermissionButtonProps) {
   const { can } = usePermissions();
   const allowed = can(permission);
+  const { t } = useTranslation('common');
 
   if (!allowed) {
     return (
       <Tooltip>
         <TooltipTrigger asChild>
           <span tabIndex={0}>
-            <Button {...props} disabled />
+            <Button
+              {...props}
+              disabled
+              aria-disabled="true"
+              tabIndex={-1}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            />
           </span>
         </TooltipTrigger>
-        <TooltipContent>{tooltipMessage}</TooltipContent>
+        <TooltipContent>{tooltipMessage ?? t('errors.forbidden')}</TooltipContent>
       </Tooltip>
     );
   }

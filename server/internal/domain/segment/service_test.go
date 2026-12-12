@@ -30,12 +30,16 @@ func (m *mockSegmentRepo) GetByKey(_ context.Context, key string) (*Segment, err
 	return &cp, nil
 }
 
-func (m *mockSegmentRepo) Update(_ context.Context, seg *Segment) error {
+func (m *mockSegmentRepo) Update(_ context.Context, seg *Segment, _ *time.Time) error {
 	m.segments[seg.Key] = seg
 	return nil
 }
 
-func (m *mockSegmentRepo) Delete(_ context.Context, key string) error {
+func (m *mockSegmentRepo) UpdateDataset(ctx context.Context, seg *Segment, expected *time.Time) error {
+	return m.Update(ctx, seg, expected)
+}
+
+func (m *mockSegmentRepo) Delete(_ context.Context, key string, _ *time.Time) error {
 	delete(m.segments, key)
 	return nil
 }
@@ -45,17 +49,17 @@ func (m *mockSegmentRepo) List(_ context.Context, _ ListParams) (*ListResult, er
 }
 
 type mockSegmentRecordRepo struct {
+	segments          map[string]*Segment
 	records           map[string]*Record
 	existsCalls       int
 	getRecordCalls    int
 	listCalls         int
 	insertCalls       int
-	deleteAllCalls    int
 	deleteExceptCalls int
 }
 
-func newMockSegmentRecordRepo() *mockSegmentRecordRepo {
-	return &mockSegmentRecordRepo{records: make(map[string]*Record)}
+func newMockSegmentRecordRepo(repo *mockSegmentRepo) *mockSegmentRecordRepo {
+	return &mockSegmentRecordRepo{segments: repo.segments, records: make(map[string]*Record)}
 }
 
 func segmentRecordKey(segmentKey, datasetVersion, recordKey string) string {
@@ -65,11 +69,6 @@ func segmentRecordKey(segmentKey, datasetVersion, recordKey string) string {
 func (m *mockSegmentRecordRepo) InsertMany(_ context.Context, records []Record) error {
 	m.insertCalls += len(records)
 	return nil
-}
-
-func (m *mockSegmentRecordRepo) DeleteAllBySegment(_ context.Context, _ string) (int64, error) {
-	m.deleteAllCalls++
-	return 0, nil
 }
 
 func (m *mockSegmentRecordRepo) DeleteAllBySegmentExceptVersion(_ context.Context, _ string, _ string) (int64, error) {
@@ -82,8 +81,9 @@ func (m *mockSegmentRecordRepo) ListRecords(_ context.Context, _ RecordListParam
 	return &RecordListResult{}, nil
 }
 
-func (m *mockSegmentRecordRepo) GetRecordByKey(_ context.Context, segmentKey, datasetVersion, recordKey string) (*Record, error) {
+func (m *mockSegmentRecordRepo) GetRecordByKey(_ context.Context, segmentKey, recordKey string) (*Record, error) {
 	m.getRecordCalls++
+	datasetVersion := m.segments[segmentKey].ActiveDatasetVersion
 	record, ok := m.records[segmentRecordKey(segmentKey, datasetVersion, recordKey)]
 	if !ok {
 		return nil, apierror.NewNotFound("record not found", "error.segmentRecordNotFound")
@@ -92,10 +92,11 @@ func (m *mockSegmentRecordRepo) GetRecordByKey(_ context.Context, segmentKey, da
 	return &cp, nil
 }
 
-func (m *mockSegmentRecordRepo) ExistsRecordKey(_ context.Context, segmentKey, datasetVersion, recordKey string) (bool, error) {
+func (m *mockSegmentRecordRepo) ExistsRecordKey(_ context.Context, segmentKey, recordKey string) (bool, string, error) {
 	m.existsCalls++
+	datasetVersion := m.segments[segmentKey].ActiveDatasetVersion
 	_, ok := m.records[segmentRecordKey(segmentKey, datasetVersion, recordKey)]
-	return ok, nil
+	return ok, datasetVersion, nil
 }
 
 type mockSegmentCache struct {
@@ -116,16 +117,16 @@ func newMockSegmentCache() *mockSegmentCache {
 	}
 }
 
-func (m *mockSegmentCache) GetMembership(_ context.Context, segmentKey, userID, tenantID string) (bool, bool) {
+func (m *mockSegmentCache) GetMembership(_ context.Context, segmentKey, datasetVersion, userID, tenantID string) (bool, bool) {
 	m.membershipCalls++
-	value, ok := m.membership[segmentKey+"|"+userID+"|"+tenantID]
+	value, ok := m.membership[segmentRecordKey(segmentKey, datasetVersion, userID)+"|"+tenantID]
 	return value, ok
 }
 
-func (m *mockSegmentCache) SetMembership(_ context.Context, segmentKey, userID, tenantID string, isMember bool, ttl time.Duration) {
+func (m *mockSegmentCache) SetMembership(_ context.Context, segmentKey, datasetVersion, userID, tenantID string, isMember bool, ttl time.Duration) {
 	m.setMemberCalls++
 	m.lastMemberTTL = ttl
-	m.membership[segmentKey+"|"+userID+"|"+tenantID] = isMember
+	m.membership[segmentRecordKey(segmentKey, datasetVersion, userID)+"|"+tenantID] = isMember
 }
 
 func (m *mockSegmentCache) GetRecord(_ context.Context, segmentKey, datasetVersion, recordKey string) (*Record, bool) {
@@ -158,7 +159,7 @@ func TestIsMember_SkipsCacheWhenDisabled(t *testing.T) {
 		MembershipCacheEnabled:    false,
 		MembershipCacheTTLSeconds: 45,
 	}
-	recordRepo := newMockSegmentRecordRepo()
+	recordRepo := newMockSegmentRecordRepo(repo)
 	recordRepo.records[segmentRecordKey("beta-users", "v1", "user-1")] = &Record{}
 	cache := newMockSegmentCache()
 	svc := NewService(repo, recordRepo, cache)
@@ -186,7 +187,7 @@ func TestIsMember_UsesCacheWhenEnabled(t *testing.T) {
 		MembershipCacheEnabled:    true,
 		MembershipCacheTTLSeconds: 45,
 	}
-	recordRepo := newMockSegmentRecordRepo()
+	recordRepo := newMockSegmentRecordRepo(repo)
 	recordRepo.records[segmentRecordKey("beta-users", "v1", "user-1")] = &Record{}
 	cache := newMockSegmentCache()
 	svc := NewService(repo, recordRepo, cache)
@@ -204,6 +205,17 @@ func TestIsMember_UsesCacheWhenEnabled(t *testing.T) {
 	if cache.lastMemberTTL != 45*time.Second {
 		t.Fatalf("lastMemberTTL = %s, want 45s", cache.lastMemberTTL)
 	}
+
+	// A late cache write from the previous import must not affect the new dataset.
+	repo.segments["beta-users"].ActiveDatasetVersion = "v2"
+	got, err = svc.IsMember(t.Context(), "beta-users", "user-1", "")
+	if err != nil || got {
+		t.Fatalf("membership after import = %v, %v, want false, nil", got, err)
+	}
+	got, err = svc.IsMember(t.Context(), "beta-users", "user-1", "")
+	if err != nil || got || recordRepo.existsCalls != 2 {
+		t.Fatalf("expected cached negative membership, got %v, %v after %d lookups", got, err, recordRepo.existsCalls)
+	}
 }
 
 func TestGetRecordByKey_UsesRecordCacheHitWhenEnabled(t *testing.T) {
@@ -216,7 +228,7 @@ func TestGetRecordByKey_UsesRecordCacheHitWhenEnabled(t *testing.T) {
 		RecordCacheEnabled:    true,
 		RecordCacheTTLSeconds: 90,
 	}
-	recordRepo := newMockSegmentRecordRepo()
+	recordRepo := newMockSegmentRecordRepo(repo)
 	cache := newMockSegmentCache()
 	cache.records[segmentRecordKey("beta-users", "v1", "user-1")] = &Record{
 		SegmentKey:     "beta-users",
@@ -251,7 +263,7 @@ func TestGetRecordByKey_SetsRecordCacheWhenEnabled(t *testing.T) {
 		RecordCacheEnabled:    true,
 		RecordCacheTTLSeconds: 90,
 	}
-	recordRepo := newMockSegmentRecordRepo()
+	recordRepo := newMockSegmentRecordRepo(repo)
 	recordRepo.records[segmentRecordKey("beta-users", "v1", "user-1")] = &Record{
 		SegmentKey:     "beta-users",
 		DatasetVersion: "v1",
@@ -288,7 +300,7 @@ func TestGetRecordByKey_SkipsCacheWhenDisabled(t *testing.T) {
 		ActiveDatasetVersion: "v1",
 		RecordCacheEnabled:   false,
 	}
-	recordRepo := newMockSegmentRecordRepo()
+	recordRepo := newMockSegmentRecordRepo(repo)
 	recordRepo.records[segmentRecordKey("beta-users", "v1", "user-1")] = &Record{
 		SegmentKey:     "beta-users",
 		DatasetVersion: "v1",

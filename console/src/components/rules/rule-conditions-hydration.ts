@@ -3,6 +3,7 @@ import { isBuilderGroup } from './conditions-builder-types';
 import type {
   BuilderCondition,
   BuilderExternalApiCondition,
+  BuilderExternalApiParamMapping,
   BuilderFieldCategory,
   BuilderFieldType,
   BuilderGroup,
@@ -15,6 +16,10 @@ export interface HydrationInputField {
   label: string;
   path: string;
   type: BuilderFieldType;
+}
+
+export function externalApiInputs(api?: ExternalApi) {
+  return [...(api?.params ?? []), ...(api?.expressionVariables ?? [])];
 }
 
 interface HydrationContext {
@@ -89,33 +94,24 @@ function hydrateExternalApiCondition(
   const binding = context.bindingsByKey.get(condition.externalApiKey);
   const api = context.apisByKey.get(condition.externalApiKey);
   const nextName = api?.name || condition.externalApiName || condition.externalApiKey;
-  const orderedParamNames = collectParamNames(condition, api, binding);
+  const apiParamByName = new Map(externalApiInputs(api).map((param) => [param.name, param]));
+  const orderedParamNames = collectParamNames(condition, apiParamByName.keys(), binding);
 
-  if (orderedParamNames.length === 0) {
-    return nextName === condition.externalApiName
-      ? condition
-      : { ...condition, externalApiName: nextName };
-  }
-
+  const { cacheEnabled, cacheTTL, failMode } = bindingSettings(condition, binding);
   const existingByName = new Map(
     condition.paramMappings.map((mapping) => [mapping.paramName, mapping]),
   );
   const bindingByName = new Map(
     (binding?.paramMappings ?? []).map((mapping) => [mapping.paramName, mapping]),
   );
-  const apiParamByName = new Map((api?.params ?? []).map((param) => [param.name, param]));
 
   const paramMappings = orderedParamNames.map((paramName) => {
     const existingMapping = existingByName.get(paramName);
     const bindingMapping = bindingByName.get(paramName);
     const apiParam = apiParamByName.get(paramName);
-    const mode = existingMapping?.mode ?? bindingMapping?.mode ?? 'input';
-
     return {
       paramName,
-      paramType: apiParam?.type ?? existingMapping?.paramType ?? 'any',
-      required: apiParam?.required ?? existingMapping?.required ?? false,
-      mode,
+      ...parameterSettings(apiParam, existingMapping, bindingMapping),
       inputRef: resolveInputRef(
         existingMapping?.inputRef ?? null,
         bindingMapping?.inputPath,
@@ -127,6 +123,9 @@ function hydrateExternalApiCondition(
 
   if (
     nextName === condition.externalApiName &&
+    failMode === condition.failMode &&
+    cacheEnabled === condition.cacheEnabled &&
+    cacheTTL === condition.cacheTTL &&
     JSON.stringify(paramMappings) === JSON.stringify(condition.paramMappings)
   ) {
     return condition;
@@ -135,42 +134,43 @@ function hydrateExternalApiCondition(
   return {
     ...condition,
     externalApiName: nextName,
-    cacheEnabled: binding?.cacheEnabled ?? condition.cacheEnabled,
-    cacheTTL: binding?.cacheTTL ?? condition.cacheTTL,
+    failMode,
+    cacheEnabled,
+    cacheTTL,
     paramMappings,
+  };
+}
+
+function bindingSettings(condition: BuilderExternalApiCondition, binding?: ExternalApiBinding) {
+  // The API omits cacheEnabled when false. Persisted settings take precedence over metadata.
+  return {
+    cacheEnabled: binding ? binding.cacheEnabled === true : condition.cacheEnabled,
+    cacheTTL: binding?.cacheTTL ?? condition.cacheTTL,
+    failMode: binding?.failMode ?? condition.failMode,
+  };
+}
+
+function parameterSettings(
+  apiParam: ReturnType<typeof externalApiInputs>[number] | undefined,
+  existing: BuilderExternalApiParamMapping | undefined,
+  binding: ParamMapping | undefined,
+) {
+  return {
+    paramType: apiParam?.type ?? existing?.paramType ?? 'any',
+    required: apiParam?.required ?? existing?.required ?? false,
+    mode: existing?.mode ?? binding?.mode ?? 'input',
   };
 }
 
 function collectParamNames(
   condition: BuilderExternalApiCondition,
-  api: ExternalApi | undefined,
+  apiNames: Iterable<string>,
   binding: ExternalApiBinding | undefined,
 ): string[] {
-  const names: string[] = [];
-  const seen = new Set<string>();
-
-  for (const name of (api?.params ?? []).map((param) => param.name)) {
-    if (!seen.has(name)) {
-      seen.add(name);
-      names.push(name);
-    }
-  }
-
-  for (const name of condition.paramMappings.map((mapping) => mapping.paramName)) {
-    if (!seen.has(name)) {
-      seen.add(name);
-      names.push(name);
-    }
-  }
-
-  for (const name of (binding?.paramMappings ?? []).map((mapping) => mapping.paramName)) {
-    if (!seen.has(name)) {
-      seen.add(name);
-      names.push(name);
-    }
-  }
-
-  return names;
+  const names = new Set(apiNames);
+  for (const mapping of condition.paramMappings) names.add(mapping.paramName);
+  for (const mapping of binding?.paramMappings ?? []) names.add(mapping.paramName);
+  return [...names];
 }
 
 function resolveInputRef(

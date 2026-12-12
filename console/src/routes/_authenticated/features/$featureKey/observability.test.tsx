@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from '@/test/test-utils';
-
-import { FeatureObservabilityPage } from './observability';
+import { Route } from './observability';
 
 import type { ReactNode } from 'react';
+
+import { fireEvent, render, screen } from '@/test/test-utils';
 
 const queryState = vi.hoisted(() => ({
   canAuditRead: true,
@@ -11,7 +11,8 @@ const queryState = vi.hoisted(() => ({
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
   useNavigate: () => vi.fn(),
-  createFileRoute: () => () => ({
+  createFileRoute: () => (options: unknown) => ({
+    options,
     useParams: () => ({ featureKey: 'feature-a' }),
   }),
 }));
@@ -29,161 +30,80 @@ vi.mock('@/components/features/feature-detail-header', () => ({
   ),
 }));
 
+const rule = {
+  ruleId: 'rule-a',
+  ruleName: 'Rule A',
+  priority: 1,
+  matchedCount: 6,
+  totalCount: 8,
+  averageDurationMs: 20,
+  cacheEnabled: true,
+  cacheStatus: 'hit',
+  expressionDurationMs: 12,
+  expressionCompileCacheHitCount: 5,
+  expressionCompileCacheMissCount: 1,
+  externalCalls: [],
+};
+const trace = {
+  id: 'trace-1',
+  requestId: 'req-1',
+  createdAt: '2026-03-26T12:00:00.000Z',
+  totalDurationMs: 42,
+  usedRedis: true,
+  cacheStatus: 'hit',
+  matched: true,
+  ruleId: 'rule-a',
+  ruleName: 'Rule A',
+  reason: 'matched rule',
+};
+const detail = {
+  ...rule,
+  externalCalls: [
+    {
+      apiKey: 'validator',
+      cacheEnabled: true,
+      cacheStatus: 'hit',
+      durationMs: 18,
+      totalCalls: 3,
+      hitCount: 2,
+      missCount: 1,
+      computedCount: 0,
+      ttlSeconds: 120,
+      passedCount: 3,
+      failedCount: 0,
+      httpStatus: 200,
+    },
+  ],
+
+  traces: [trace],
+  generatedAt: '2026-03-26T12:00:00.000Z',
+};
+
+function queryData(key: unknown[]) {
+  if (key.includes('overview'))
+    return {
+      totalEvaluations: 12,
+      errorCount: 2,
+      usedRedisCount: 9,
+      averageDurationMs: 35,
+      rules: [rule],
+    };
+  if (key.includes('rule')) return detail;
+  if (key.includes('traces'))
+    return { data: [trace], pagination: { page: 1, pageSize: 10, total: 1, totalPages: 1 } };
+  return undefined;
+}
+
 vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
     ...actual,
-    useQuery: vi.fn((options?: { queryKey?: unknown[] }) => {
-      const key = options?.queryKey ?? [];
-      if (key.includes('overview')) {
-        return {
-          data: {
-            featureKey: 'feature-a',
-            summary: [
-              { key: 'totalEvaluations', label: 'Total evals', value: 12, unit: 'count' },
-              { key: 'usedRedisRatio', label: 'Redis usage', value: 75, unit: 'ratio' },
-              { key: 'averageDurationMs', label: 'Avg latency', value: 35, unit: 'ms' },
-              { key: 'p95DurationMs', label: 'p95 latency', value: 80, unit: 'ms' },
-            ],
-            components: [
-              {
-                component: 'feature_snapshot',
-                cacheEnabled: true,
-                cacheBackend: 'redis',
-                cacheStatus: 'hit',
-                ttlSeconds: 120,
-                totalDurationMs: 100,
-                averageDurationMs: 20,
-                p95DurationMs: 30,
-                hitCount: 8,
-                missCount: 4,
-                computedCount: 0,
-                disabledCount: 0,
-                outcome: 'hit',
-              },
-            ],
-            totalEvaluations: 12,
-            usedRedisCount: 9,
-            usedRedisRatio: 0.75,
-            averageDurationMs: 35,
-            p95DurationMs: 80,
-            ruleCount: 1,
-            matchedRuleCount: 1,
-            slowEvaluations: 0,
-          },
-          isLoading: false,
-          error: null,
-        };
-      }
 
-      if (key.includes('rule') && !key.includes('rules')) {
-        return {
-          data: {
-            ruleId: 'rule-a',
-            ruleName: 'Rule A',
-            priority: 1,
-            matchedCount: 6,
-            totalCount: 8,
-            averageDurationMs: 20,
-            p95DurationMs: 40,
-            cacheEnabled: true,
-            cacheStatus: 'hit',
-            cacheBackend: 'redis',
-            expressionDurationMs: 12,
-            expressionCompileCacheHitCount: 5,
-            expressionCompileCacheMissCount: 1,
-            externalCalls: [
-              {
-                apiKey: 'validator',
-                cacheEnabled: true,
-                cacheStatus: 'hit',
-                durationMs: 18,
-                totalCalls: 3,
-                hitCount: 2,
-                missCount: 1,
-                computedCount: 0,
-                ttlSeconds: 120,
-                passedCount: 3,
-                failedCount: 0,
-                httpStatus: 200,
-              },
-            ],
-            traces: [
-              {
-                id: 'trace-1',
-                requestId: 'req-1',
-                createdAt: '2026-03-26T12:00:00.000Z',
-                totalDurationMs: 42,
-                usedRedis: true,
-                cacheStatus: 'hit',
-                matched: true,
-                ruleId: 'rule-a',
-                ruleName: 'Rule A',
-                reason: 'matched rule',
-                steps: [],
-              },
-            ],
-            generatedAt: '2026-03-26T12:00:00.000Z',
-          },
-          isLoading: false,
-          error: null,
-        };
-      }
-
-      if (key.includes('rules')) {
-        return {
-          data: {
-            data: [
-              {
-                ruleId: 'rule-a',
-                ruleName: 'Rule A',
-                priority: 1,
-                matchedCount: 6,
-                totalCount: 8,
-                averageDurationMs: 20,
-                p95DurationMs: 40,
-                cacheEnabled: true,
-                cacheStatus: 'hit',
-                cacheBackend: 'redis',
-                expressionDurationMs: 12,
-                expressionCompileCacheHitCount: 5,
-                expressionCompileCacheMissCount: 1,
-                externalCalls: [],
-              },
-            ],
-          },
-          isLoading: false,
-          error: null,
-        };
-      }
-
-      if (key.includes('traces')) {
-        return {
-          data: {
-            data: [
-              {
-                id: 'trace-1',
-                requestId: 'req-1',
-                createdAt: '2026-03-26T12:00:00.000Z',
-                totalDurationMs: 42,
-                usedRedis: true,
-                cacheStatus: 'hit',
-                matched: true,
-                ruleId: 'rule-a',
-                ruleName: 'Rule A',
-                reason: 'matched rule',
-                steps: [],
-              },
-            ],
-            pagination: { page: 1, pageSize: 10, total: 1, totalPages: 1 },
-          },
-          isLoading: false,
-          error: null,
-        };
-      }
-
-      return { data: undefined, isLoading: false, error: null };
-    }),
+    useQuery: vi.fn((options?: { queryKey?: unknown[] }) => ({
+      data: queryData(options?.queryKey ?? []),
+      isLoading: false,
+      error: null,
+    })),
     useSuspenseQuery: vi.fn((options?: { queryKey?: unknown[] }) => {
       const key = options?.queryKey ?? [];
       if (key.includes('detail') && !key.includes('observability')) {
@@ -212,18 +132,30 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
   };
 });
 
+if (!Route.options.component) throw new Error('Expected a route component');
+const FeatureObservabilityPage = Route.options.component;
+
 describe('FeatureObservabilityPage', () => {
   afterEach(() => {
     queryState.canAuditRead = true;
   });
 
   it('renders summary, rules and trace tables and opens the rule drawer', async () => {
-    render(<FeatureObservabilityPage featureKey="feature-a" />, {
-      providerProps: { namespaces: ['features', 'common', 'auth'] },
+    render(<FeatureObservabilityPage />, {
+      providerProps: {
+        locale: 'en',
+        useRealTranslations: true,
+        namespaces: ['features', 'common', 'auth'],
+      },
     });
 
     expect(screen.getByText('Observability')).toBeInTheDocument();
-    expect(screen.getByText('Total evals')).toBeInTheDocument();
+    expect(screen.getByText('Total evaluations')).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeVisible();
+    expect(screen.getByText('Errors')).toBeVisible();
+    expect(screen.getByText('2')).toBeVisible();
+    expect(screen.getByText('75%')).toBeVisible();
+    expect(screen.getByText('35 ms')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Rule A' })).toBeInTheDocument();
     expect(screen.getByText('req-1')).toBeInTheDocument();
 
@@ -237,11 +169,13 @@ describe('FeatureObservabilityPage', () => {
   it('blocks users without audit.read', () => {
     queryState.canAuditRead = false;
 
-    render(<FeatureObservabilityPage featureKey="feature-a" />, {
+    render(<FeatureObservabilityPage />, {
       providerProps: { namespaces: ['features', 'common', 'auth'] },
     });
 
     expect(screen.getByText('Access denied')).toBeInTheDocument();
-    expect(screen.getByText('You do not have permission to view feature observability.')).toBeInTheDocument();
+    expect(
+      screen.getByText('You do not have permission to view feature observability.'),
+    ).toBeInTheDocument();
   });
 });

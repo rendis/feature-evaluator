@@ -9,7 +9,7 @@ type Def struct {
 	Category string `json:"category"`
 }
 
-// AllTiers is the hardcoded catalog of 24 predefined tiers.
+// AllTiers is the predefined catalog in display order.
 var AllTiers = []Def{
 	// Entry/Access
 	{Key: "free", Name: "Free", Color: "#6B7280", Icon: "tier-free", Category: "entry"},

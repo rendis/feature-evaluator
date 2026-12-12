@@ -7,12 +7,12 @@ export const memberQueries = {
   list: () =>
     queryOptions({
       queryKey: [...memberQueries.all(), 'list'],
-      queryFn: membersApi.list,
+      queryFn: ({ signal }) => membersApi.list(signal),
     }),
-  me: () =>
+  me: (workspaceKey: string) =>
     queryOptions({
-      queryKey: [...memberQueries.all(), 'me'],
-      queryFn: membersApi.me,
+      queryKey: [...memberQueries.all(), 'me', workspaceKey],
+      queryFn: ({ signal }) => membersApi.me(signal),
       staleTime: 5 * 60_000,
     }),
 };

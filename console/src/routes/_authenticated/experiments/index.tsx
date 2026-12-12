@@ -8,19 +8,20 @@ import { EmptyState } from '@/components/shared/empty-state';
 import { ApiErrorState } from '@/components/shared/error-state';
 import { LoadingSkeleton } from '@/components/shared/loading-skeleton';
 import { PageHeader } from '@/components/shared/page-header';
-import { PermissionButton } from '@/components/shared/permission-button';
+import { Button } from '@/components/ui/button';
+import { usePermissions } from '@/hooks/use-permissions';
 import { experimentQueries } from '@/queries/experiment-queries';
 
 export const Route = createFileRoute('/_authenticated/experiments/')({
   component: ExperimentsPage,
   pendingComponent: () => <LoadingSkeleton rows={5} />,
-  errorComponent: ({ error }) => (
-    <ApiErrorState error={error} />
-  ),
+  errorComponent: ({ error }) => <ApiErrorState error={error} />,
 });
 
 function ExperimentsPage() {
   const { t } = useTranslation('experiments');
+  const { can } = usePermissions();
+  const canCreate = can('experiments.write');
   const { data: experiments } = useSuspenseQuery(experimentQueries.list());
 
   return (
@@ -29,12 +30,14 @@ function ExperimentsPage() {
         title={t('title')}
         description={t('description')}
         actions={
-          <PermissionButton permission="experiments.write" asChild>
-            <Link to="/experiments/new">
-              <Plus className="mr-2 h-4 w-4" />
-              {t('create')}
-            </Link>
-          </PermissionButton>
+          canCreate && (
+            <Button asChild>
+              <Link to="/experiments/new">
+                <Plus className="mr-2 h-4 w-4" />
+                {t('create')}
+              </Link>
+            </Button>
+          )
         }
       />
 
@@ -42,12 +45,7 @@ function ExperimentsPage() {
         <EmptyState
           icon={<FlaskConical className="h-10 w-10" />}
           title={t('empty.title')}
-          description={t('empty.description')}
-          action={
-            <PermissionButton permission="experiments.write" asChild>
-              <Link to="/experiments/new">{t('create')}</Link>
-            </PermissionButton>
-          }
+          description={canCreate ? t('empty.description') : undefined}
         />
       ) : (
         <ExperimentList experiments={experiments} />

@@ -1,9 +1,9 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/rendis/feature-evaluator/internal/domain/changelog"
 )
@@ -76,66 +76,30 @@ func (r *ChangelogRepo) ListByEntity(ctx context.Context, entityType, entityKey 
 	return r.query(ctx, params, entityType, entityKey)
 }
 
-func (r *ChangelogRepo) query(ctx context.Context, params changelog.ListParams, forcedEntityType, forcedEntityKey string) (*changelog.ListResult, error) { //nolint:funlen // builds complex query
-	where := []string{"workspace_key = $1"}
-	args := []any{wsKey(ctx)}
-	arg := 2
-
-	if forcedEntityType != "" {
-		where = append(where, fmt.Sprintf("entity_type = $%d", arg))
-		args = append(args, forcedEntityType)
-		arg++
-	} else if params.EntityType != "" {
-		where = append(where, fmt.Sprintf("entity_type = $%d", arg))
-		args = append(args, params.EntityType)
-		arg++
+func (r *ChangelogRepo) query(ctx context.Context, params changelog.ListParams, forcedEntityType, forcedEntityKey string) (*changelog.ListResult, error) {
+	f, err := newActivityFilter(ctx, params.From, params.To)
+	if err != nil {
+		return nil, err
 	}
-	if forcedEntityKey != "" {
-		where = append(where, fmt.Sprintf("entity_key = $%d", arg))
-		args = append(args, forcedEntityKey)
-		arg++
-	} else if params.EntityKey != "" {
-		where = append(where, fmt.Sprintf("entity_key = $%d", arg))
-		args = append(args, params.EntityKey)
-		arg++
-	}
-	if params.Actor != "" {
-		where = append(where, fmt.Sprintf("actor = $%d", arg))
-		args = append(args, params.Actor)
-		arg++
-	}
-	if params.Action != "" {
-		where = append(where, fmt.Sprintf("action = $%d", arg))
-		args = append(args, params.Action)
-		arg++
-	}
-
-	fromPtr, toPtr := parseCreatedAtFilters(params.From, params.To)
-	if fromPtr != nil {
-		where = append(where, fmt.Sprintf("created_at >= $%d", arg))
-		args = append(args, *fromPtr)
-		arg++
-	}
-	if toPtr != nil {
-		where = append(where, fmt.Sprintf("created_at <= $%d", arg))
-		args = append(args, *toPtr)
-		arg++
-	}
-
-	predicate := strings.Join(where, " AND ")
+	f.match("entity_type", cmp.Or(forcedEntityType, params.EntityType))
+	f.match("entity_key", cmp.Or(forcedEntityKey, params.EntityKey))
+	f.match("actor", params.Actor)
+	f.match("action", params.Action)
+	predicate, args := f.predicate(), f.args
+	arg := len(args) + 1
 
 	var total int64
 	if err := r.client.db(ctx).QueryRow(ctx, `SELECT COUNT(*) FROM changelog WHERE `+predicate, args...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("count changelog entries: %w", err)
 	}
 
-	args = append(args, params.PageSize, (params.Page-1)*params.PageSize)
+	args = append(args, params.PageSize, pageOffset(params.Page, params.PageSize))
 	rows, err := r.client.db(ctx).Query(ctx, `
 		SELECT id, workspace_key, entity_type, entity_key, parent_key, action,
 		       actor, actor_type, field_changes, metadata, created_at
 		FROM changelog
 		WHERE `+predicate+`
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id DESC
 		LIMIT $`+fmt.Sprint(arg)+` OFFSET $`+fmt.Sprint(arg+1), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list changelog entries: %w", err)

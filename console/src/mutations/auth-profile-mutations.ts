@@ -1,4 +1,6 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+
+import { useWorkspaceMutation } from './workspace-mutation';
 
 import type {
   CreateAuthProfileRequest,
@@ -11,7 +13,7 @@ import { authProfileQueries } from '@/queries/auth-profile-queries';
 
 export function useCreateAuthProfile() {
   const qc = useQueryClient();
-  return useMutation({
+  return useWorkspaceMutation({
     mutationFn: (data: CreateAuthProfileRequest) => authProfilesApi.create(data),
     onSuccess: () => qc.invalidateQueries({ queryKey: authProfileQueries.all() }),
   });
@@ -19,7 +21,7 @@ export function useCreateAuthProfile() {
 
 export function useUpdateAuthProfile() {
   const qc = useQueryClient();
-  return useMutation({
+  return useWorkspaceMutation({
     mutationFn: ({ key, data }: { key: string; data: UpdateAuthProfileRequest }) =>
       authProfilesApi.update(key, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: authProfileQueries.all() }),
@@ -28,14 +30,14 @@ export function useUpdateAuthProfile() {
 
 export function useDeleteAuthProfile() {
   const qc = useQueryClient();
-  return useMutation({
+  return useWorkspaceMutation({
     mutationFn: (key: string) => authProfilesApi.remove(key),
     onSuccess: () => qc.invalidateQueries({ queryKey: authProfileQueries.all() }),
   });
 }
 
 export function useTestAuthProfile() {
-  return useMutation({
+  return useWorkspaceMutation({
     mutationFn: (data: TestAuthProfileRequest) => authProfilesApi.test(data),
   });
 }

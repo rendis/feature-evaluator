@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rendis/feature-evaluator/internal/domain/authprofile"
 	"github.com/rendis/feature-evaluator/internal/domain/experiment"
+	"github.com/rendis/feature-evaluator/internal/domain/externalapi"
 	"github.com/rendis/feature-evaluator/internal/domain/feature"
 	"github.com/rendis/feature-evaluator/internal/domain/pack"
 	"github.com/rendis/feature-evaluator/internal/domain/schedule"
@@ -133,7 +134,7 @@ func newCacheConfigRepos(client *Client) cacheConfigRepos {
 func seedCacheConfigData(ctx context.Context, t *testing.T, repos cacheConfigRepos) cacheConfigSeeds {
 	t.Helper()
 
-	featureKey := createCacheConfigFeature(ctx, t, repos.featureSvc)
+	featureKey := createCacheConfigFeature(ctx, t, repos.featureRepo.client)
 	authProfileKey := createCacheConfigAuthProfile(ctx, t, repos.authSvc)
 	segmentKey := createCacheConfigSegment(ctx, t, repos.segmentSvc)
 	experimentID := createCacheConfigExperiment(ctx, t, repos.experimentSvc, featureKey)
@@ -146,8 +147,12 @@ func seedCacheConfigData(ctx context.Context, t *testing.T, repos cacheConfigRep
 	}
 }
 
-func createCacheConfigFeature(ctx context.Context, t *testing.T, svc *feature.Service) string {
+func createCacheConfigFeature(ctx context.Context, t *testing.T, client *Client) string {
 	t.Helper()
+	svc := feature.NewService(NewFeatureRepo(client))
+	definition := externalCacheFixture("https://example.com/check")
+	definition.Key = "check_cache"
+	mustNoError(t, externalapi.NewService(NewExternalAPIRepo(client), nil).Create(ctx, definition, nil), "create referenced external API")
 
 	feat := &feature.Feature{
 		Key:                 "cache_persistence_flag",
@@ -171,7 +176,7 @@ func createCacheConfigFeature(ctx context.Context, t *testing.T, svc *feature.Se
 		Value:      true,
 		ExternalAPIBindings: []feature.ExternalAPIBinding{
 			{
-				ExternalAPIKey: "check-cache",
+				ExternalAPIKey: definition.Key,
 				FailMode:       feature.FailModeOpen,
 				CacheEnabled:   true,
 				CacheTTL:       5,
@@ -429,7 +434,7 @@ func TestSegmentServiceReplaceRecords(t *testing.T) {
 		},
 	}
 
-	count, err := segmentSvc.ReplaceRecords(ctx, seg.Key, segment.ReplaceInput{
+	imported, err := segmentSvc.ReplaceRecords(ctx, seg.Key, segment.ReplaceInput{
 		SourceType:    segment.SourceTypeJSON,
 		RecordKeyPath: "id",
 		Schema:        schema,
@@ -442,8 +447,8 @@ func TestSegmentServiceReplaceRecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replace records: %v", err)
 	}
-	if count != 2 {
-		t.Fatalf("count = %d, want 2", count)
+	if imported.RecordCount != 2 {
+		t.Fatalf("count = %d, want 2", imported.RecordCount)
 	}
 
 	isMember, err := segmentSvc.IsMember(ctx, seg.Key, "user-1", "")
@@ -514,12 +519,12 @@ func TestPackActivationRepoFindActiveFeatureKeys(t *testing.T) {
 		t.Fatalf("create activation: %v", err)
 	}
 
-	keys, err := activationRepo.FindActiveFeatureKeys(ctx, "tenant-1", "", "")
+	matches, err := activationRepo.Resolve(ctx, []string{feat.Key}, pack.Target{TenantID: "tenant-1"})
 	if err != nil {
 		t.Fatalf("find active feature keys: %v", err)
 	}
-	if !reflect.DeepEqual(keys, []string{feat.Key}) {
-		t.Fatalf("feature keys = %#v, want %#v", keys, []string{feat.Key})
+	if !reflect.DeepEqual(matches, pack.Matches{feat.Key: {FeatureID: feat.ID, FeatureUpdatedAt: feat.UpdatedAt, Packs: []pack.Match{{Key: "starter_pack", Granted: true}}}}) {
+		t.Fatalf("matches = %#v, want starter_pack granting %s", matches, feat.Key)
 	}
 }
 
@@ -657,6 +662,15 @@ func TestExperimentServiceDeclareWinner(t *testing.T) {
 
 func newIntegrationClient(t *testing.T) (*Client, context.Context) {
 	t.Helper()
+	client := newEmptyIntegrationClient(t)
+	if err := RunMigrations(context.Background(), client); err != nil {
+		t.Fatalf("run migrations: %v", err)
+	}
+	return client, workspace.WithKey(context.Background(), "default")
+}
+
+func newEmptyIntegrationClient(t *testing.T) *Client {
+	t.Helper()
 
 	baseURL := os.Getenv("DATABASE_URL")
 	if baseURL == "" {
@@ -693,15 +707,8 @@ func newIntegrationClient(t *testing.T) (*Client, context.Context) {
 	if err != nil {
 		t.Fatalf("create postgres client: %v", err)
 	}
-
-	if err := RunMigrations(context.Background(), client); err != nil {
-		client.Close()
-		t.Fatalf("run migrations: %v", err)
-	}
-
 	t.Cleanup(client.Close)
-
-	return client, workspace.WithKey(context.Background(), "default")
+	return client
 }
 
 func databaseURLWithName(t *testing.T, baseURL, dbName string) string {

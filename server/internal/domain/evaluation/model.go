@@ -3,11 +3,14 @@ package evaluation
 import (
 	"fmt"
 	"time"
+
+	"github.com/rendis/feature-evaluator/internal/domain/segment"
+	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
 // Request represents a feature evaluation request.
 type Request struct {
-	FeatureKey  string         `json:"featureKey"`
+	FeatureKey  string         `json:"featureKey" validate:"required"`
 	Context     map[string]any `json:"context"`
 	Environment string         `json:"environment,omitempty"`
 
@@ -32,6 +35,17 @@ func (r *Request) NormalizeContext() bool {
 	return false
 }
 
+// ValidateContextIDs checks the final identifiers after mapping flat attributes
+// and header fallbacks. A null ID explicitly suppresses the fallback.
+func ValidateContextIDs(ctx map[string]any) error {
+	for _, name := range [...]string{"user", "tenant", "campus", "program"} {
+		if id := getNamespaceMap(ctx, name)["id"]; id != nil && !segment.ValidIdentifier(id) {
+			return apierror.NewBadRequest(fmt.Sprintf("context.%s.id must be text or a safe number. Quote long identifiers", name), "error.invalidContextId")
+		}
+	}
+	return nil
+}
+
 // GetNamespace returns the map for a given namespace, or nil if missing.
 func (r *Request) GetNamespace(name string) map[string]any {
 	return getNamespaceMap(r.Context, name)
@@ -39,14 +53,7 @@ func (r *Request) GetNamespace(name string) map[string]any {
 
 // GetContextString returns a string value from context[namespace][key].
 func (r *Request) GetContextString(namespace, key string) string {
-	ns := getNamespaceMap(r.Context, namespace)
-	if ns == nil {
-		return ""
-	}
-	if v, ok := ns[key]; ok {
-		return fmt.Sprintf("%v", v)
-	}
-	return ""
+	return segment.FormatLookupKey(getNamespaceMap(r.Context, namespace)[key])
 }
 
 func getNamespaceMap(ctx map[string]any, name string) map[string]any {
@@ -66,7 +73,7 @@ func getNamespaceMap(ctx map[string]any, name string) map[string]any {
 
 // BulkRequest represents a bulk evaluation request.
 type BulkRequest struct {
-	Features []Request `json:"features"`
+	Features []Request `json:"features" validate:"required,min=1"`
 }
 
 // SegmentResult holds segment membership info for the response.

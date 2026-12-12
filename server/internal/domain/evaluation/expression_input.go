@@ -2,8 +2,6 @@ package evaluation
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -99,8 +97,11 @@ func resolveSegmentSource(
 		return resolved, nil
 	}
 
-	recordKey := strings.TrimSpace(fmt.Sprintf("%v", lookupValue))
-	if recordKey == "" {
+	if lookupValue != nil && !segment.ValidIdentifier(lookupValue) {
+		return resolved, fmt.Errorf("invalid lookup key for segment %s. Use text for long identifiers", segmentKey)
+	}
+	recordKey := segment.FormatLookupKey(lookupValue)
+	if strings.TrimSpace(recordKey) == "" {
 		recordSegmentSourceTrace(ctx, segmentKey, stepStart, observability.CacheStatusNotApplicable, "not_applicable")
 		return resolved, nil
 	}
@@ -140,14 +141,14 @@ func recordSegmentSourceTrace(ctx context.Context, segmentKey string, stepStart 
 
 func isNotFoundError(err error) bool {
 	var apiErr *apierror.APIError
-	return errAs(err, &apiErr) && apiErr.Code == apierror.CodeNotFound
+	return errors.As(err, &apiErr) && apiErr.Code == apierror.CodeNotFound
 }
 
 func normalizeHeaders(headers []feature.InputHeader, raw map[string]any) map[string]any {
 	normalized := make(map[string]any, len(headers))
 	for _, header := range headers {
 		value, ok := raw[strings.ToLower(header.HeaderName)]
-		if !ok {
+		if !ok || value == nil {
 			continue
 		}
 		normalized[header.ExpressionKey] = coerceHeaderValue(value, header.Type)
@@ -156,7 +157,7 @@ func normalizeHeaders(headers []feature.InputHeader, raw map[string]any) map[str
 }
 
 func coerceHeaderValue(value any, valueType feature.InputValueType) any {
-	raw := strings.TrimSpace(fmt.Sprintf("%v", value))
+	raw := strings.TrimSpace(segment.FormatLookupKey(value))
 	if raw == "" {
 		return raw
 	}
@@ -174,40 +175,33 @@ func coerceHeaderValue(value any, valueType feature.InputValueType) any {
 }
 
 func deriveExpressionFields(rawInput map[string]any, authState AuthValidationResult, context map[string]any) map[string]any {
+	auth := asAnyMap(rawInput["auth"])
+	token, _ := auth["bearerToken"].(string)
+	apiKey, _ := auth["apiKey"].(string)
 	derived := map[string]any{
 		"authenticated":      authState.Authenticated,
-		"bearerTokenPresent": false,
-		"apiKeyPresent":      false,
+		"bearerTokenPresent": strings.TrimSpace(token) != "",
+		"apiKeyPresent":      strings.TrimSpace(apiKey) != "",
 	}
-
-	auth := asAnyMap(rawInput["auth"])
-	if bearerToken := strings.TrimSpace(fmt.Sprintf("%v", auth["bearerToken"])); bearerToken != "" {
-		derived["bearerTokenPresent"] = true
-		claims := decodeJWTClaimsWithoutVerification(bearerToken)
-		if subject, ok := claims["sub"].(string); ok && subject != "" {
-			derived["subject"] = subject
-			derived["userId"] = subject
-		}
-		if email, ok := claims["email"].(string); ok && email != "" {
-			derived["email"] = email
-		}
-		if name, ok := claims["name"].(string); ok && name != "" {
-			derived["name"] = name
-		}
+	// Existing rules can use user context for targeting, but only validated
+	// claims provide a subject and take precedence over that context.
+	user := asAnyMap(context["user"])
+	if id := segment.FormatLookupKey(user["id"]); strings.TrimSpace(id) != "" {
+		derived["userId"] = id
 	}
-	if rawAPIKey := strings.TrimSpace(fmt.Sprintf("%v", auth["apiKey"])); rawAPIKey != "" {
-		derived["apiKeyPresent"] = true
+	if email, ok := user["email"].(string); ok && strings.TrimSpace(email) != "" {
+		derived["email"] = strings.TrimSpace(email)
 	}
-
-	userNS := asAnyMap(context["user"])
-	if _, exists := derived["userId"]; !exists {
-		if userID := strings.TrimSpace(fmt.Sprintf("%v", userNS["id"])); userID != "" {
-			derived["userId"] = userID
+	if authState.Authenticated {
+		if authState.Subject != "" {
+			derived["subject"] = authState.Subject
+			derived["userId"] = authState.Subject
 		}
-	}
-	if _, exists := derived["email"]; !exists {
-		if email := strings.TrimSpace(fmt.Sprintf("%v", userNS["email"])); email != "" {
-			derived["email"] = email
+		if authState.Email != "" {
+			derived["email"] = authState.Email
+		}
+		if authState.Name != "" {
+			derived["name"] = authState.Name
 		}
 	}
 
@@ -217,33 +211,14 @@ func deriveExpressionFields(rawInput map[string]any, authState AuthValidationRes
 func resolveLookupPath(prepared *PreparedExpressionInput, path string) (any, bool) {
 	switch {
 	case strings.HasPrefix(path, "headers."):
-		return resolveMapPath(prepared.Headers, strings.TrimPrefix(path, "headers."))
+		return segment.ResolvePath(prepared.Headers, strings.TrimPrefix(path, "headers."))
 	case strings.HasPrefix(path, "requestBody."):
-		return resolveMapPath(prepared.RequestBody, strings.TrimPrefix(path, "requestBody."))
+		return segment.ResolvePath(prepared.RequestBody, strings.TrimPrefix(path, "requestBody."))
 	case strings.HasPrefix(path, "derived."):
-		return resolveMapPath(prepared.Derived, strings.TrimPrefix(path, "derived."))
+		return segment.ResolvePath(prepared.Derived, strings.TrimPrefix(path, "derived."))
 	default:
 		return nil, false
 	}
-}
-
-func resolveMapPath(root map[string]any, path string) (any, bool) {
-	if path == "" {
-		return nil, false
-	}
-	current := any(root)
-	for _, part := range strings.Split(path, ".") {
-		m, ok := current.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		next, exists := m[part]
-		if !exists {
-			return nil, false
-		}
-		current = next
-	}
-	return current, true
 }
 
 func asAnyMap(value any) map[string]any {
@@ -259,24 +234,4 @@ func asAnyMap(value any) map[string]any {
 	default:
 		return map[string]any{}
 	}
-}
-
-func decodeJWTClaimsWithoutVerification(token string) map[string]any {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return map[string]any{}
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return map[string]any{}
-	}
-	var claims map[string]any
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return map[string]any{}
-	}
-	return claims
-}
-
-func errAs(err error, target any) bool {
-	return errors.As(err, target)
 }

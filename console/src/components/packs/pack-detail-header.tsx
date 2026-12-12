@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +13,8 @@ import { PermissionButton } from '@/components/shared/permission-button';
 import { TierBadge } from '@/components/shared/tier-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useDeadline } from '@/hooks/use-deadline';
+import { useLocaleFormatters } from '@/hooks/use-locale-formatters';
 import { useDeletePack } from '@/mutations/pack-mutations';
 
 interface PackDetailHeaderProps {
@@ -22,13 +24,16 @@ interface PackDetailHeaderProps {
 
 function PackTrialBadge({ trialUntil }: { trialUntil: string }) {
   const { t } = useTranslation('packs');
-  const trialDate = new Date(trialUntil);
-  const isActive = trialDate > new Date();
+  const { formatDateTime } = useLocaleFormatters();
+  const isActive = !useDeadline(trialUntil);
 
   if (isActive) {
     return (
-      <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-300">
-        {t('trialActive', { date: trialDate.toLocaleDateString() })}
+      <Badge
+        variant="outline"
+        className="border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-300"
+      >
+        {t('trialActive', { date: formatDateTime(trialUntil) })}
       </Badge>
     );
   }
@@ -51,9 +56,14 @@ function PackInheritsBadges({ pack }: { pack: Pack }) {
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
       <span className="text-muted-foreground text-xs">{t('inheritsFromLabel')}:</span>
       {pack.inheritsFrom.map((key) => (
-        <Badge key={key} variant="outline" className="text-xs">
+        <Link
+          key={key}
+          to="/settings/packs/$packKey"
+          params={{ packKey: key }}
+          className="font-mono text-xs text-primary hover:underline wrap-anywhere"
+        >
           {key}
-        </Badge>
+        </Link>
       ))}
     </div>
   );
@@ -75,60 +85,52 @@ export function PackDetailHeader({ pack, onEdit }: PackDetailHeaderProps) {
     });
   };
 
-  const showResolvedCount =
-    pack.resolvedFeatureCount !== undefined &&
-    pack.resolvedFeatureCount !== pack.featureKeys.length;
-
   return (
     <>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate({ to: '/settings/packs' })}>
-            <ArrowLeft className="h-4 w-4" />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 items-start gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t('actions.back', { ns: 'common' })}
+            onClick={() => navigate({ to: '/settings/packs' })}
+          >
+            <ArrowLeft className="size-4" />
           </Button>
-          <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-bold">{pack.name}</h1>
+          <div className="min-w-0 wrap-anywhere">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-2xl font-bold tracking-tight">{pack.name}</h1>
               <PackToggle packKey={pack.key} enabled={pack.enabled} />
-              {pack.tier ? <TierBadge tier={pack.tier} /> : null}
+              {pack.tier && <TierBadge tier={pack.tier} />}
             </div>
-            <p className="text-muted-foreground font-mono text-sm">{pack.key}</p>
-            {pack.description ? (
-              <p className="text-muted-foreground mt-1 text-sm">{pack.description}</p>
-            ) : null}
+            <p className="text-muted-foreground mt-1 font-mono text-sm">{pack.key}</p>
+            {pack.description && (
+              <p className="text-muted-foreground mt-2 text-sm">{pack.description}</p>
+            )}
             <PackInheritsBadges pack={pack} />
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="secondary">
-            {pack.featureKeys.length} {t('featureCount')}
-          </Badge>
-          {showResolvedCount ? (
-            <Badge variant="outline" className="text-xs">
-              {t('resolvedFeatures', { count: pack.resolvedFeatureCount })}
-            </Badge>
-          ) : null}
-          {pack.trialUntil ? <PackTrialBadge trialUntil={pack.trialUntil} /> : null}
-          <PermissionButton
-            permission="features.write"
-            variant="outline"
-            size="sm"
-            onClick={onEdit}
-          >
-            <Pencil className="mr-1 h-3 w-3" />
+        <div className="flex flex-wrap items-center gap-2">
+          {pack.trialUntil && <PackTrialBadge trialUntil={pack.trialUntil} />}
+          <PermissionButton permission="packs.write" variant="outline" size="sm" onClick={onEdit}>
+            <Pencil className="size-3.5" />
             {t('edit')}
           </PermissionButton>
           <PermissionButton
-            permission="features.write"
+            permission="packs.write"
             variant="outline"
             size="sm"
             className="text-destructive"
+            aria-label={t('delete.title')}
             onClick={() => setDeleteOpen(true)}
           >
-            <Trash2 className="h-3 w-3" />
+            <Trash2 className="size-3.5" />
           </PermissionButton>
         </div>
       </div>
+      {!pack.enabled && (
+        <p className="bg-muted rounded-lg px-4 py-3 text-sm">{t('inactiveNotice')}</p>
+      )}
 
       <ConfirmDialog
         open={deleteOpen}

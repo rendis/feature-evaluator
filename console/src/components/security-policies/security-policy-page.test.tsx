@@ -1,8 +1,11 @@
+import { waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
 
 import { SecurityPolicyPage, SecurityPolicyRoutePage } from './security-policy-page';
 
+import type { ReactNode } from 'react';
+
+import { ApiClientError } from '@/api/client';
 import { render, screen } from '@/test/test-utils';
 
 interface MockSecurityPolicy {
@@ -24,6 +27,7 @@ const state = vi.hoisted(
     canManageSecurity: boolean;
     policy: MockSecurityPolicy;
     mutate: ReturnType<typeof vi.fn>;
+    refetch: ReturnType<typeof vi.fn>;
     toastSuccess: ReturnType<typeof vi.fn>;
     toastError: ReturnType<typeof vi.fn>;
   } => ({
@@ -38,6 +42,7 @@ const state = vi.hoisted(
       updatedBy: 'owner@example.com',
     },
     mutate: vi.fn(),
+    refetch: vi.fn(),
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
   }),
@@ -47,7 +52,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
     ...actual,
-    useSuspenseQuery: vi.fn(() => ({ data: state.policy })),
+    useSuspenseQuery: vi.fn(() => ({ data: state.policy, refetch: state.refetch })),
   };
 });
 
@@ -111,28 +116,37 @@ vi.mock('@/components/shared/confirm-dialog', () => ({
 
 vi.mock('sonner', () => ({
   toast: {
-    success: vi.fn().mockImplementation((...args: unknown[]) => (state.toastSuccess as (...a: unknown[]) => void)(...args)),
-    error: vi.fn().mockImplementation((...args: unknown[]) => (state.toastError as (...a: unknown[]) => void)(...args)),
+    success: vi
+      .fn()
+      .mockImplementation((...args: unknown[]) =>
+        (state.toastSuccess as (...a: unknown[]) => void)(...args),
+      ),
+    error: vi
+      .fn()
+      .mockImplementation((...args: unknown[]) =>
+        (state.toastError as (...a: unknown[]) => void)(...args),
+      ),
   },
 }));
 
-describe('SecurityPolicyRoutePage', () => {
-  beforeEach(() => {
-    state.canManageSecurity = true;
-    state.policy = {
-      corsOrigins: {
-        managed: [currentOrigin()],
-        inherited: [],
-        effective: [currentOrigin()],
-      },
-      updatedAt: '2026-03-23T12:00:00Z',
-      updatedBy: 'owner@example.com',
-    };
-    state.mutate.mockReset();
-    state.toastSuccess.mockReset();
-    state.toastError.mockReset();
-  });
+beforeEach(() => {
+  state.canManageSecurity = true;
+  state.policy = {
+    corsOrigins: {
+      managed: [currentOrigin()],
+      inherited: [],
+      effective: [currentOrigin()],
+    },
+    updatedAt: '2026-03-23T12:00:00Z',
+    updatedBy: 'owner@example.com',
+  };
+  state.mutate.mockReset();
+  state.refetch.mockReset().mockResolvedValue({});
+  state.toastSuccess.mockReset();
+  state.toastError.mockReset();
+});
 
+describe('SecurityPolicyRoutePage', () => {
   it('redirects non-owners to access denied', () => {
     state.canManageSecurity = false;
 
@@ -142,7 +156,9 @@ describe('SecurityPolicyRoutePage', () => {
 
     expect(screen.getByText('redirect:/auth/access-denied')).toBeInTheDocument();
   });
+});
 
+describe('Editing CORS origins', () => {
   it('renders inherited values disabled and excludes them from the mutation payload', async () => {
     const user = userEvent.setup();
     state.policy = {
@@ -168,6 +184,7 @@ describe('SecurityPolicyRoutePage', () => {
     expect(state.mutate).toHaveBeenCalledWith(
       {
         corsOrigins: [currentOrigin(), 'https://billing.example.com'],
+        expectedUpdatedAt: state.policy.updatedAt,
       },
       expect.objectContaining({
         onSuccess: expect.any(Function),
@@ -192,6 +209,12 @@ describe('SecurityPolicyRoutePage', () => {
 
     expect(screen.getByText('warning.title')).toBeInTheDocument();
     expect(state.mutate).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'confirm-warning' }));
+    expect(state.mutate).toHaveBeenCalledWith(
+      { corsOrigins: [], expectedUpdatedAt: state.policy.updatedAt },
+      expect.anything(),
+    );
   });
 
   it('surfaces mutation errors through toast', async () => {
@@ -210,13 +233,40 @@ describe('SecurityPolicyRoutePage', () => {
 
     expect(state.toastError).toHaveBeenCalledWith('messages.saveError');
   });
+});
+
+describe('Loading policy', () => {
+  it('preserves an unsaved origin across a policy refetch with the same managed origins', async () => {
+    const user = userEvent.setup();
+    const view = render(<SecurityPolicyPage />, {
+      providerProps: { namespaces: ['security-policies', 'common'] },
+    });
+    await user.type(screen.getByPlaceholderText('cors.placeholder'), 'https://billing.example.com');
+    await user.click(screen.getByRole('button', { name: 'cors.add' }));
+
+    const corsOrigins = state.policy.corsOrigins;
+    state.policy = {
+      ...state.policy,
+      corsOrigins: { ...corsOrigins, managed: [...(corsOrigins.managed ?? [])] },
+    };
+    view.rerender(<SecurityPolicyPage />);
+
+    await user.click(screen.getByRole('button', { name: 'actions.save' }));
+    expect(state.mutate).toHaveBeenCalledWith(
+      {
+        corsOrigins: [currentOrigin(), 'https://billing.example.com'],
+        expectedUpdatedAt: state.policy.updatedAt,
+      },
+      expect.anything(),
+    );
+  });
 
   it('handles null lists from the API without crashing', () => {
     state.policy = {
       corsOrigins: {
-        managed: null as unknown as string[],
-        inherited: null as unknown as string[],
-        effective: null as unknown as string[],
+        managed: null,
+        inherited: null,
+        effective: null,
       },
       updatedAt: undefined,
       updatedBy: '',
@@ -228,4 +278,75 @@ describe('SecurityPolicyRoutePage', () => {
 
     expect(screen.getAllByText('managed.empty')[0]).toBeInTheDocument();
   });
+});
+
+it('preserves pending and added origins if a refetch changes the saved list', async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(<SecurityPolicyPage />, {
+    providerProps: { namespaces: ['security-policies', 'common'] },
+  });
+  const input = screen.getByPlaceholderText('cors.placeholder');
+  await user.type(input, 'https://local.example.com');
+  await user.click(screen.getByRole('button', { name: 'cors.add' }));
+  await user.type(input, 'https://unfinished.example.com');
+  const incoming = 'https://remote.example.com';
+  state.policy = {
+    ...state.policy,
+    corsOrigins: { managed: [incoming], inherited: [], effective: [incoming] },
+  };
+  rerender(<SecurityPolicyPage />);
+
+  expect(screen.getByRole('alert')).toHaveTextContent('conflict.message');
+  expect(screen.getAllByText('https://local.example.com')).not.toHaveLength(0);
+  expect(input).toHaveValue('https://unfinished.example.com');
+  expect(screen.getByRole('button', { name: 'actions.save' })).toBeDisabled();
+  expect(state.mutate).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole('button', { name: 'conflict.reload' }));
+  await user.click(screen.getByRole('button', { name: 'confirm-warning' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  expect(state.refetch).toHaveBeenCalledWith({ throwOnError: true });
+  expect(input).toHaveValue('');
+  expect(screen.getAllByText(incoming)).not.toHaveLength(0);
+});
+
+it('uses a create-only revision and preserves the draft after a write conflict or failed reload', async () => {
+  state.policy.updatedAt = undefined;
+  state.mutate.mockImplementation((_payload, options) => {
+    options.onError(
+      new ApiClientError(409, {
+        code: 'CONFLICT',
+        message: 'Security policy changed',
+        messageKey: 'error.securityPolicyConflict',
+        requestId: 'test',
+      }),
+    );
+  });
+  state.refetch.mockRejectedValueOnce(new Error('Network error'));
+  const user = userEvent.setup();
+  render(<SecurityPolicyPage />, {
+    providerProps: { namespaces: ['security-policies', 'common'] },
+  });
+  const input = screen.getByPlaceholderText('cors.placeholder');
+  await user.type(input, 'https://local.example.com');
+  await user.click(screen.getByRole('button', { name: 'cors.add' }));
+  await user.type(input, 'https://unfinished.example.com');
+  await user.click(screen.getByRole('button', { name: 'actions.save' }));
+
+  expect(state.mutate).toHaveBeenCalledWith(
+    {
+      corsOrigins: [currentOrigin(), 'https://local.example.com'],
+      expectedUpdatedAt: '0001-01-01T00:00:00Z',
+    },
+    expect.anything(),
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent('conflict.message');
+  await user.click(screen.getByRole('button', { name: 'conflict.reload' }));
+  await user.click(screen.getByRole('button', { name: 'confirm-warning' }));
+
+  await waitFor(() => expect(state.toastError).toHaveBeenCalledWith('conflict.reloadError'));
+  expect(screen.getByRole('alert')).toHaveTextContent('conflict.message');
+  expect(screen.getByRole('button', { name: 'actions.save' })).toBeDisabled();
+  expect(input).toHaveValue('https://unfinished.example.com');
+  expect(screen.getAllByText('https://local.example.com')).not.toHaveLength(0);
 });

@@ -15,35 +15,147 @@
     "enabledDescription": "Allows this rule to be evaluated.",
     "expression": "Expression",
     "value": "Value",
-    "externalValidation": "External validation"
+    "externalValidation": "External validation",
+    "disabled": "Disabled"
   },
   "expression": {
-    "visualMode": "Visual",
-    "textMode": "Text",
     "addCondition": "Add condition",
     "addGroup": "Add group",
     "removeCondition": "Remove condition",
-    "field": "Field",
     "operator": "Operator",
     "value": "Value",
     "and": "AND",
     "or": "OR",
-    "selectField": "Select field...",
-    "selectOperator": "Select operator...",
-    "enterValue": "Enter value...",
-    "maxDepthReached": "Maximum nesting depth reached",
-    "test": "Test",
-    "testTitle": "Test expression",
-    "testContext": "Context (JSON)",
-    "testResult": "Result",
-    "testRun": "Run",
+    "simulateAuthenticated": "Simulate successful authentication",
+    "simulateAuthenticatedHelp": "Assume the profile accepted the request. Credentials are not validated.",
     "testMatched": "Matched",
     "testNotMatched": "Not matched",
-    "fieldLabels": {
-      "tenant.id": "Tenant ID",
-      "campus.id": "Campus ID",
-      "program.id": "Program ID"
-    }
+    "conditionTitle": "Activation condition",
+    "testError": "Could not test the rule."
+  },
+  "canvas": {
+    "advanced": {
+      "back": "Back to visual editor",
+      "open": "Advanced",
+      "title": "Advanced mode",
+      "edit": "Edit expression manually",
+      "editHelp": "Saving the expression switches the rule to advanced mode.",
+      "cancel": "Cancel",
+      "save": "Save in advanced mode",
+      "disconnect": "Remove connection to {{name}}",
+      "bindingsHelp": "Set up new API or segment record connections in the visual editor. When you remove a call from the expression, remove its connection too.",
+      "discardTitle": "Discard manual changes?",
+      "discardHelp": "This restores your visual conditions and discards manual changes to the expression and its connections.",
+      "startVisual": "Build visual conditions",
+      "startHelp": "The visual editor will start empty. The expression and its connections will be removed from this draft."
+    },
+    "preview": {
+      "title": "Expression preview",
+      "empty": "// Add a condition to generate the expression"
+    },
+    "simulation": {
+      "title": "Simulate condition",
+      "help": "Use sample data to check whether this condition matches. Evaluate the full feature to get its final value.",
+      "run": "Test rule",
+      "headers": "Expected headers",
+      "requiredHeader": "{{name}} (required)",
+      "body": "Request body",
+      "packsHelp": "To test packs, add the tenant ID to the body, as shown here.",
+      "result": "Result",
+      "conditionResult": "Condition result",
+      "derived": "Derived fields",
+      "pending": "Testing expression…",
+      "empty": "Test the rule to see the result and the data it used.",
+      "sources": "Segments queried",
+      "noSegments": "This rule has no connected segments.",
+      "invalidJson": "The request body contains invalid JSON.",
+      "invalidBody": "The request body must be a JSON object.",
+      "unsafeNumber": "Enclose long identifiers in quotes to preserve every digit."
+    },
+    "groups": {
+      "title": "Conditions",
+      "remove": "Remove group",
+      "empty": "Add a condition to get started.",
+      "categories": {
+        "headers": "Headers",
+        "requestBody": "Request body",
+        "derived": "Derived fields"
+      }
+    },
+    "kinds": {
+      "static": {
+        "label": "Static",
+        "description": "Compare a request field with a fixed value."
+      },
+      "externalApi": {
+        "label": "External API",
+        "description": "Call an API configured in this workspace."
+      },
+      "segment": {
+        "label": "Segment",
+        "description": "Compare fields from a segment record."
+      }
+    },
+    "picker": {
+      "noFields": "No fields available.",
+      "noApis": "No active external APIs.",
+      "noSegments": "No segments available.",
+      "unavailable": "{{path}} · Not in the catalog",
+      "requestField": "Request field…",
+      "selectApi": "Select API…",
+      "selectSegment": "Select segment…",
+      "lookupField": "Lookup field…",
+      "selectField": "Select field…",
+      "input": "Input",
+      "literal": "Fixed value",
+      "valuesExample": "value 1, value 2, value 3",
+      "search": "Search…",
+      "loading": "Loading feature fields…",
+      "loadError": "Could not load the feature fields. Your draft is preserved."
+    },
+    "api": {
+      "negate": "Invert result",
+      "cache": "External API cache",
+      "cacheHelp": "Cache the validation result in Redis.",
+      "ttl": "TTL (s)",
+      "params": "Parameters",
+      "paramSource": "Source of {{name}}",
+      "paramValue": "Fixed value for {{name}}",
+      "failureLabel": "If the call fails",
+      "failureFalse": "Return false",
+      "failureTrue": "Return true",
+      "failureMatch": "The condition matches.",
+      "failureMiss": "The condition does not match."
+    },
+    "segment": {
+      "via": "Look up by",
+      "operations": "Field comparisons",
+      "addOperation": "Add comparison",
+      "removeOperation": "Remove comparison",
+      "lookup": "Lookup by {{path}}",
+      "found": "Record found",
+      "notFound": "No record found",
+      "recordKey": "Segment key: {{path}}",
+      "noRecordKey": "No record key configured",
+      "fields": "Segment fields"
+    },
+    "derived": {
+      "packGranted": "Active pack",
+      "subject": "Subject identifier",
+      "name": "Name",
+      "authenticated": "Authenticated",
+      "bearer": "Bearer token present",
+      "apiKey": "API key present",
+      "userId": "User ID",
+      "email": "Email"
+    },
+    "types": {
+      "boolean": "Boolean",
+      "number": "Number",
+      "string": "Text"
+    },
+    "required": "Required",
+    "optional": "Optional"
   },
   "externalValidation": {
     "title": "External validation",
@@ -130,6 +242,9 @@
     "expressionSection": "Expression",
     "expressionDescription": "Condition that determines when this rule matches",
     "nameRequired": "Name is required",
+    "valueRequired": "Value is required",
+    "invalidPriority": "Enter a whole number from 0 to 10,000 for priority.",
+    "valueInvalid": "Enter a valid value for the feature type",
     "success": "Rule saved",
     "error": "Could not save the rule",
     "rolloutToggle": "Enable gradual rollout",
@@ -153,14 +268,10 @@
       "expression": "Expression",
       "rollout": "Rollout",
       "validation": "Validation"
-    },
-    "previous": "Previous",
-    "next": "Next",
-    "advancedTitle": "Advanced details",
-    "humanSummary": "Summary",
-    "generatedPayload": "Generated payload"
+    }
   },
   "delete": {
+    "conflict": "The rule changed or was already deleted. Review its current version before deleting it.",
     "title": "Delete rule",
     "description": "Are you sure you want to delete rule \"{{name}}\"?",
     "success": "Rule deleted",
@@ -176,5 +287,9 @@
     "title": "No rules",
     "description": "Add rules to define when this feature activates",
     "cta": "Create first rule"
-  }
+  },
+  "moveUp": "Move {{name}} up",
+  "moveDown": "Move {{name}} down",
+  "reorderError": "Could not change rule priority.",
+  "reorderConflict": "The feature changed while you were reordering rules. Check the updated order and try again."
 }

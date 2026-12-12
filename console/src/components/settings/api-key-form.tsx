@@ -4,8 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
-import type { ApiKeyPermission } from '@/api/types';
-
 import { AllowedAPIKeyPermissions } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,12 +17,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useSubmissionLoadingModal } from '@/hooks/use-global-loading';
+import { getVisibleErrorMessage } from '@/lib/display-error';
 import { useCreateApiKey } from '@/mutations/api-key-mutations';
 
 const apiKeySchema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1),
   description: z.string().optional(),
-  permissions: z.array(z.string()).optional(),
+  permissions: z.array(z.enum(AllowedAPIKeyPermissions)).min(1),
   expiresAt: z.string().optional(),
 });
 
@@ -40,14 +39,14 @@ function ApiKeyPermissionsSection({
   permissionsValue,
   togglePermission,
 }: {
-  permissionsValue: string[];
-  togglePermission: (permission: string) => void;
+  permissionsValue: FormValues['permissions'];
+  togglePermission: (permission: FormValues['permissions'][number]) => void;
 }) {
   const { t } = useTranslation('settings');
 
   return (
-    <div className="space-y-2">
-      <Label>{t('apiKeys.permissions')}</Label>
+    <fieldset className="min-w-0 space-y-2">
+      <legend className="text-sm font-medium">{t('apiKeys.permissions')}</legend>
       <div className="space-y-2">
         {AllowedAPIKeyPermissions.map((permission) => (
           <label key={permission} className="flex items-center gap-2 text-sm">
@@ -61,26 +60,75 @@ function ApiKeyPermissionsSection({
           </label>
         ))}
       </div>
-    </div>
+    </fieldset>
   );
 }
 
-function ApiKeyDescriptionField({
+function ApiKeyDetailsFields({
   register,
+  invalidName,
 }: {
   register: ReturnType<typeof useForm<FormValues>>['register'];
+  invalidName: boolean;
+}) {
+  const { t } = useTranslation('settings');
+
+  return (
+    <>
+      <div className="space-y-2">
+        <Label htmlFor="apikey-name">{t('apiKeys.name')}</Label>
+        <Input
+          id="apikey-name"
+          aria-invalid={invalidName}
+          placeholder={t('apiKeys.namePlaceholder')}
+          {...register('name')}
+        />
+        {invalidName ? (
+          <p role="alert" className="text-destructive text-sm">
+            {t('apiKeys.nameRequired')}
+          </p>
+        ) : null}
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="apikey-description">{t('apiKeys.description')}</Label>
+        <textarea
+          id="apikey-description"
+          className="border-input bg-background ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring flex min-h-[60px] w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          placeholder={t('apiKeys.descriptionPlaceholder')}
+          {...register('description')}
+        />
+      </div>
+    </>
+  );
+}
+
+function ApiKeyExpirationField({
+  register,
+  error,
+}: {
+  register: ReturnType<typeof useForm<FormValues>>['register'];
+  error?: string;
 }) {
   const { t } = useTranslation('settings');
 
   return (
     <div className="space-y-2">
-      <Label htmlFor="apikey-description">{t('apiKeys.description')}</Label>
-      <textarea
-        id="apikey-description"
-        className="border-input bg-background ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring flex min-h-[60px] w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-        placeholder={t('apiKeys.descriptionPlaceholder')}
-        {...register('description')}
+      <Label htmlFor="apikey-expires">{t('apiKeys.expiration')}</Label>
+      <Input
+        id="apikey-expires"
+        type="date"
+        aria-describedby="apikey-expiration-help"
+        aria-invalid={!!error}
+        {...register('expiresAt')}
       />
+      <p id="apikey-expiration-help" className="text-muted-foreground text-xs">
+        {t('apiKeys.expirationHelp')}
+      </p>
+      {error ? (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -91,27 +139,17 @@ function ApiKeyDialogHeader() {
   return (
     <DialogHeader>
       <DialogTitle>{t('apiKeys.createTitle')}</DialogTitle>
-      <DialogDescription>
-        {t('apiKeys.createDescription', {
-          defaultValue: 'Configure a new API key for programmatic access.',
-        })}
-      </DialogDescription>
+      <DialogDescription>{t('apiKeys.createDescription')}</DialogDescription>
     </DialogHeader>
   );
 }
 
-function ApiKeyFormActions({
-  isPending,
-  onClose,
-}: {
-  isPending: boolean;
-  onClose: () => void;
-}) {
+function ApiKeyFormActions({ isPending, onClose }: { isPending: boolean; onClose: () => void }) {
   const { t } = useTranslation('settings');
 
   return (
     <DialogFooter>
-      <Button type="button" variant="outline" onClick={onClose}>
+      <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
         {t('actions.cancel', { ns: 'common' })}
       </Button>
       <Button type="submit" disabled={isPending}>
@@ -129,6 +167,7 @@ export function ApiKeyForm({ open, onOpenChange, onCreated }: ApiKeyFormProps) {
     control,
     register,
     handleSubmit,
+    setError,
     setValue,
     reset,
     formState: { errors },
@@ -140,20 +179,27 @@ export function ApiKeyForm({ open, onOpenChange, onCreated }: ApiKeyFormProps) {
   const permissionsValue = useWatch({ control, name: 'permissions' }) ?? [];
   useSubmissionLoadingModal(createApiKey.isPending, 'create');
 
-  const togglePermission = (perm: string) => {
+  const togglePermission = (perm: FormValues['permissions'][number]) => {
     const current = permissionsValue;
     const next = current.includes(perm) ? current.filter((p) => p !== perm) : [...current, perm];
-    setValue('permissions', next);
+    setValue('permissions', next, { shouldValidate: true });
   };
 
   const onSubmit = (data: FormValues) => {
+    if (createApiKey.isPending) return;
+    const expiration = data.expiresAt ? new Date(`${data.expiresAt}T23:59:59.999`) : null;
+    if (expiration && (!Number.isFinite(expiration.getTime()) || expiration <= new Date())) {
+      setError('expiresAt', { message: t('apiKeys.expirationFuture') });
+      return;
+    }
+
     createApiKey.mutate(
       {
         name: data.name,
         description: data.description || undefined,
         type: 'admin',
-        permissions: data.permissions as ApiKeyPermission[] | undefined,
-        expiresAt: data.expiresAt || null,
+        permissions: data.permissions,
+        expiresAt: expiration?.toISOString() ?? null,
       },
       {
         onSuccess: (res) => {
@@ -161,39 +207,35 @@ export function ApiKeyForm({ open, onOpenChange, onCreated }: ApiKeyFormProps) {
           onOpenChange(false);
           onCreated(res.key);
         },
-        onError: () => {
-          toast.error(t('apiKeys.createError'));
+        onError: (error) => {
+          toast.error(getVisibleErrorMessage(error, t('apiKeys.createError')));
         },
       },
     );
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={createApiKey.isPending ? undefined : onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <ApiKeyDialogHeader />
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="apikey-name">{t('apiKeys.name')}</Label>
-            <Input id="apikey-name" placeholder={t('apiKeys.namePlaceholder')} {...register('name')} />
-            {errors.name ? (
-              <p className="text-destructive text-sm">{t('apiKeys.nameRequired')}</p>
-            ) : null}
-          </div>
-
-          <ApiKeyDescriptionField register={register} />
+        <form onSubmit={handleSubmit(onSubmit)} className="min-w-0 space-y-4">
+          <ApiKeyDetailsFields register={register} invalidName={!!errors.name} />
 
           <ApiKeyPermissionsSection
             permissionsValue={permissionsValue}
             togglePermission={togglePermission}
           />
+          {errors.permissions ? (
+            <p role="alert" className="text-destructive text-sm">
+              {t('apiKeys.permissionRequired')}
+            </p>
+          ) : null}
 
-          <div className="space-y-2">
-            <Label htmlFor="apikey-expires">{t('apiKeys.expiration')}</Label>
-            <Input id="apikey-expires" type="date" {...register('expiresAt')} />
-          </div>
-
-          <ApiKeyFormActions isPending={createApiKey.isPending} onClose={() => onOpenChange(false)} />
+          <ApiKeyExpirationField register={register} error={errors.expiresAt?.message} />
+          <ApiKeyFormActions
+            isPending={createApiKey.isPending}
+            onClose={() => onOpenChange(false)}
+          />
         </form>
       </DialogContent>
     </Dialog>

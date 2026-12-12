@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/rendis/feature-evaluator/internal/domain/audit"
 )
@@ -58,53 +57,29 @@ func (r *EvalErrorRepo) Create(ctx context.Context, evalErr *audit.EvalError) er
 }
 
 // List returns paginated evaluation errors.
-func (r *EvalErrorRepo) List(ctx context.Context, params audit.ListParams) (*audit.ListResult, error) { //nolint:funlen // builds complex query
-	where := []string{"workspace_key = $1"}
-	args := []any{wsKey(ctx)}
-	arg := 2
-
-	if params.FeatureKey != "" {
-		where = append(where, fmt.Sprintf("feature_key = $%d", arg))
-		args = append(args, params.FeatureKey)
-		arg++
+func (r *EvalErrorRepo) List(ctx context.Context, params audit.ListParams) (*audit.ListResult, error) {
+	f, err := newActivityFilter(ctx, params.From, params.To)
+	if err != nil {
+		return nil, err
 	}
-	if params.TenantID != "" {
-		where = append(where, fmt.Sprintf("tenant_id = $%d", arg))
-		args = append(args, params.TenantID)
-		arg++
-	}
-	if params.ErrorType != "" {
-		where = append(where, fmt.Sprintf("error_type = $%d", arg))
-		args = append(args, params.ErrorType)
-		arg++
-	}
-
-	fromPtr, toPtr := parseCreatedAtFilters(params.From, params.To)
-	if fromPtr != nil {
-		where = append(where, fmt.Sprintf("created_at >= $%d", arg))
-		args = append(args, *fromPtr)
-		arg++
-	}
-	if toPtr != nil {
-		where = append(where, fmt.Sprintf("created_at <= $%d", arg))
-		args = append(args, *toPtr)
-		arg++
-	}
-
-	predicate := strings.Join(where, " AND ")
+	f.match("feature_key", params.FeatureKey)
+	f.match("tenant_id", params.TenantID)
+	f.match("error_type", params.ErrorType)
+	predicate, args := f.predicate(), f.args
+	arg := len(args) + 1
 
 	var total int64
 	if err := r.client.db(ctx).QueryRow(ctx, `SELECT COUNT(*) FROM evaluation_errors WHERE `+predicate, args...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("count evaluation errors: %w", err)
 	}
 
-	args = append(args, params.PageSize, (params.Page-1)*params.PageSize)
+	args = append(args, params.PageSize, pageOffset(params.Page, params.PageSize))
 	rows, err := r.client.db(ctx).Query(ctx, `
 		SELECT id, workspace_key, feature_key, rule_id, error_type, message,
 		       tenant_id, campus_id, program_id, request_id, created_at
 		FROM evaluation_errors
 		WHERE `+predicate+`
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id DESC
 		LIMIT $`+fmt.Sprint(arg)+` OFFSET $`+fmt.Sprint(arg+1), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list evaluation errors: %w", err)

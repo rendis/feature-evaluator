@@ -1,6 +1,13 @@
-import { buildPayload, createDraft, serializeSnapshot } from './auth-profile-builder-utils';
+import {
+  buildPayload,
+  createDraft,
+  serializeSnapshot,
+  shouldReplaceSecrets,
+  validateDraft,
+} from './auth-profile-builder-utils';
 
 import type { AuthProfile } from '@/api/types';
+import type { TFunction } from 'i18next';
 
 describe('auth-profile-builder-utils cache fields', () => {
   const profile: AuthProfile = {
@@ -49,5 +56,17 @@ describe('auth-profile-builder-utils cache fields', () => {
 
     expect(payload.cacheEnabled).toBe(true);
     expect(payload.cacheTTLSeconds).toBe(240);
+  });
+
+  it('allows saving an existing API key without replacing it but requires a secret for draft tests', () => {
+    const t = ((key: string) => key) as TFunction<'settings'>;
+    const draft = createDraft({ ...profile, type: 'api_key', hasSecret: true, config: {} });
+    draft.name = 'Renamed';
+    expect(validateDraft(draft, t, true)).toBeNull();
+    expect(shouldReplaceSecrets(draft)).toBe(false);
+    expect(buildPayload(draft, draft.key).secretPayload).toBeUndefined();
+    expect(validateDraft(draft, t)).toBe('authProfiles.validation.apiKeySecretRequired');
+    draft.active = false;
+    expect(validateDraft(draft, t, false)).toBe('authProfiles.validation.apiKeySecretRequired');
   });
 });

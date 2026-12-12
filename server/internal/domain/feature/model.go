@@ -1,6 +1,10 @@
 package feature
 
-import "time"
+import (
+	"encoding/json"
+	"math"
+	"time"
+)
 
 // Environment represents a deployment environment.
 type Environment string
@@ -46,6 +50,31 @@ func (vt ValueType) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// Accepts checks a value without coercing strings such as "false" or "0".
+func (vt ValueType) Accepts(value any) bool {
+	switch vt {
+	case ValueTypeBoolean:
+		_, ok := value.(bool)
+		return ok
+	case ValueTypeString:
+		_, ok := value.(string)
+		return ok
+	case ValueTypeNumber:
+		switch n := value.(type) {
+		case float64:
+			return !math.IsNaN(n) && !math.IsInf(n, 0)
+		case float32:
+			return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0)
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			return true
+		}
+	case ValueTypeJSON:
+		data, err := json.Marshal(value)
+		return err == nil && string(data) != "null"
+	}
+	return false
 }
 
 // InputValueType represents a typed value exposed to rule expressions.
@@ -105,12 +134,14 @@ type Feature struct {
 	Environments        []string       `json:"environments,omitempty"`
 	AccessPolicy        AccessPolicy   `json:"accessPolicy,omitempty"`
 	AuthProfileKey      string         `json:"authProfileKey,omitempty"`
+	AuthProfileID       string         `json:"-"`
 	InputContract       InputContract  `json:"inputContract,omitempty"`
 	Metadata            map[string]any `json:"metadata,omitempty"`
 	Tags                []string       `json:"tags,omitempty"`
 	RolloutSalt         string         `json:"rolloutSalt,omitempty"`
 	RuleCount           int            `json:"ruleCount,omitempty"`
 	PackCount           int            `json:"packCount,omitempty"`
+	PackTierKeys        []string       `json:"-"` // Only loaded for summaries, one key per direct pack.
 	TrialUntil          *time.Time     `json:"trialUntil,omitempty"`
 	TrialValue          any            `json:"trialValue,omitempty"`
 	Rules               []Rule         `json:"rules,omitempty"`

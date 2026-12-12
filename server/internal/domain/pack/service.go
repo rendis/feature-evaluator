@@ -3,35 +3,24 @@ package pack
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
-	"github.com/rendis/feature-evaluator/internal/domain/feature"
 	"github.com/rendis/feature-evaluator/internal/domain/resourcekey"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
-
-// Cache defines the interface for pack feature key caching.
-type Cache interface {
-	GetActiveFeatureKeys(ctx context.Context, tenantID, campusID, programID string) ([]string, bool)
-	SetActiveFeatureKeys(ctx context.Context, tenantID, campusID, programID string, keys []string)
-	InvalidateAll(ctx context.Context)
-}
 
 // Service handles pack business logic.
 type Service struct {
 	repo           Repository
 	activationRepo ActivationRepository
-	featureRepo    feature.Repository
-	cache          Cache
 }
 
 // NewService creates a new pack service.
-func NewService(repo Repository, activationRepo ActivationRepository, featureRepo feature.Repository, cache Cache) *Service {
+func NewService(repo Repository, activationRepo ActivationRepository) *Service {
 	return &Service{
 		repo:           repo,
 		activationRepo: activationRepo,
-		featureRepo:    featureRepo,
-		cache:          cache,
 	}
 }
 
@@ -54,19 +43,7 @@ func (s *Service) Create(ctx context.Context, p *Pack) error {
 		)
 	}
 
-	if len(p.FeatureKeys) > 0 {
-		if err := s.validateFeatureKeys(ctx, p.FeatureKeys); err != nil {
-			return err
-		}
-	}
-
-	if len(p.InheritsFrom) > 0 {
-		if err := s.validateInheritance(ctx, p.Key, p.InheritsFrom); err != nil {
-			return err
-		}
-	}
-
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	p.CreatedAt = now
 	p.UpdatedAt = now
 
@@ -77,7 +54,9 @@ func (s *Service) Create(ctx context.Context, p *Pack) error {
 		p.InheritsFrom = []string{}
 	}
 
-	return s.repo.Create(ctx, p)
+	return s.withInheritance(ctx, p, func(txCtx context.Context) error {
+		return s.repo.Create(txCtx, p)
+	})
 }
 
 // GetByKey retrieves a pack by its unique key.
@@ -90,7 +69,7 @@ func (s *Service) GetByKey(ctx context.Context, key string) (*Pack, error) {
 }
 
 // Update updates an existing pack.
-func (s *Service) Update(ctx context.Context, p *Pack) error {
+func (s *Service) Update(ctx context.Context, p *Pack, expectedUpdatedAt *time.Time) error {
 	if p.Name == "" {
 		return apierror.NewBadRequest("pack name is required", "error.packNameRequired")
 	}
@@ -101,39 +80,18 @@ func (s *Service) Update(ctx context.Context, p *Pack) error {
 		)
 	}
 
-	if len(p.FeatureKeys) > 0 {
-		if err := s.validateFeatureKeys(ctx, p.FeatureKeys); err != nil {
-			return err
-		}
-	}
-
-	if len(p.InheritsFrom) > 0 {
-		if err := s.validateInheritance(ctx, p.Key, p.InheritsFrom); err != nil {
-			return err
-		}
-	}
-
 	if p.InheritsFrom == nil {
 		p.InheritsFrom = []string{}
 	}
 
-	p.UpdatedAt = time.Now().UTC()
-
-	if err := s.repo.Update(ctx, p); err != nil {
-		return err
-	}
-
-	s.cache.InvalidateAll(ctx)
-	return nil
+	return s.withInheritance(ctx, p, func(txCtx context.Context) error {
+		return s.repo.Update(txCtx, p, expectedUpdatedAt)
+	})
 }
 
 // Delete removes a pack by key.
 func (s *Service) Delete(ctx context.Context, key string) error {
-	if err := s.repo.Delete(ctx, key); err != nil {
-		return err
-	}
-	s.cache.InvalidateAll(ctx)
-	return nil
+	return s.repo.Delete(ctx, key)
 }
 
 // List returns all packs.
@@ -143,16 +101,15 @@ func (s *Service) List(ctx context.Context) ([]Pack, error) {
 
 // Toggle enables or disables a pack.
 func (s *Service) Toggle(ctx context.Context, key string, enabled bool, updatedBy string) error {
-	if err := s.repo.Toggle(ctx, key, enabled, updatedBy); err != nil {
-		return err
-	}
-	s.cache.InvalidateAll(ctx)
-	return nil
+	return s.repo.Toggle(ctx, key, enabled, updatedBy)
 }
 
-// FindByFeatureKey returns all packs that contain a given feature key.
-func (s *Service) FindByFeatureKey(ctx context.Context, featureKey string) ([]Pack, error) {
-	return s.repo.FindByFeatureKey(ctx, featureKey)
+// ReferencesByFeature loads direct pack and tier references for one feature page.
+func (s *Service) ReferencesByFeature(ctx context.Context, ids []string) (map[string]References, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return s.repo.ReferencesByFeature(ctx, ids)
 }
 
 // Activate creates a pack activation for a target.
@@ -163,41 +120,29 @@ func (s *Service) Activate(ctx context.Context, a *Activation) error {
 			"error.invalidTargetType",
 		)
 	}
-	if a.TargetID == "" {
+	if strings.TrimSpace(a.TargetID) == "" {
 		return apierror.NewBadRequest("target ID is required", "error.targetIdRequired")
 	}
 
-	// Verify pack exists
-	if _, err := s.repo.GetByKey(ctx, a.PackKey); err != nil {
-		return err
+	a.ActivatedAt = time.Now().UTC().Truncate(time.Microsecond)
+	if a.ExpiresAt != nil && !a.ExpiresAt.Truncate(time.Microsecond).After(a.ActivatedAt) {
+		return apierror.NewBadRequest("expiresAt must be in the future", "error.invalidExpiresAt")
 	}
 
-	a.ActivatedAt = time.Now().UTC()
-
-	if err := s.activationRepo.Create(ctx, a); err != nil {
-		return err
-	}
-
-	s.cache.InvalidateAll(ctx)
-	return nil
+	return s.activationRepo.Create(ctx, a)
 }
 
-// Deactivate removes a pack activation for a target.
-func (s *Service) Deactivate(ctx context.Context, packKey string, targetType TargetType, targetID string) error {
-	if err := s.activationRepo.Delete(ctx, packKey, targetType, targetID); err != nil {
-		return err
+// Deactivate returns the ID of the assignment actually removed, including for legacy callers.
+func (s *Service) Deactivate(ctx context.Context, packKey string, targetType TargetType, targetID string, expectedID *string) (string, error) {
+	if !ValidTargetType(string(targetType)) {
+		return "", apierror.NewBadRequest("invalid target type", "error.invalidTargetType")
 	}
-	s.cache.InvalidateAll(ctx)
-	return nil
+	return s.activationRepo.Delete(ctx, packKey, targetType, targetID, expectedID)
 }
 
-// ListActivations returns all activations for a pack.
-func (s *Service) ListActivations(ctx context.Context, packKey string) ([]Activation, error) {
-	// Verify pack exists
-	if _, err := s.repo.GetByKey(ctx, packKey); err != nil {
-		return nil, err
-	}
-	return s.activationRepo.ListByPack(ctx, packKey)
+// ListActivations includes expired activations so administrators can inspect them.
+func (s *Service) ListActivations(ctx context.Context, key, search string, page, pageSize int) (*ActivationListResult, error) {
+	return s.activationRepo.ListByPack(ctx, key, search, page, pageSize)
 }
 
 // FindByTarget returns all activations for a given target.
@@ -205,87 +150,42 @@ func (s *Service) FindByTarget(ctx context.Context, targetType TargetType, targe
 	return s.activationRepo.FindByTarget(ctx, targetType, targetID)
 }
 
-// FindActiveFeatureKeys returns all feature keys granted via pack activations for a target.
-// Uses Redis cache with a 300s TTL.
-func (s *Service) FindActiveFeatureKeys(ctx context.Context, tenantID, campusID, programID string) ([]string, error) {
-	if keys, found := s.cache.GetActiveFeatureKeys(ctx, tenantID, campusID, programID); found {
-		return keys, nil
-	}
-
-	keys, err := s.activationRepo.FindActiveFeatureKeys(ctx, tenantID, campusID, programID)
-	if err != nil {
-		return nil, err
-	}
-
-	s.cache.SetActiveFeatureKeys(ctx, tenantID, campusID, programID, keys)
-	return keys, nil
-}
-
-// ResolveFeatureKeys returns all feature keys for a pack, including inherited ones.
-func (s *Service) ResolveFeatureKeys(ctx context.Context, packKey string) ([]string, error) {
-	p, err := s.repo.GetByKey(ctx, packKey)
-	if err != nil {
-		return nil, err
-	}
-	return s.resolveFeatureKeysRecursive(ctx, p, make(map[string]bool))
-}
-
-func (s *Service) resolveFeatureKeysRecursive(ctx context.Context, p *Pack, visited map[string]bool) ([]string, error) {
-	if visited[p.Key] {
+// Resolve reads current pack membership and activation state in one database snapshot.
+func (s *Service) Resolve(ctx context.Context, featureKeys []string, target Target) (Matches, error) {
+	if len(featureKeys) == 0 {
 		return nil, nil
 	}
-	visited[p.Key] = true
-
-	keys := make([]string, len(p.FeatureKeys))
-	copy(keys, p.FeatureKeys)
-
-	for _, parentKey := range p.InheritsFrom {
-		parent, err := s.repo.GetByKey(ctx, parentKey)
-		if err != nil {
-			continue
-		}
-		if !parent.Enabled {
-			continue
-		}
-		parentKeys, err := s.resolveFeatureKeysRecursive(ctx, parent, visited)
-		if err != nil {
-			continue
-		}
-		keys = append(keys, parentKeys...)
-	}
-
-	return deduplicate(keys), nil
+	return s.activationRepo.Resolve(ctx, featureKeys, target)
 }
 
-// ResolveTierKeysForFeature returns tier keys from all packs that contain the given feature.
-func (s *Service) ResolveTierKeysForFeature(ctx context.Context, featureKey string) []string {
-	packs, err := s.repo.FindByFeatureKey(ctx, featureKey)
-	if err != nil {
-		return nil
+// Adding edges on distinct packs can form a cycle even if both versions match.
+// Keep the graph stable between validation and persistence.
+func (s *Service) withInheritance(ctx context.Context, p *Pack, save func(context.Context) error) error {
+	if len(p.InheritsFrom) == 0 {
+		return save(ctx)
 	}
-	tierKeys := make([]string, 0)
-	for _, p := range packs {
-		if p.TierKey != nil && *p.TierKey != "" {
-			tierKeys = append(tierKeys, *p.TierKey)
+	return s.repo.WithInheritanceLock(ctx, func(txCtx context.Context) error {
+		if err := s.validateInheritance(txCtx, p.Key, p.InheritsFrom); err != nil {
+			return err
 		}
-	}
-	return deduplicate(tierKeys)
+		return save(txCtx)
+	})
 }
 
 // validateInheritance checks parent packs exist and that no cycle would be created.
 func (s *Service) validateInheritance(ctx context.Context, packKey string, parentKeys []string) error {
+	allInheritance, err := s.repo.ListAllInheritance(ctx)
+	if err != nil {
+		return fmt.Errorf("loading inheritance graph: %w", err)
+	}
+
 	for _, key := range parentKeys {
-		if _, err := s.repo.GetByKey(ctx, key); err != nil {
+		if _, ok := allInheritance[key]; !ok {
 			return apierror.NewBadRequest(
 				fmt.Sprintf("parent pack %q does not exist", key),
 				"error.packNotFound",
 			)
 		}
-	}
-
-	allInheritance, err := s.repo.ListAllInheritance(ctx)
-	if err != nil {
-		return fmt.Errorf("loading inheritance graph: %w", err)
 	}
 
 	if err := DetectCycle(packKey, parentKeys, allInheritance); err != nil {
@@ -295,21 +195,8 @@ func (s *Service) validateInheritance(ctx context.Context, packKey string, paren
 	return nil
 }
 
-// validateFeatureKeys checks that all feature keys exist.
-func (s *Service) validateFeatureKeys(ctx context.Context, keys []string) error {
-	for _, key := range keys {
-		if _, err := s.featureRepo.GetByKey(ctx, key); err != nil {
-			return apierror.NewBadRequest(
-				fmt.Sprintf("feature %q does not exist", key),
-				"error.featureNotFound",
-			)
-		}
-	}
-	return nil
-}
-
-// deduplicate removes duplicate strings preserving order.
-func deduplicate(keys []string) []string {
+// UniqueTierKeys preserves the first occurrence of each pack tier.
+func UniqueTierKeys(keys []string) []string {
 	seen := make(map[string]bool, len(keys))
 	result := make([]string, 0, len(keys))
 	for _, k := range keys {

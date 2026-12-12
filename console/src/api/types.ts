@@ -49,6 +49,7 @@ export interface SecurityPolicy {
 
 export interface UpdateSecurityPolicyRequest {
   corsOrigins: string[];
+  expectedUpdatedAt?: string;
 }
 
 export interface Member {
@@ -107,6 +108,8 @@ export interface FeatureSummary {
   description: string;
   enabled: boolean;
   valueType: ValueType;
+  activeFrom?: string | null;
+  activeUntil?: string | null;
   environments?: string[];
   accessPolicy?: FeatureAccessPolicy;
   authProfileKey?: string;
@@ -383,51 +386,14 @@ export interface AuditError {
 }
 
 export type FeatureObservabilityCacheStatus =
-  | 'hit'
-  | 'miss'
-  | 'disabled'
-  | 'computed'
-  | 'not_applicable';
-
-export type FeatureObservabilityCacheBackend = 'redis' | 'memory' | 'none';
-
-export interface FeatureObservabilitySummaryCard {
-  key: string;
-  label: string;
-  value: number;
-  unit?: 'count' | 'ms' | 'ratio';
-  accent?: 'default' | 'success' | 'warning' | 'destructive';
-}
-
-export interface FeatureObservabilityComponentMetric {
-  component: string;
-  cacheEnabled: boolean;
-  cacheBackend: FeatureObservabilityCacheBackend;
-  cacheStatus: FeatureObservabilityCacheStatus;
-  ttlSeconds?: number | null;
-  totalDurationMs: number;
-  averageDurationMs: number;
-  p95DurationMs?: number;
-  hitCount: number;
-  missCount: number;
-  computedCount: number;
-  disabledCount: number;
-  outcome?: string;
-}
+  'hit' | 'miss' | 'disabled' | 'computed' | 'not_applicable';
 
 export interface FeatureObservabilityOverview {
-  featureKey: string;
-  generatedAt?: string | null;
-  summary: FeatureObservabilitySummaryCard[];
-  components: FeatureObservabilityComponentMetric[];
   totalEvaluations: number;
+  errorCount: number;
   usedRedisCount: number;
-  usedRedisRatio: number;
   averageDurationMs: number;
-  p95DurationMs: number;
-  ruleCount: number;
-  matchedRuleCount: number;
-  slowEvaluations: number;
+  rules: FeatureObservabilityRuleMetric[];
 }
 
 export interface FeatureObservabilityRuleExternalCallMetric {
@@ -438,11 +404,6 @@ export interface FeatureObservabilityRuleExternalCallMetric {
   totalCalls: number;
   hitCount: number;
   missCount: number;
-  computedCount: number;
-  ttlSeconds?: number | null;
-  passedCount: number;
-  failedCount: number;
-  httpStatus?: number | null;
 }
 
 export interface FeatureObservabilityRuleMetric {
@@ -452,29 +413,12 @@ export interface FeatureObservabilityRuleMetric {
   matchedCount: number;
   totalCount: number;
   averageDurationMs: number;
-  p95DurationMs: number;
   cacheEnabled: boolean;
   cacheStatus: FeatureObservabilityCacheStatus;
-  cacheBackend: FeatureObservabilityCacheBackend;
   expressionDurationMs: number;
   expressionCompileCacheHitCount: number;
   expressionCompileCacheMissCount: number;
   externalCalls: FeatureObservabilityRuleExternalCallMetric[];
-}
-
-export interface FeatureObservabilityRuleDetail extends FeatureObservabilityRuleMetric {
-  generatedAt?: string | null;
-  traces: FeatureObservabilityTrace[];
-}
-
-export interface FeatureObservabilityTraceStep {
-  component: string;
-  cacheEnabled: boolean;
-  cacheBackend: FeatureObservabilityCacheBackend;
-  cacheStatus: FeatureObservabilityCacheStatus;
-  ttlSeconds?: number | null;
-  durationMs: number;
-  outcome?: string;
 }
 
 export interface FeatureObservabilityTrace {
@@ -488,37 +432,11 @@ export interface FeatureObservabilityTrace {
   ruleId?: string | null;
   ruleName?: string | null;
   reason?: string;
-  featureKey?: string;
-  steps: FeatureObservabilityTraceStep[];
 }
 
 export interface ExpressionValidateResponse {
   valid: boolean;
   error?: string;
-}
-
-export interface ExpressionTestResponse {
-  result: unknown;
-  matched: boolean;
-  error?: string;
-}
-
-export interface ExpressionSchemaField {
-  name: string;
-  type: string;
-  description: string;
-  category: string;
-}
-
-export interface ExpressionSchemaFunction {
-  name: string;
-  signature: string;
-  description: string;
-}
-
-export interface ExpressionSchema {
-  fields: ExpressionSchemaField[];
-  functions: ExpressionSchemaFunction[];
 }
 
 export interface FeatureExpressionField {
@@ -538,6 +456,7 @@ export interface FeatureExpressionSchema {
 }
 
 export interface FeatureExpressionScenario {
+  authenticated?: boolean;
   headers: Record<string, string>;
   requestBody: Record<string, unknown>;
 }
@@ -571,26 +490,26 @@ export interface TierRef {
   color: string;
 }
 
+export interface Tier extends TierRef {
+  category: string;
+  icon: string;
+}
+
 export type ApiKeyType = 'admin';
 
-export type ApiKeyPermission =
-  | 'features.read'
-  | 'features.write'
-  | 'segments.read'
-  | 'segments.write'
-  | 'packs.read'
-  | 'packs.write'
-  | 'audit.read';
-
-export const AllowedAPIKeyPermissions: ApiKeyPermission[] = [
+export const AllowedAPIKeyPermissions = [
   'features.read',
   'features.write',
   'segments.read',
   'segments.write',
   'packs.read',
   'packs.write',
+  'experiments.read',
+  'experiments.write',
   'audit.read',
-];
+] as const;
+
+export type ApiKeyPermission = (typeof AllowedAPIKeyPermissions)[number];
 
 export interface ApiKey {
   id: string;
@@ -660,6 +579,7 @@ export interface Pack {
   inheritsFrom?: string[];
   trialUntil?: string | null;
   resolvedFeatureCount?: number;
+  inheritedFeatureKeys?: string[];
   createdAt: string;
   updatedAt: string;
   createdBy: string;
@@ -678,6 +598,7 @@ export interface PackActivation {
 }
 
 export interface CreatePackRequest {
+  enabled?: boolean;
   key: string;
   name: string;
   description?: string;
@@ -688,9 +609,12 @@ export interface CreatePackRequest {
 }
 
 export interface UpdatePackRequest {
+  expectedUpdatedAt?: string;
   name?: string;
   description?: string;
   featureKeys?: string[];
+  enabled?: boolean;
+  metadata?: Record<string, unknown>;
   tierKey?: string | null;
   inheritsFrom?: string[];
   trialUntil?: string | null;
@@ -704,6 +628,7 @@ export interface ActivatePackRequest {
 }
 
 export interface DeactivatePackRequest {
+  expectedId?: string;
   targetType: TargetType;
   targetId: string;
 }
@@ -769,6 +694,7 @@ export interface CreateExperimentRequest {
 }
 
 export interface UpdateExperimentRequest {
+  expectedUpdatedAt?: string;
   name: string;
   description?: string;
   lookupCacheEnabled?: boolean;

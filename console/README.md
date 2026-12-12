@@ -1,215 +1,69 @@
-# Feature Evaluator -- Admin Console
+# Feature Evaluator admin console
 
-React 19 SPA for managing features, rules, segments, packs, and team members. Built with Vite 7, TypeScript 5.9, TanStack Router, and shadcn/ui.
-
-## Architecture
-
-```
-src/
-├── main.tsx                    # App entry point
-├── app.tsx                     # Root provider stack (Query, Router, i18n, Auth)
-├── globals.css                 # Tailwind + OKLCH theme variables
-├── config/
-│   ├── env.ts                  # Runtime environment config
-│   ├── query-client.ts         # TanStack Query defaults
-│   └── oidc.ts                 # OIDC provider config
-├── api/
-│   ├── client.ts               # Axios/fetch wrapper with auth headers
-│   ├── types.ts                # Shared API types
-│   ├── features.ts             # Feature API functions
-│   ├── rules.ts                # Rule API functions
-│   ├── segments.ts             # Segment API functions
-│   ├── packs.ts                # Pack API functions
-│   ├── members.ts              # Member API functions
-│   ├── apikeys.ts              # API key API functions
-│   ├── tags.ts                 # Tag API functions
-│   ├── dashboard.ts            # Dashboard + metrics API
-│   ├── audit.ts                # Audit API functions
-│   └── expression.ts           # Expression validation/test
-├── auth/
-│   ├── auth-provider.tsx       # OIDC context provider (oidc-client-ts)
-│   ├── auth-guard.tsx          # Route-level auth check
-│   ├── callback-handler.tsx    # OAuth callback processing
-│   ├── permission-guard.tsx    # Permission-based UI gating
-│   └── roles.ts                # Role -> permission mapping
-├── queries/                    # TanStack Query definitions
-├── mutations/                  # TanStack Query mutations
-├── hooks/
-│   ├── use-auth.ts             # Auth state + token access
-│   ├── use-current-user.ts     # Current member data
-│   ├── use-permissions.ts      # Permission checks
-│   ├── use-debounce.ts         # Debounced value
-│   ├── use-media-query.ts      # CSS media query hook
-│   └── use-mobile.ts           # Mobile breakpoint detection
-├── stores/                     # Zustand stores
-│   ├── theme-store.ts          # Light / dark / system preference
-│   ├── sidebar-store.ts        # Sidebar open/collapsed state
-│   └── locale-store.ts         # Language preference (es/en)
-├── i18n/
-│   └── index.ts                # i18next config (lazy namespaces)
-├── components/
-│   ├── ui/                     # shadcn/ui primitives
-│   ├── layout/                 # App shell, sidebar, header, toggles
-│   ├── features/               # Feature list, card, form, detail, toggle
-│   ├── rules/                  # Rule list, form, expression editor
-│   ├── segments/               # Segment list, form, member import
-│   ├── packs/                  # Pack list, form, features tab, activations
-│   ├── dashboard/              # Stats, activity, metrics charts
-│   ├── settings/               # Member management, API keys
-│   ├── audit/                  # Error log table and filters
-│   └── shared/                 # Reusable: empty-state, error-state, loading, confirm-dialog
-├── workers/                    # Web Workers (CSV parsing)
-└── routes/                     # TanStack Router (file-based)
-    ├── __root.tsx
-    ├── _authenticated.tsx       # Layout wrapper + auth guard
-    ├── _authenticated/
-    │   ├── index.tsx            # Dashboard
-    │   ├── features/            # Feature list + detail
-    │   ├── segments/            # Segment list + detail
-    │   ├── settings/            # Members, packs
-    │   └── audit.tsx            # Error audit log
-    ├── login.tsx
-    └── auth/
-        ├── callback.tsx         # OIDC callback
-        └── access-denied.tsx    # Unauthorized page
-```
-
-## Routing
-
-File-based routing via [TanStack Router](https://tanstack.com/router) + Vite plugin. Route tree is auto-generated in `routeTree.gen.ts`.
-
-| Route                 | Page            | Auth |
-| --------------------- | --------------- | :--: |
-| `/`                   | Dashboard       |  Y   |
-| `/features`           | Feature list    |  Y   |
-| `/features/:key`      | Feature detail  |  Y   |
-| `/segments`           | Segment list    |  Y   |
-| `/segments/:key`      | Segment detail  |  Y   |
-| `/settings/packs`     | Pack list       |  Y   |
-| `/settings/packs/:key`| Pack detail     |  Y   |
-| `/settings/members`   | Team management |  Y   |
-| `/audit`              | Error audit log |  Y   |
-| `/login`              | OIDC redirect   |  -   |
-| `/auth/callback`      | OAuth callback  |  -   |
-| `/auth/access-denied` | Access denied   |  -   |
-
-The `_authenticated` layout wraps all protected routes with `AuthGuard` + `AppShell` (sidebar, header).
-
-## State Management
-
-| Concern      | Solution              | Details                                                |
-| ------------ | --------------------- | ------------------------------------------------------ |
-| Server state | TanStack Query v5     | staleTime 30s, gcTime 5min, retry 1                    |
-| Auth state   | oidc-client-ts        | Token in sessionStorage, auto silent renew             |
-| Theme        | Zustand               | `light` / `dark` / `system`, persisted to localStorage |
-| Sidebar      | Zustand               | Open/collapsed state, persisted                        |
-| Locale       | Zustand               | `es` / `en`, persisted to localStorage                 |
-| Forms        | React Hook Form + Zod | Validation schemas, resolver integration               |
-
-## Theme System
-
-CSS variables using OKLCH color space for perceptually uniform light/dark modes. No pure black or pure white -- warm, soft tones throughout.
-
-- Toggle: light / dark / system (respects OS preference)
-- Contrast: WCAG AA verified
-- Switch: `.dark` class on `<html>`
-
-### Breakpoints
-
-| Name    | Range        | Behavior                                          |
-| ------- | ------------ | ------------------------------------------------- |
-| Mobile  | 0 - 1023px   | Card layouts, stacked forms, overlay sidebar      |
-| Desktop | 1024px+      | Full tables, persistent sidebar, text mode editor |
-
-## i18n
-
-Spanish is the default language. English available via toggle. Uses `react-i18next` with lazy-loaded namespaces per route.
-
-- Detection: `localStorage` only (no navigator detection)
-- Fallback: `es`
-- Namespaces: `common`, `auth`, `features`, `rules`, `segments`, `packs`, `settings`, `audit`, `validation`
-- Locale files: `public/locales/{es,en}/*.json`
+React 19 and TypeScript application for configuring and inspecting feature flags. Vite 8 builds the console. TanStack Router handles navigation and TanStack Query manages API data.
 
 ## Development
 
+Run commands from the repository root with Node.js 24 (24.15 or later) and pnpm 11.9.0. For a first installation, use the [project quick start](../README.md#quick-start) to configure the backend and start both processes with `make dev`.
+
+If the API is already running, start only the console.
+
 ```bash
-# Start dev server (port 5173)
-pnpm -C console run dev
+pnpm -C console install --frozen-lockfile
+make console
+```
 
-# Type checking
-pnpm -C console run typecheck
+Open `http://localhost:5173`. The development API defaults to `http://localhost:8080/features`. The console origin must be allowed by the server's [CORS policy](../docs/configuration.md#cors).
 
-# Lint
+### Environment and sign-in
+
+[Vite](vite.config.ts) reads environment files from the repository root. Restart Vite after editing the root `.env`. Every `VITE_*` value is public and is compiled into production assets.
+
+- Use `VITE_API_URL` with the `/features` base path. Production builds default to `/features` when the variable is unset.
+- For isolated local development, keep `SERVER_HOST=127.0.0.1` and set both `AUTH_DISABLED=true` and `VITE_AUTH_DISABLED=true`. The console uses the role returned by the workspace list for its development identity.
+- For OIDC, set `VITE_OIDC_AUTHORITY` and `VITE_OIDC_CLIENT_ID`. Register `/auth/callback`, `/auth/silent-renew.html` and the post-logout URL for your origin. See [configuration](../docs/configuration.md#frontend-console) for overrides and [first sign-in](../docs/deployment.md#before-startup) for workspace ownership.
+
+## Navigation
+
+See the [console workflows](../docs/UI-FLOW.md) for step-by-step instructions and the [role matrix](../docs/api-reference.md#role-matrix) for permissions.
+
+| Route | Purpose |
+| --- | --- |
+| `/` | Workspace dashboard, dependency status and activity |
+| `/features` and `/features/:key` | Search flags, configure values and inputs, edit rules and schedule changes |
+| `/features/:key/observability` | Inspect evaluation traces, rule timings and cache use |
+| `/segments` | Import CSV records and manage segment data |
+| `/settings/packs` | Configure pack inheritance and assignments. See [plan entitlements](../docs/plan-entitlements.md) |
+| `/experiments` | Create variants, manage experiments and inspect results |
+| `/history` and `/audit` | Compare configuration changes and investigate evaluation errors |
+| `/settings/members` and `/settings/api-keys` | Manage workspace access and administrative keys |
+| `/settings/auth-profiles` and `/settings/external-apis` | Configure inbound authentication and outbound rule checks |
+| `/settings/workspaces` | Manage accessible workspaces |
+| `/settings/security` | Review inherited origins and edit the global CORS policy |
+
+## Working in the source
+
+- [Routes](src/routes/) use file-based routing. The Vite plugin generates `src/routeTree.gen.ts`. The [authenticated layout](src/routes/_authenticated.tsx) handles workspace selection and onboarding.
+- The [API client](src/api/client.ts) sends `X-Workspace` and the OIDC access token when available. [Switching workspace](src/stores/workspace-store.ts) clears scoped queries and the mutation cache. Keep reads in [queries](src/queries/) and write invalidations in [mutations](src/mutations/).
+- [Permissions](src/auth/roles.ts) control available UI actions. The API enforces permissions independently. Shared controls live in [components](src/components/).
+- [Translations](public/assets/locales/) load by namespace. Update both `es` and `en`. Spanish is the default and fallback. The [theme store](src/stores/theme-store.ts) supports light, dark and system preferences.
+
+## Testing and build
+
+```bash
 pnpm -C console run lint
-
-# Format
-pnpm -C console run format
+pnpm -C console run typecheck
+pnpm -C console run test
+pnpm -C console run build
 ```
 
-Or via root Makefile:
+The build runs `tsc -b` and `vite build`, including the silent renewal page. It writes to `console/dist/`. The [console image](Dockerfile) builds with OIDC enabled and serves assets through [Nginx](nginx.conf). Supply public settings at build time as shown in [Deployment](../docs/deployment.md#docker-images).
+
+The [Playwright suite](e2e/README.md) builds the console separately from `dist` and opens the compiled output in Chromium with intercepted admin HTTP requests. It runs without a backend or credentials. Stop other Vite processes for this checkout before running it. The default test server uses `127.0.0.1:4173`.
 
 ```bash
-make console       # Start dev server
-make lint-console  # ESLint
-make typecheck     # tsc --noEmit
+pnpm -C console exec playwright install chromium
+pnpm -C console run e2e
 ```
 
-### Environment
-
-Create `console/.env` for local development:
-
-```env
-VITE_API_URL=http://localhost:8080/features
-VITE_AUTH_DISABLED=true
-```
-
-> **Tip:** With `VITE_AUTH_DISABLED=true`, the console bypasses OIDC and uses the backend's mock user. No OIDC provider needed for local dev.
-
-## Code Quality
-
-### ESLint 9 (flat config)
-
-Config: `eslint.config.ts`
-
-Key rules:
-
-- `@typescript-eslint/no-explicit-any: error`
-- `@typescript-eslint/no-unused-vars: error`
-- `complexity: [warn, 15]`
-- `max-depth: [warn, 4]`
-- `import-x/no-cycle: error`
-- `react-hooks/exhaustive-deps`
-
-### Prettier
-
-Config: `.prettierrc`
-
-```json
-{
-  "singleQuote": true,
-  "semi": true,
-  "trailingComma": "all",
-  "printWidth": 100,
-  "tabWidth": 2
-}
-```
-
-## Key Dependencies
-
-| Package               | Purpose                          |
-| --------------------- | -------------------------------- |
-| `react` 19            | UI framework                     |
-| `@tanstack/react-router` | File-based routing            |
-| `@tanstack/react-query`  | Server state management       |
-| `zustand`             | Client state management          |
-| `oidc-client-ts`      | OIDC authentication              |
-| `react-hook-form`     | Form management                  |
-| `zod`                 | Schema validation                |
-| `react-i18next`       | Internationalization             |
-| `tailwindcss` v4      | Utility-first CSS                |
-| `recharts`            | Dashboard charts                 |
-| `codemirror` 6        | Expression text editor           |
-| `papaparse`           | CSV parsing for segment import   |
-| `sonner`              | Toast notifications              |
-| `lucide-react`        | Icon library                     |
-| `cmdk`                | Command palette                  |
+`make quality` covers lint, Go tests, Vitest and type checking. Run the production build and browser tests separately.

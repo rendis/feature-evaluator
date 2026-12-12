@@ -1,6 +1,6 @@
 {
   "title": "Feature Packs",
-  "description": "Manage feature packs and their activations",
+  "description": "Group features, inherit from other packs and assign each plan to its targets.",
   "createPack": "New Pack",
   "edit": "Edit",
   "deletePack": "Delete",
@@ -30,12 +30,17 @@
     "featureSearchPlaceholder": "Search features to add...",
     "noFeaturesFound": "No features found",
     "success": "Pack saved successfully",
-    "error": "Error saving pack"
+    "error": "Error saving pack",
+    "dialogDescription": "Select features and packs to inherit from. Use Activations to assign this pack.",
+    "enabled": "Enable pack",
+    "remove": "Remove {{key}}",
+    "conflict": "This pack changed while you were editing it. Copy your changes and reopen the editor for the current version."
   },
   "toggle": {
     "enableSuccess": "Pack enabled",
     "disableSuccess": "Pack disabled",
-    "error": "Error toggling pack"
+    "error": "Error toggling pack",
+    "label": "Enable pack {{key}}"
   },
   "delete": {
     "title": "Delete pack",
@@ -67,10 +72,20 @@
       "search": "Search features...",
       "selected": "{{count}} features selected",
       "noResults": "No features found",
-      "confirm": "Add Selected ({{count}})"
-    }
+      "confirm": "Add Selected ({{count}})",
+      "capacity": "You can add up to {{count}} more."
+    },
+    "direct": "Direct ({{count}})",
+    "inherited": "Inherited ({{count}})",
+    "inheritanceHelp": "To change these features, edit the parent pack.",
+    "ruleHelp": "Use the “Pack · {{key}}” condition in each feature’s rules to set the value recipients get."
   },
   "activations": {
+    "idButton": "ID",
+    "assignmentId": "Assignment ID for {{type}} “{{target}}”",
+    "copyId": "Copy assignment ID for {{type}} “{{target}}”",
+    "copyIdSuccess": "Assignment ID copied",
+    "copyIdFailed": "Could not copy the assignment ID. Copy the selected text.",
     "activate": "Activate",
     "deactivate": "Deactivate",
     "targetType": "Target Type",
@@ -80,27 +95,34 @@
     "expires": "Expires",
     "never": "Never",
     "setExpiration": "Set expiration",
-    "activateSuccess": "Pack activated",
+    "activateSuccess": "Activation saved",
     "activateError": "Error activating pack",
-    "deactivateSuccess": "Pack deactivated",
+    "deactivateSuccess": "Activation removed",
     "deactivateError": "Error deactivating pack",
     "empty": {
       "title": "No activations",
       "description": "Activate this pack for a target to start using it"
     },
     "deactivateConfirm": {
-      "title": "Deactivate pack",
-      "description": "Deactivate \"{{pack}}\" for {{type}} \"{{target}}\"? All features in this pack will be deactivated for this target."
+      "title": "Remove activation",
+      "description": "Remove the assignment of “{{pack}}” to {{type}} “{{target}}”? Other packs will be kept."
     },
     "activateDialog": {
-      "title": "Activate Pack"
+      "title": "Activate Pack",
+      "description": "Choose who receives “{{key}}”. Each feature keeps its rules and default value. The expiry uses your local time."
     },
     "targetIdLabel": {
       "tenant": "Tenant ID",
       "campus": "Campus ID",
       "program": "Program ID"
     },
-    "targetIdPlaceholder": "Enter target ID..."
+    "keepSpaces": "Keep leading and trailing spaces in the ID",
+    "targetIdPlaceholder": "Enter target ID...",
+    "invalidExpiry": "Choose a future date and time.",
+    "expired": "Expired",
+    "conflict": "This target already has an active assignment.",
+    "stale": "This activation changed. Check the list before trying again.",
+    "search": "Search target ID…"
   },
   "targetTypes": {
     "tenant": "Tenant",
@@ -110,7 +132,17 @@
   "tier": {
     "label": "Plan tier",
     "placeholder": "Select a tier",
-    "none": "No tier"
+    "none": "No tier",
+    "search": "Search tiers…",
+    "empty": "No matching tiers.",
+    "categories": {
+      "entry": "Entry level",
+      "growth": "Growth",
+      "advanced": "Advanced",
+      "top": "Top level",
+      "special": "Specials",
+      "technical": "Technical / Staff"
+    }
   },
   "inheritance": {
     "label": "Inherits from",
@@ -119,11 +151,13 @@
   },
   "trial": {
     "label": "Trial until",
-    "helper": "While the trial is active, rules will be ignored"
+    "helper": "During the trial, targets with an active assignment receive the trial value configured on each feature.",
+    "clear": "Clear trial end date"
   },
-  "resolvedFeatures": "{{count}} with inheritance",
   "trialActive": "Trial active until {{date}}",
   "trialExpired": "Trial expired",
   "inheritsFromLabel": "Inherits from",
-  "packs": "Packs"
+  "packs": "Packs",
+  "details": "View details",
+  "inactiveNotice": "This pack is disabled. Its assignments will take effect when you enable it."
 }

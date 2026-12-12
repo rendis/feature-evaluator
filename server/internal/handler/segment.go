@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/segment"
 	"github.com/rendis/feature-evaluator/internal/dto"
 	"github.com/rendis/feature-evaluator/internal/server/middleware"
+	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
 // SegmentHandler handles segment CRUD endpoints.
@@ -29,12 +29,14 @@ func NewSegmentHandler(svc *segment.Service, changelogSvc *changelog.Service) *S
 // @Description  Returns a paginated list of segments
 // @Tags         segments
 // @Produce      json
-// @Param        search    query     string  false  "Search filter"
+// @Param        search    query     string  false  "Literal substring of the key or name"
 // @Param        page      query     int     false  "Page number"   default(1)
 // @Param        pageSize  query     int     false  "Page size"     default(20)
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200       {object}  dto.ListResponse[dto.SegmentResponse]
 // @Failure      500       {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/segments [get]
 func (h *SegmentHandler) List(c *gin.Context) {
 	params := segment.ListParams{
@@ -76,9 +78,11 @@ func (h *SegmentHandler) List(c *gin.Context) {
 // @Tags         segments
 // @Produce      json
 // @Param        key  path      string  true  "Segment key"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.SegmentResponse
 // @Failure      404  {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/segments/{key} [get]
 func (h *SegmentHandler) Get(c *gin.Context) {
 	key := c.Param("key")
@@ -98,14 +102,16 @@ func (h *SegmentHandler) Get(c *gin.Context) {
 // @Accept       json
 // @Produce      json
 // @Param        body  body      dto.CreateSegmentRequest  true  "Segment creation payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      201   {object}  dto.SegmentResponse
 // @Failure      400   {object}  dto.ErrorResponse
 // @Failure      409   {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/segments [post]
 func (h *SegmentHandler) Create(c *gin.Context) {
 	var req dto.CreateSegmentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -140,21 +146,24 @@ func (h *SegmentHandler) Create(c *gin.Context) {
 
 // Update godoc
 // @Summary      Update segment
-// @Description  Updates an existing segment by key
+// @Description  Updates an existing segment by key. Pass its updatedAt as expectedUpdatedAt to reject stale edits.
 // @Tags         segments
 // @Accept       json
 // @Produce      json
 // @Param        key   path      string                    true  "Segment key"
 // @Param        body  body      dto.UpdateSegmentRequest   true  "Segment update payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200   {object}  dto.SegmentResponse
 // @Failure      400   {object}  dto.ErrorResponse
 // @Failure      404   {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
+// @Failure      409   {object}  dto.ErrorResponse "Segment changed since expectedUpdatedAt"
 // @Router       /admin/segments/{key} [put]
 func (h *SegmentHandler) Update(c *gin.Context) {
 	key := c.Param("key")
 	var req dto.UpdateSegmentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -171,7 +180,12 @@ func (h *SegmentHandler) Update(c *gin.Context) {
 		UpdatedBy:                 middleware.GetUserEmail(c),
 	}
 
-	if err := h.svc.Update(c.Request.Context(), seg); err != nil {
+	expected, err := dto.ParseExpectedVersion(req.ExpectedUpdatedAt)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
+	}
+	if err := h.svc.Update(c.Request.Context(), seg, expected); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -182,7 +196,11 @@ func (h *SegmentHandler) Update(c *gin.Context) {
 		Action:     changelog.ActionUpdate,
 	})
 
-	updated, _ := h.svc.GetByKey(c.Request.Context(), key)
+	updated, err := h.svc.GetByKey(c.Request.Context(), key)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, dto.ToSegmentResponse(updated))
 }
 
@@ -192,13 +210,23 @@ func (h *SegmentHandler) Update(c *gin.Context) {
 // @Tags         segments
 // @Produce      json
 // @Param        key  path      string  true  "Segment key"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.MessageResponse
 // @Failure      404  {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
+// @Param expectedUpdatedAt query string false "Segment revision in RFC 3339 format"
+// @Failure 400 {object} dto.ErrorResponse "Invalid revision"
+// @Failure      409   {object}  dto.ErrorResponse "Segment changed since expectedUpdatedAt"
 // @Router       /admin/segments/{key} [delete]
 func (h *SegmentHandler) Delete(c *gin.Context) {
 	key := c.Param("key")
-	if err := h.svc.Delete(c.Request.Context(), key); err != nil {
+	expected, err := expectedQueryVersion(c)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
+	}
+	if err := h.svc.Delete(c.Request.Context(), key, expected); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -218,9 +246,11 @@ func (h *SegmentHandler) Delete(c *gin.Context) {
 // @Tags         segments
 // @Produce      json
 // @Param        key  path      string  true  "Segment key"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.SegmentSchemaResponse
 // @Failure      404  {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/segments/{key}/schema [get]
 func (h *SegmentHandler) GetSchema(c *gin.Context) {
 	key := c.Param("key")
@@ -242,9 +272,11 @@ func (h *SegmentHandler) GetSchema(c *gin.Context) {
 // @Param        q         query     string  false  "Search query"
 // @Param        page      query     int     false  "Page number"  default(1)
 // @Param        pageSize  query     int     false  "Page size"    default(20)
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200       {object}  dto.ListResponse[dto.SegmentRecordResponse]
 // @Failure      404       {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/segments/{key}/records [get]
 func (h *SegmentHandler) ListRecords(c *gin.Context) {
 	key := c.Param("key")
@@ -286,37 +318,45 @@ func (h *SegmentHandler) ListRecords(c *gin.Context) {
 
 // ImportData godoc
 // @Summary      Import segment data
-// @Description  Imports a full dataset version into a segment (replace mode)
+// @Description  Replaces a segment dataset. Pass the segment updatedAt as expectedUpdatedAt to avoid replacing a newer import.
 // @Tags         segments
 // @Accept       json
 // @Produce      json
 // @Param        key   path      string                       true  "Segment key"
 // @Param        body  body      dto.ImportSegmentDataRequest  true  "Import payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200   {object}  dto.ImportResultResponse
 // @Failure      400   {object}  dto.ErrorResponse
 // @Failure      404   {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
+// @Failure      409   {object}  dto.ErrorResponse "Segment changed since expectedUpdatedAt"
 // @Router       /admin/segments/{key}/data/import [post]
 func (h *SegmentHandler) ImportData(c *gin.Context) {
 	key := c.Param("key")
 	var req dto.ImportSegmentDataRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
 
-	mode := segment.ImportMode(req.Mode)
-	if mode != segment.ImportModeReplace {
-		dto.RespondError(c, fmt.Errorf("invalid import mode: %s", req.Mode))
+	if segment.ImportMode(req.Mode) != segment.ImportModeReplace {
+		dto.RespondError(c, apierror.NewBadRequest("only replace is supported", "error.badRequest"))
 		return
 	}
 
-	inserted, err := h.svc.ReplaceRecords(c.Request.Context(), key, segment.ReplaceInput{
-		SourceType:    segment.SourceType(req.SourceType),
-		RecordKeyPath: req.RecordKeyPath,
-		Schema:        req.Schema,
-		Records:       req.Records,
-		UpdatedBy:     middleware.GetUserEmail(c),
+	expected, err := dto.ParseExpectedVersion(req.ExpectedUpdatedAt)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
+	}
+	seg, err := h.svc.ReplaceRecords(c.Request.Context(), key, segment.ReplaceInput{
+		ExpectedUpdatedAt: expected,
+		SourceType:        segment.SourceType(req.SourceType),
+		RecordKeyPath:     req.RecordKeyPath,
+		Schema:            req.Schema,
+		Records:           req.Records,
+		UpdatedBy:         middleware.GetUserEmail(c),
 	})
 	if err != nil {
 		slog.Error("importing segment data", "error", err, "segment", key, "requestId", middleware.GetRequestID(c))
@@ -324,9 +364,8 @@ func (h *SegmentHandler) ImportData(c *gin.Context) {
 		return
 	}
 
-	seg, _ := h.svc.GetByKey(c.Request.Context(), key)
 	c.JSON(http.StatusOK, dto.ImportResultResponse{
-		Inserted:       inserted,
+		Inserted:       seg.RecordCount,
 		DatasetVersion: seg.ActiveDatasetVersion,
 		PreviewFields:  seg.PreviewFields,
 	})

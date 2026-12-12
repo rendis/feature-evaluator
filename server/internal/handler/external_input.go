@@ -24,15 +24,6 @@ func buildExternalInput(c *gin.Context, body map[string]any) map[string]any {
 		query[key] = strings.Join(values, ",")
 	}
 
-	authHeader := c.GetHeader("Authorization")
-	bearerToken := ""
-	if strings.HasPrefix(strings.TrimSpace(authHeader), "Bearer ") {
-		bearerToken = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(authHeader), "Bearer "))
-	}
-	rawAPIKey := c.GetHeader("X-Api-Key")
-	if rawAPIKey == "" {
-		rawAPIKey = c.GetHeader("X-API-Key")
-	}
 	if body == nil {
 		body = map[string]any{}
 	}
@@ -64,11 +55,19 @@ func buildExternalInput(c *gin.Context, body map[string]any) map[string]any {
 			"method": c.Request.Method,
 			"path":   c.Request.URL.Path,
 		},
-		"auth": map[string]any{
-			"rawAuthorization": authHeader,
-			"rawApiKey":        rawAPIKey,
-			"bearerToken":      bearerToken,
-			"apiKey":           rawAPIKey,
-		},
+		"auth": authFields(c.GetHeader("Authorization"), c.GetHeader("X-Api-Key")),
+	}
+}
+
+func authFields(authorization, apiKey string) map[string]any {
+	token, ok := strings.CutPrefix(strings.TrimSpace(authorization), "Bearer ")
+	if !ok {
+		token = ""
+	}
+	return map[string]any{
+		"rawAuthorization": authorization,
+		"rawApiKey":        apiKey,
+		"bearerToken":      strings.TrimSpace(token),
+		"apiKey":           apiKey,
 	}
 }

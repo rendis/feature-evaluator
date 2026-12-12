@@ -33,9 +33,11 @@ func NewAuthProfileHandler(
 // @Description Returns all auth profiles in the current workspace
 // @Tags auth-profiles
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DataResponse[[]dto.AuthProfileResponse]
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/auth-profiles [get]
 func (h *AuthProfileHandler) List(c *gin.Context) {
 	profiles, err := h.svc.List(c.Request.Context())
@@ -58,9 +60,11 @@ func (h *AuthProfileHandler) List(c *gin.Context) {
 // @Tags auth-profiles
 // @Produce json
 // @Param key path string true "Auth profile key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.AuthProfileResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/auth-profiles/{key} [get]
 func (h *AuthProfileHandler) Get(c *gin.Context) {
 	profile, err := h.svc.GetByKey(c.Request.Context(), c.Param("key"))
@@ -78,13 +82,14 @@ func (h *AuthProfileHandler) Get(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param request body dto.CreateAuthProfileRequest true "Auth profile definition"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 201 {object} dto.AuthProfileResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/auth-profiles [post]
 func (h *AuthProfileHandler) Create(c *gin.Context) {
 	var req dto.CreateAuthProfileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -111,21 +116,23 @@ func (h *AuthProfileHandler) Create(c *gin.Context) {
 
 // Update godoc
 // @Summary Update an auth profile
-// @Description Updates an existing auth profile by key
+// @Description Updates an existing auth profile by key. Pass expectedId and expectedVersion from the loaded profile to reject stale changes.
 // @Tags auth-profiles
 // @Accept json
 // @Produce json
 // @Param key path string true "Auth profile key"
 // @Param request body dto.UpdateAuthProfileRequest true "Updated auth profile definition"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.AuthProfileResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
+// @Failure 409 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/auth-profiles/{key} [put]
 func (h *AuthProfileHandler) Update(c *gin.Context) {
 	currentKey := c.Param("key")
 	var req dto.UpdateAuthProfileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -140,6 +147,12 @@ func (h *AuthProfileHandler) Update(c *gin.Context) {
 		CacheTTLSeconds: req.CacheTTLSeconds,
 		UpdatedBy:       middleware.GetUserEmail(c),
 	}
+	if req.ExpectedID != nil {
+		profile.ID = *req.ExpectedID
+	}
+	if req.ExpectedVersion != nil {
+		profile.Version = *req.ExpectedVersion
+	}
 	replaceSecret := req.ReplaceSecret || req.SecretPayload != nil
 	if err := h.svc.Update(c.Request.Context(), currentKey, profile, req.SecretPayload, replaceSecret); err != nil {
 		slog.Error("updating auth profile", "error", err, "requestId", middleware.GetRequestID(c))
@@ -147,12 +160,7 @@ func (h *AuthProfileHandler) Update(c *gin.Context) {
 		return
 	}
 
-	updated, err := h.svc.GetByKey(c.Request.Context(), profile.Key)
-	if err != nil {
-		dto.RespondError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, dto.ToAuthProfileResponse(updated))
+	c.JSON(http.StatusOK, dto.ToAuthProfileResponse(profile))
 }
 
 // Delete godoc
@@ -161,8 +169,10 @@ func (h *AuthProfileHandler) Update(c *gin.Context) {
 // @Tags auth-profiles
 // @Produce json
 // @Param key path string true "Auth profile key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MessageResponse
 // @Failure 404 {object} dto.ErrorResponse
+// @Failure 409 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/auth-profiles/{key} [delete]
 func (h *AuthProfileHandler) Delete(c *gin.Context) {
@@ -181,13 +191,14 @@ func (h *AuthProfileHandler) Delete(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param request body dto.TestAuthProfileRequest true "Draft auth profile and test request data"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.AuthProfileTestResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/auth-profiles/test [post]
 func (h *AuthProfileHandler) Test(c *gin.Context) {
 	var req dto.TestAuthProfileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}

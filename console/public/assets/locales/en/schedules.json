@@ -16,12 +16,16 @@
     "failed": "Failed",
     "cancelled": "Cancelled"
   },
+  "failure": {
+    "at": "The change could not be applied ({{date}}).",
+    "message": "The change could not be applied."
+  },
   "form": {
     "title": "Schedule change",
     "description": "Schedule a future change for this feature",
     "changeType": "Change type",
     "scheduledAt": "Date and time",
-    "scheduledAtHelper": "The change will be applied at the selected date and time (UTC)",
+    "scheduledAtHelper": "Use the local time on your device.",
     "payload": "Configuration",
     "toggleEnable": "Enable feature",
     "toggleDisable": "Disable feature",
@@ -30,7 +34,10 @@
     "success": "Change scheduled successfully",
     "error": "Error scheduling change",
     "dateRequired": "Date is required",
-    "dateFuture": "Date must be in the future"
+    "dateFuture": "Date must be in the future",
+    "invalidValue": "Enter a valid value of type {{type}}.",
+    "environmentsRequired": "Select one or more environments or choose all.",
+    "environmentsError": "Could not load environments."
   },
   "cancel": {
     "title": "Cancel scheduled change",

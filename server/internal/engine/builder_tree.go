@@ -2,10 +2,12 @@ package engine
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/parser"
+	"github.com/expr-lang/expr/parser/utils"
 	"github.com/google/uuid"
 
 	"github.com/rendis/feature-evaluator/internal/domain/feature"
@@ -41,13 +43,14 @@ func ParseToBuilderTree(
 	}
 
 	ctx := &parseContext{
-		segmentKeys: segmentKeys,
-		depth:       0,
-		maxDepth:    MaxASTDepth,
+		segmentKeys:  segmentKeys,
+		usedSegments: make(map[string]bool, len(segmentKeys)),
+		depth:        0,
+		maxDepth:     MaxASTDepth,
 	}
 
 	root := ctx.nodeToBuilder(tree.Node)
-	if root == nil {
+	if root == nil || len(ctx.usedSegments) != len(sourceBindings.Segments) {
 		return nil
 	}
 
@@ -63,9 +66,10 @@ func ParseToBuilderTree(
 }
 
 type parseContext struct {
-	segmentKeys map[string]string // segmentKey → lookupPath
-	depth       int
-	maxDepth    int
+	segmentKeys  map[string]string // segmentKey → lookupPath
+	usedSegments map[string]bool
+	depth        int
+	maxDepth     int
 }
 
 // nodeToBuilder converts an AST node to a builder tree map.
@@ -83,66 +87,64 @@ func (ctx *parseContext) nodeToBuilder(node ast.Node) map[string]any {
 	case *ast.UnaryNode:
 		return ctx.unaryToBuilder(n)
 	case *ast.CallNode:
-		return ctx.callToBuilder(n)
+		return callCondition(n, "", true)
 	case *ast.IdentifierNode:
-		// Bare identifier like `authenticated` → treat as `authenticated == true`
-		return makeStaticCondition(
-			makeInputRef(n.Value),
-			"==",
-			"true",
-		)
+		return authenticatedCondition(n, true)
 	default:
 		return nil
+	}
+}
+
+func authenticatedCondition(n *ast.IdentifierNode, expected bool) map[string]any {
+	if n.Value != "authenticated" {
+		return nil
+	}
+	return makeStaticCondition(makeInputRefTyped(n.Value, "boolean"), "==", strconv.FormatBool(expected))
+}
+
+func logicalConnector(op string) string {
+	switch op {
+	case "&&", "and":
+		return "and"
+	case "||", "or":
+		return "or"
+	default:
+		return ""
 	}
 }
 
 func (ctx *parseContext) binaryToBuilder(n *ast.BinaryNode) map[string]any {
-	switch n.Operator {
-	case "&&", "||":
-		return ctx.logicalToBuilder(n)
-	case "==", "!=", ">", ">=", "<", "<=":
-		return ctx.comparisonToBuilder(n)
-	case "in":
-		return ctx.inOperatorToBuilder(n, false)
-	case "contains", "startsWith", "endsWith", "matches":
-		return ctx.stringBinaryToBuilder(n)
-	default:
-		return nil
-	}
-}
-
-func (ctx *parseContext) logicalToBuilder(n *ast.BinaryNode) map[string]any {
-	connector := "and"
-	if n.Operator == "||" {
-		connector = "or"
-	}
-
-	// Flatten consecutive same-operator nodes: a && b && c → group{and, [a, b, c]}
-	items := ctx.flattenLogical(n, connector)
-	if items == nil {
-		return nil
-	}
-
-	return makeGroup(connector, items)
-}
-
-func (ctx *parseContext) flattenLogical(node ast.Node, connector string) []any {
-	bn, ok := node.(*ast.BinaryNode)
-	if !ok || (bn.Operator != "&&" && bn.Operator != "||") {
-		item := ctx.nodeToBuilder(node)
-		if item == nil {
+	if connector := logicalConnector(n.Operator); connector != "" {
+		items := ctx.flattenLogical(n, connector)
+		if items == nil {
 			return nil
 		}
-		return []any{item}
+		return makeGroup(connector, items)
 	}
-
-	thisConnector := "and"
-	if bn.Operator == "||" {
-		thisConnector = "or"
+	if n.Operator == "in" {
+		return ctx.inOperatorToBuilder(n, false)
 	}
+	if call, ok := n.Left.(*ast.CallNode); ok {
+		expected, ok := n.Right.(*ast.BoolNode)
+		if !ok || (n.Operator != "==" && n.Operator != "!=") {
+			return nil
+		}
+		return callCondition(call, n.Operator, expected.Value)
+	}
+	literal, kind := extractLiteral(n.Right)
+	if kind == "" {
+		return ctx.segmentInputCondition(n.Left, n.Right, n.Operator)
+	}
+	if !supportsComparison(n.Operator, kind, literal) {
+		return nil
+	}
+	return ctx.fieldCondition(n.Left, n.Operator, literal, kind)
+}
 
-	if thisConnector != connector {
-		// Different connector → nested group
+// Flatten only adjacent operators with the same logical meaning.
+func (ctx *parseContext) flattenLogical(node ast.Node, connector string) []any {
+	bn, ok := node.(*ast.BinaryNode)
+	if !ok || logicalConnector(bn.Operator) != connector {
 		item := ctx.nodeToBuilder(node)
 		if item == nil {
 			return nil
@@ -158,84 +160,126 @@ func (ctx *parseContext) flattenLogical(node ast.Node, connector string) []any {
 	if right == nil {
 		return nil
 	}
-
 	return append(left, right...)
 }
 
-func (ctx *parseContext) comparisonToBuilder(n *ast.BinaryNode) map[string]any {
-	leftPath := extractFieldPath(n.Left)
-	if leftPath == "" {
-		return nil
+func supportsComparison(operator, kind, literal string) bool {
+	switch operator {
+	case "==", "!=":
+		return kind != ""
+	case ">", ">=", "<", "<=":
+		return kind == "number"
+	case "contains", "startsWith", "endsWith", "matches":
+		return kind == "string" && strings.TrimSpace(literal) != ""
+	default:
+		return false
 	}
-
-	// Check if this is a segment field comparison.
-	if dot := strings.IndexByte(leftPath, '.'); dot > 0 {
-		root := leftPath[:dot]
-		if _, isSegment := ctx.segmentKeys[root]; isSegment {
-			fieldPath := leftPath[dot+1:]
-			rightLiteral := extractLiteral(n.Right)
-			if rightLiteral == "" {
-				return nil
-			}
-			return makeSegmentFieldCondition(root, ctx.segmentKeys[root], fieldPath, n.Operator, rightLiteral, inferType(n.Right))
-		}
-	}
-
-	rightLiteral := extractLiteral(n.Right)
-	if rightLiteral == "" {
-		// Right side might be a field path (field-to-field comparison) — not supported by builder.
-		return nil
-	}
-
-	return makeStaticCondition(
-		makeInputRef(leftPath),
-		n.Operator,
-		rightLiteral,
-	)
 }
 
-func (ctx *parseContext) inOperatorToBuilder(n *ast.BinaryNode, negate bool) map[string]any {
-	leftPath := extractFieldPath(n.Left)
-	if leftPath == "" {
+// Every field operator must retain its segment lookup when one is configured.
+func (ctx *parseContext) fieldCondition(left ast.Node, operator, literal, kind string) map[string]any {
+	path := extractFieldPath(left)
+	if path == "" {
 		return nil
 	}
+	root, field, _ := strings.Cut(path, ".")
+	if lookup, ok := ctx.segmentKeys[root]; ok {
+		if field == "" || lookup == "" || strings.TrimSpace(literal) == "" {
+			return nil
+		}
+		ctx.usedSegments[root] = true
+		return makeSegmentFieldCondition(root, lookup, field, operator, literal, kind, "")
+	}
+	return makeStaticCondition(makeInputRefTyped(path, kind), operator, literal)
+}
 
-	arr, ok := n.Right.(*ast.ArrayNode)
+// The visual editor supports input comparisons on bound segment fields.
+// A general field-to-field comparison still requires the advanced editor.
+func (ctx *parseContext) segmentInputCondition(left, right ast.Node, operator string) map[string]any {
+	segment, field, _ := strings.Cut(extractFieldPath(left), ".")
+	lookup := ctx.segmentKeys[segment]
+	path := extractFieldPath(right)
+	if lookup == "" || field == "" || path == "" {
+		return nil
+	}
+	if _, bound := ctx.segmentKeys[path]; bound {
+		return nil
+	}
+	kind := "unknown"
+	switch operator {
+	case ">", ">=", "<", "<=":
+		kind = "number"
+	case "contains", "startsWith", "endsWith", "matches":
+		kind = "string"
+	case "==", "!=", "in", "not in":
+	default:
+		return nil
+	}
+	ctx.usedSegments[segment] = true
+	return makeSegmentFieldCondition(segment, lookup, field, operator, "", kind, path)
+}
+
+// An empty operator denotes a standalone (possibly negated) externalApi call.
+func callCondition(call *ast.CallNode, operator string, expected bool) map[string]any {
+	name, ok := call.Callee.(*ast.IdentifierNode)
 	if !ok {
 		return nil
 	}
-
-	elements := make([]string, 0, len(arr.Nodes))
-	for _, el := range arr.Nodes {
-		lit := extractLiteral(el)
-		if lit == "" {
+	key, ok := literalKey(call)
+	if !ok {
+		return nil
+	}
+	switch name.Value {
+	case "externalApi":
+		if strings.ContainsAny(key, "\"\\\r\n") {
 			return nil
 		}
-		elements = append(elements, lit)
+		if operator == "!=" {
+			expected = !expected
+		}
+		return makeExternalAPICondition(key, !expected)
+	case "inSegment":
+		if operator != "" {
+			path := fmt.Sprintf("inSegment(%q)", key)
+			return makeStaticCondition(makeInputRefTyped(path, "boolean"), operator, strconv.FormatBool(expected))
+		}
+	}
+	return nil
+}
+
+func (ctx *parseContext) inOperatorToBuilder(n *ast.BinaryNode, negate bool) map[string]any {
+	arr, ok := n.Right.(*ast.ArrayNode)
+	if !ok {
+		op := "in"
+		if negate {
+			op = "not in"
+		}
+		return ctx.segmentInputCondition(n.Left, n.Right, op)
+	}
+	if len(arr.Nodes) == 0 {
+		return nil
+	}
+
+	// Version 2 splits on commas, trims each element and applies one field type.
+	elements := make([]string, 0, len(arr.Nodes))
+	var kind string
+	for _, el := range arr.Nodes {
+		literal, itemKind := extractLiteral(el)
+		if literal == "" || strings.Contains(literal, ",") || strings.TrimSpace(literal) != literal {
+			return nil
+		}
+		if itemKind == "boolean" || (kind != "" && itemKind != kind) {
+			return nil
+		}
+		kind = itemKind
+		elements = append(elements, literal)
 	}
 
 	op := "in"
 	if negate {
 		op = "not in"
 	}
-
-	return makeStaticCondition(
-		makeInputRef(leftPath),
-		op,
-		strings.Join(elements, ","),
-	)
-}
-
-func (ctx *parseContext) stringBinaryToBuilder(n *ast.BinaryNode) map[string]any {
-	leftPath := extractFieldPath(n.Left)
-	if leftPath == "" {
-		return nil
-	}
-	rightLiteral := extractLiteral(n.Right)
-	if rightLiteral == "" {
-		return nil
-	}
-	return makeStaticCondition(makeInputRef(leftPath), n.Operator, rightLiteral)
+	return ctx.fieldCondition(n.Left, op, strings.Join(elements, ","), kind)
 }
 
 func (ctx *parseContext) unaryToBuilder(n *ast.UnaryNode) map[string]any {
@@ -243,110 +287,72 @@ func (ctx *parseContext) unaryToBuilder(n *ast.UnaryNode) map[string]any {
 		return nil
 	}
 
-	// !externalApi("key")
-	if call, ok := n.Node.(*ast.CallNode); ok {
-		name := extractCallName(call)
-		if name == "externalApi" && len(call.Arguments) == 1 {
-			key := extractLiteral(call.Arguments[0])
-			if key != "" {
-				return makeExternalAPICondition(key, true)
+	switch inner := n.Node.(type) {
+	case *ast.IdentifierNode:
+		return authenticatedCondition(inner, false)
+	case *ast.CallNode:
+		return callCondition(inner, "", false)
+	case *ast.BinaryNode:
+		switch inner.Operator {
+		case "in":
+			return ctx.inOperatorToBuilder(inner, true)
+		case "==", "!=":
+			inverted := *inner
+			inverted.Operator = "!="
+			if inner.Operator == "!=" {
+				inverted.Operator = "=="
 			}
+			return ctx.binaryToBuilder(&inverted)
 		}
 	}
-
-	// not (field in [...]) → "not in" operator
-	if bn, ok := n.Node.(*ast.BinaryNode); ok && bn.Operator == "in" {
-		return ctx.inOperatorToBuilder(bn, true)
-	}
-
 	return nil
 }
 
-func (ctx *parseContext) callToBuilder(n *ast.CallNode) map[string]any {
-	name := extractCallName(n)
-	switch name {
-	case "externalApi":
-		if len(n.Arguments) == 1 {
-			key := extractLiteral(n.Arguments[0])
-			if key != "" {
-				return makeExternalAPICondition(key, false)
-			}
-		}
-	case "inSegment":
-		// inSegment("key") by itself is not a complete condition in the builder.
-		// It requires field ops. Return nil to fall back to advanced mode.
-		return nil
-	}
-
-	// Unsupported function.
-	return nil
+// IsFieldName identifies fields that can be addressed in the guided editor.
+func IsFieldName(key string) bool {
+	return key != "" && utils.IsValidIdentifier(key)
 }
 
-// ---------------------------------------------------------------------------
-// AST helpers
-// ---------------------------------------------------------------------------
-
-// extractFieldPath resolves a field path from an AST node (e.g., "derived.email").
+// The builder writes paths using dot notation. Dynamic indexes and optional
+// chains cannot be reconstructed from those paths.
 func extractFieldPath(node ast.Node) string {
 	switch n := node.(type) {
 	case *ast.IdentifierNode:
 		return n.Value
 	case *ast.MemberNode:
-		base := extractFieldPath(n.Node)
-		if base == "" {
+		prop, ok := n.Property.(*ast.StringNode)
+		if !ok || n.Optional || n.Method || !IsFieldName(prop.Value) {
 			return ""
 		}
-		if prop, ok := n.Property.(*ast.StringNode); ok {
+		if base := extractFieldPath(n.Node); base != "" {
 			return base + "." + prop.Value
 		}
-		if prop, ok := n.Property.(*ast.IdentifierNode); ok {
-			return base + "." + prop.Value
-		}
-		return ""
-	case *ast.ChainNode:
-		return extractFieldPath(n.Node)
-	default:
-		return ""
-	}
-}
-
-// extractLiteral extracts a literal value as a string from an AST node.
-func extractLiteral(node ast.Node) string {
-	switch n := node.(type) {
-	case *ast.StringNode:
-		return n.Value
-	case *ast.IntegerNode:
-		return fmt.Sprintf("%d", n.Value)
-	case *ast.FloatNode:
-		return fmt.Sprintf("%g", n.Value)
-	case *ast.BoolNode:
-		if n.Value {
-			return "true"
-		}
-		return "false"
-	default:
-		return ""
-	}
-}
-
-// extractCallName resolves the function name from a CallNode.
-func extractCallName(n *ast.CallNode) string {
-	if id, ok := n.Callee.(*ast.IdentifierNode); ok {
-		return id.Value
 	}
 	return ""
 }
 
-// inferType determines the builder field type from a literal AST node.
-func inferType(node ast.Node) string {
-	switch node.(type) {
-	case *ast.IntegerNode, *ast.FloatNode:
-		return "number"
-	case *ast.BoolNode:
-		return "boolean"
-	default:
-		return "string"
+// An empty kind marks an unsupported node. The empty string is a valid literal.
+func extractLiteral(node ast.Node) (value, kind string) {
+	sign := ""
+	if unary, ok := node.(*ast.UnaryNode); ok && unary.Operator == "-" {
+		sign = "-"
+		node = unary.Node
 	}
+	switch n := node.(type) {
+	case *ast.IntegerNode:
+		return sign + strconv.Itoa(n.Value), "number"
+	case *ast.FloatNode:
+		return sign + strconv.FormatFloat(n.Value, 'g', -1, 64), "number"
+	case *ast.StringNode:
+		if sign == "" {
+			return n.Value, "string"
+		}
+	case *ast.BoolNode:
+		if sign == "" {
+			return strconv.FormatBool(n.Value), "boolean"
+		}
+	}
+	return "", ""
 }
 
 // inferCategory determines the builder input category from a field path.
@@ -388,10 +394,6 @@ func makeStaticCondition(left map[string]any, operator string, rightLiteral stri
 	}
 }
 
-func makeInputRef(path string) map[string]any {
-	return makeInputRefTyped(path, "string")
-}
-
 func makeInputRefTyped(path string, fieldType string) map[string]any {
 	return map[string]any{
 		"refKind":  "input",
@@ -413,7 +415,13 @@ func makeExternalAPICondition(key string, negate bool) map[string]any {
 	}
 }
 
-func makeSegmentFieldCondition(segmentKey, lookupPath, fieldPath, operator, rightLiteral, fieldType string) map[string]any {
+func makeSegmentFieldCondition(segmentKey, lookupPath, fieldPath, operator, rightLiteral, fieldType, rightPath string) map[string]any {
+	mode := "literal"
+	var input any
+	if rightPath != "" {
+		mode = "input"
+		input = makeInputRefTyped(rightPath, fieldType)
+	}
 	return map[string]any{
 		"id":             newID(),
 		"kind":           "condition",
@@ -422,12 +430,14 @@ func makeSegmentFieldCondition(segmentKey, lookupPath, fieldPath, operator, righ
 		"lookupInputRef": makeInputRefTyped(lookupPath, "string"),
 		"fieldOps": []any{
 			map[string]any{
+				"id":            newID(),
+				"fieldLabel":    fieldPath,
 				"fieldPath":     fieldPath,
 				"fieldType":     fieldType,
 				"operator":      operator,
-				"rightMode":     "literal",
+				"rightMode":     mode,
 				"rightLiteral":  rightLiteral,
-				"rightInputRef": nil,
+				"rightInputRef": input,
 			},
 		},
 		"fieldOpsConnector": "and",

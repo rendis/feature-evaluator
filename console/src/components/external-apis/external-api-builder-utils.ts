@@ -1,5 +1,3 @@
-import { inferSchema } from '@jsonhero/schema-infer';
-
 import type {
   ExternalApi,
   ExternalApiExpressionVariable,
@@ -8,13 +6,18 @@ import type {
   ExternalApiParamType,
   ExternalApiRequestConfig,
   ExternalApiResponseValidation,
-  ExternalApiTestResponse,
   ExternalApiURLParamKind,
   ExternalApiValidationMode,
 } from '@/api/types';
 
+import { inferSampleSchema } from '@/lib/infer-json-schema';
+
 const TEMPLATE_PARAM_REGEX = /\{\{\s*([^}]+?)\s*\}\}/g;
-const URL_VARIABLE_LOCATIONS = new Set<DraftVariableLocation>(['url_domain', 'url_path', 'url_query']);
+const URL_VARIABLE_LOCATIONS = new Set<DraftVariableLocation>([
+  'url_domain',
+  'url_path',
+  'url_query',
+]);
 
 let visualNodeCounter = 0;
 let draftHeaderCounter = 0;
@@ -26,12 +29,7 @@ export type DraftHTTPCodeMode = '2xx' | 'custom';
 export type DraftVariableType = 'string' | 'number' | 'boolean' | 'any';
 export type DraftVariableOrigin = 'detected' | 'manual';
 export type DraftVariableLocation =
-  | 'url_domain'
-  | 'url_path'
-  | 'url_query'
-  | 'header_key'
-  | 'header_value'
-  | 'body';
+  'url_domain' | 'url_path' | 'url_query' | 'header_key' | 'header_value' | 'body';
 
 export interface VisualNode {
   id: string;
@@ -61,10 +59,10 @@ export interface ExternalApiInputDescriptor {
   origin: DraftVariableOrigin;
 }
 
-export interface DraftTestState {
-  inputs: Record<string, string>;
-  result: ExternalApiTestResponse | null;
-}
+export type UpdateDraft = <Key extends keyof ExternalApiDraft>(
+  key: Key,
+  value: ExternalApiDraft[Key],
+) => void;
 
 export interface ExternalApiDraft {
   name: string;
@@ -80,6 +78,7 @@ export interface ExternalApiDraft {
   httpCodeMode: DraftHTTPCodeMode;
   httpCodeCustom: string;
   responseSchema: string;
+  originalResponse?: { editorText: string; body: ExternalApiResponseValidation['body'] };
   responseSchemaVisual: VisualNode[];
   responseSchemaRootType: BodyRootType;
   expression: string;
@@ -87,7 +86,6 @@ export interface ExternalApiDraft {
   secretPayload: Record<string, string>;
   replaceSecret: boolean;
   testInputs: Record<string, string>;
-  testResult: ExternalApiTestResponse | null;
 }
 
 interface DetectedDraftVariableUsage {
@@ -140,22 +138,26 @@ export function createExternalApiDraft(source?: ExternalApi): ExternalApiDraft {
     externalApi.responseValidation.body.schema,
   );
   const responseState = buildVisualState(initialResponseSample);
+  const savedSchema = externalApi.responseValidation.body.schema;
 
   const draft: ExternalApiDraft = {
     name: externalApi.name,
     active: externalApi.active,
     method: externalApi.request.method,
     url: externalApi.request.urlTemplate,
-    headers: externalApi.request.headers.map((header) => createDraftHeader(header)),
+    headers: (externalApi.request.headers ?? []).map((header) => createDraftHeader(header)),
     bodyMode: 'json',
     bodyRootType: bodyState.rootType,
     bodyRaw: bodyState.bodyRaw,
     bodyVisual: bodyState.bodyVisual,
     validationMode: externalApi.responseValidation.mode,
-    httpCodeMode:
-      externalApi.responseValidation.http.mode === 'status_codes' ? 'custom' : '2xx',
+    httpCodeMode: externalApi.responseValidation.http.mode === 'status_codes' ? 'custom' : '2xx',
     httpCodeCustom: (externalApi.responseValidation.http.codes ?? []).join(', '),
     responseSchema: initialResponseSample,
+    originalResponse:
+      savedSchema && Object.keys(savedSchema).length
+        ? { editorText: initialResponseSample, body: externalApi.responseValidation.body }
+        : undefined,
     responseSchemaVisual: responseState.nodes,
     responseSchemaRootType: responseState.rootType,
     expression: externalApi.responseValidation.body.expression ?? '',
@@ -163,7 +165,6 @@ export function createExternalApiDraft(source?: ExternalApi): ExternalApiDraft {
     secretPayload: {},
     replaceSecret: externalApi.hasSecrets ? false : true,
     testInputs: {},
-    testResult: null,
   };
 
   const seededVariables = seedDraftVariables(
@@ -209,7 +210,7 @@ export function buildResponseSchemaState(validation: ExternalApiResponseValidati
 }
 
 export function inferJsonSchema(value: unknown): Record<string, unknown> {
-  return inferSchema(value).toJSONSchema() as Record<string, unknown>;
+  return inferSampleSchema(value, 'response');
 }
 
 export function inferJsonSchemaFromText(text: string): {
@@ -223,15 +224,30 @@ export function inferJsonSchemaFromText(text: string): {
   };
 }
 
+function exampleBranch(branches: unknown[]): unknown {
+  return (
+    branches.find(
+      (branch) =>
+        branch && typeof branch === 'object' && 'type' in branch && branch.type !== 'null',
+    ) ?? branches[0]
+  );
+}
+
+function exampleType(type: unknown): unknown {
+  if (!Array.isArray(type)) return type;
+  return type.find((value) => typeof value === 'string' && value !== 'null') ?? 'null';
+}
+
 export function jsonSchemaToExample(schema: unknown): unknown {
   if (!schema || typeof schema !== 'object') {
     return {};
   }
 
   const node = schema as Record<string, unknown>;
-  const type = Array.isArray(node.type)
-    ? node.type.find((value): value is string => typeof value === 'string')
-    : node.type;
+  if (Array.isArray(node.anyOf)) {
+    return jsonSchemaToExample(exampleBranch(node.anyOf));
+  }
+  const type = exampleType(node.type);
 
   if (type === 'object' || (!type && node.properties)) {
     const properties = (node.properties as Record<string, unknown> | undefined) ?? {};
@@ -247,18 +263,13 @@ export function jsonSchemaToExample(schema: unknown): unknown {
     return [jsonSchemaToExample(node.items)];
   }
 
-  if (type === 'number' || type === 'integer') {
-    return 0;
-  }
+  return scalarSchemaExample(type);
+}
 
-  if (type === 'boolean') {
-    return false;
-  }
-
-  if (type === 'null') {
-    return null;
-  }
-
+function scalarSchemaExample(type: unknown) {
+  if (type === 'number' || type === 'integer') return 0;
+  if (type === 'boolean') return false;
+  if (type === 'null') return null;
   return '';
 }
 
@@ -340,10 +351,6 @@ export function collectSecretKeys(request: ExternalApiRequestConfig): string[] {
   return [...keys].sort();
 }
 
-export function collectSecretKeysFromDraft(draft: ExternalApiDraft): string[] {
-  return collectSecretKeys(buildRequestConfigFromDraft(draft));
-}
-
 export function buildAvailableTokens(
   responseSchemaRaw: string,
   variables: Record<string, DraftVariableConfig>,
@@ -386,14 +393,17 @@ export function schemaToExpressionTokens(schema: Record<string, unknown> | undef
   return buildAvailableTokens(JSON.stringify(jsonSchemaToExample(schema), null, 2), {});
 }
 
-export function parseParamInputValue(rawValue: string, type: ExternalApiParamType | DraftVariableType): unknown {
+export function parseParamInputValue(
+  rawValue: string,
+  type: ExternalApiParamType | DraftVariableType,
+): unknown {
   const normalizedType = normalizeDraftVariableType(type);
   const trimmedValue = rawValue.trim();
 
   if (normalizedType === 'number') {
     if (trimmedValue === '') return undefined;
     const value = Number(rawValue);
-    return Number.isNaN(value) ? undefined : value;
+    return Number.isFinite(value) ? value : undefined;
   }
   if (normalizedType === 'boolean') {
     if (rawValue === '') return undefined;
@@ -402,26 +412,30 @@ export function parseParamInputValue(rawValue: string, type: ExternalApiParamTyp
   if (normalizedType === 'any') {
     if (trimmedValue === '') return undefined;
 
-    const looksLikeStructuredJson =
-      trimmedValue.startsWith('{') ||
-      trimmedValue.startsWith('[') ||
-      trimmedValue === 'true' ||
-      trimmedValue === 'false' ||
-      trimmedValue === 'null' ||
-      (trimmedValue.startsWith('"') && trimmedValue.endsWith('"'));
-
-    if (!looksLikeStructuredJson) {
-      return rawValue;
-    }
-
-    try {
-      return JSON.parse(rawValue) as unknown;
-    } catch {
-      return rawValue;
-    }
+    return parseUntypedInput(rawValue, trimmedValue);
   }
   if (rawValue === '') return undefined;
   return rawValue;
+}
+
+function parseUntypedInput(rawValue: string, trimmedValue: string): unknown {
+  const looksLikeStructuredJson =
+    trimmedValue.startsWith('{') ||
+    trimmedValue.startsWith('[') ||
+    trimmedValue === 'true' ||
+    trimmedValue === 'false' ||
+    trimmedValue === 'null' ||
+    (trimmedValue.startsWith('"') && trimmedValue.endsWith('"'));
+
+  if (!looksLikeStructuredJson) {
+    return rawValue;
+  }
+
+  try {
+    return JSON.parse(rawValue) as unknown;
+  } catch {
+    return rawValue;
+  }
 }
 
 export function jsonToVisualNodes(data: unknown, prefix = 'root'): VisualNode[] {
@@ -529,8 +543,7 @@ export function detectDraftVariables(
     .reduce<Record<string, DraftVariableConfig>>((accumulator, [name, usage]) => {
       const existing = seed[name];
       const locations = new Set(usage.locations);
-      const required =
-        hasRequiredURLLocation(locations) ? true : (existing?.required ?? false);
+      const required = hasRequiredURLLocation(locations) ? true : (existing?.required ?? false);
 
       accumulator[name] = {
         origin: 'detected',
@@ -669,6 +682,11 @@ export function buildResponseValidationFromDraft(
     parsedResponse === undefined
       ? draft.responseSchema.trim()
       : JSON.stringify(parsedResponse, null, 2);
+  // A generated example cannot reproduce constraints and optional fields in a saved schema.
+  const original =
+    draft.originalResponse?.editorText === normalizedSample
+      ? draft.originalResponse.body
+      : undefined;
 
   return {
     mode: draft.validationMode,
@@ -685,19 +703,17 @@ export function buildResponseValidationFromDraft(
     body: {
       expression: draft.expression,
       schema:
-        parsedResponse === undefined ? {} : inferJsonSchema(parsedResponse),
-      sampleResponseText: normalizedSample,
+        original?.schema ?? (parsedResponse === undefined ? {} : inferJsonSchema(parsedResponse)),
+      sampleResponseText: original ? original.sampleResponseText : normalizedSample,
     },
   };
 }
 
-export function buildExternalApiPartsFromDraft(draft: ExternalApiDraft): {
-  request: ExternalApiRequestConfig;
-  params: ExternalApiParam[];
-  expressionVariables: ExternalApiExpressionVariable[];
-  responseValidation: ExternalApiResponseValidation;
-} {
+export function buildExternalApiConfig(draft: ExternalApiDraft) {
   return {
+    name: draft.name,
+    active: draft.active,
+    replaceSecret: draft.replaceSecret,
     request: buildRequestConfigFromDraft(draft),
     params: draftVariablesToParams(draft.variables),
     expressionVariables: draftVariablesToExpressionVariables(draft.variables),
@@ -742,19 +758,14 @@ export function renderDraftRequest(
   };
 }
 
-function buildDraftBodyTemplate(draft: ExternalApiDraft): Record<string, unknown> | unknown[] {
+function buildDraftBodyTemplate(draft: ExternalApiDraft) {
   if (draft.bodyMode === 'visual') {
     return visualNodesToJson(draft.bodyVisual, draft.bodyRootType);
   }
 
-  const parsed = parseJson(draft.bodyRaw);
-  if (Array.isArray(parsed)) {
-    return parsed;
-  }
-  if (parsed && typeof parsed === 'object') {
-    return parsed as Record<string, unknown>;
-  }
-  return {};
+  // Keep invalid edits distinct from a saved empty body until validation on save or test.
+  const parsed = parseJson(draft.bodyRaw || '{}');
+  return parsed && typeof parsed === 'object' ? parsed : undefined;
 }
 
 function buildInitialResponseSample(
@@ -860,10 +871,7 @@ function walkResponseExampleTokens(value: unknown, prefix: string, tokens: Set<s
   }
 }
 
-function walkVisualNodesPlaceholders(
-  nodes: VisualNode[],
-  visit: (placeholder: string) => void,
-) {
+function walkVisualNodesPlaceholders(nodes: VisualNode[], visit: (placeholder: string) => void) {
   for (const node of nodes) {
     if (node.key.trim()) {
       for (const placeholder of extractPlaceholders(node.key)) {
@@ -897,9 +905,7 @@ function hasRequiredURLLocation(locations: Set<DraftVariableLocation>): boolean 
   return locations.has('url_domain') || locations.has('url_path');
 }
 
-function collapseDraftLocations(
-  locations: Set<DraftVariableLocation>,
-): ExternalApiParamLocation[] {
+function collapseDraftLocations(locations: Set<DraftVariableLocation>): ExternalApiParamLocation[] {
   const collapsed = new Set<ExternalApiParamLocation>();
 
   for (const location of locations) {

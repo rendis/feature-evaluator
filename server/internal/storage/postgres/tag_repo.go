@@ -123,7 +123,7 @@ func (r *TagRepo) FindByKeys(ctx context.Context, keys []string) ([]tag.Tag, err
 		SELECT id, workspace_key, key, name, color, created_at, updated_at, created_by
 		FROM tags
 		WHERE workspace_key = $1 AND key = ANY($2)
-		ORDER BY name ASC
+		ORDER BY name ASC, key ASC
 	`, wsKey(ctx), keys)
 	if err != nil {
 		return nil, fmt.Errorf("find tags by keys: %w", err)
@@ -159,14 +159,13 @@ func (r *TagRepo) FindByKeys(ctx context.Context, keys []string) ([]tag.Tag, err
 
 // List returns all tags with optional search.
 func (r *TagRepo) List(ctx context.Context, search string) ([]tag.Tag, error) {
-	search = sanitizeSearch(search)
 	rows, err := r.client.db(ctx).Query(ctx, `
 		SELECT id, workspace_key, key, name, color, created_at, updated_at, created_by
 		FROM tags
 		WHERE workspace_key = $1
-		  AND ($2 = '' OR key ILIKE '%' || $2 || '%' OR name ILIKE '%' || $2 || '%')
-		ORDER BY name ASC
-	`, wsKey(ctx), search)
+		  AND ($2 = '%%' OR key ILIKE $2 OR name ILIKE $2)
+		ORDER BY name ASC, key ASC
+	`, wsKey(ctx), containsPattern(search))
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
 	}

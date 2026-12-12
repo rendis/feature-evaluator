@@ -2,78 +2,32 @@
 
 [< Back to Overview](../UI-FLOW.md)
 
----
+## Screen: `/settings/api-keys` -- API Keys
 
-## Flow Diagram
+The page requires `members.manage` (owner or admin). Check the workspace in the header first. Each key belongs to one workspace.
 
 ```mermaid
 flowchart TD
-  LIST["/settings/api-keys -- API Key List"]
-  CREATE{{"Create API Key Dialog"}}
-  CREATED{{"Key Created Dialog"}}
-  DEL{{"Delete API Key Dialog"}}
-
-  LIST -- "'+ Create Key'" --> CREATE
-  CREATE -- "Save" --> CREATED
-  CREATED -- "Dismiss" --> LIST
-  CREATE -- "Cancel" --> LIST
-  LIST -- "Delete action" --> DEL
-  DEL -- "Confirm" --> LIST
+  LIST["/settings/api-keys"] -- "Create key" --> CREATE["Choose permissions and expiration"]
+  CREATE -- "Save" --> SHOW["Copy the secret once"]
+  LIST -- "Rotate and confirm" --> SHOW
+  SHOW -- "Dismiss" --> LIST
+  LIST -- "Revoke and confirm" --> REVOKED["Revoked"]
 ```
 
----
+## Create a key
 
-## Screen: `/settings/api-keys` -- API Keys
+1. Enter a name and an optional description. The console creates an administrative API key.
+2. Select at least one permission. For example, reading packs requires `packs.read` and reporting [experiment conversions](experiments-flow.md) requires `experiments.write`.
+3. Optionally choose an expiration date. The key expires at the end of that day in your local time. The expiration must be in the future.
+4. Choose **Create**. Copy the secret and store it securely before dismissing the dialog. You cannot retrieve it later.
 
-| Element               | Type    | Action                                                |
-| --------------------- | ------- | ----------------------------------------------------- |
-| PageHeader            | Display | Title + subtitle via `PageHeader`                     |
-| "+ Create Key" button | Button  | Opens Create API Key dialog (perm: `members.manage`)  |
-| API key table         | Table   | Columns: name, type, description, expiration, actions |
-| Delete action         | Button  | Opens delete ConfirmDialog (perm: `members.manage`)   |
-| Empty state           | Display | Title + description when no keys exist                |
+For a key that authenticates requests to an individual feature, configure the feature's authentication profile under `/settings/auth-profiles`.
 
----
+## Rotate or revoke
 
-## Dialogs
+The table shows permissions, last use, expiration and status. Keys within 30 days of expiration are marked as expiring soon.
 
-### Create API Key Dialog
-
-Modal dialog (`Dialog` component, `sm:max-w-md`).
-
-| Element         | Type        | Action                                                                       |
-| --------------- | ----------- | ---------------------------------------------------------------------------- |
-| Name input      | Field       | Required                                                                     |
-| Description     | Textarea    | Optional                                                                     |
-| Type            | Radio group | `eval` (evaluation only) / `admin` (admin access)                            |
-| Permissions     | Checkboxes  | Shown only when type = `admin`. Multi-select from `AllowedAPIKeyPermissions` |
-| Expiration date | Date input  | Optional expiration date                                                     |
-| "Cancel"        | Button      | Closes dialog                                                                |
-| "Create"        | Submit      | POST → closes dialog → opens Key Created dialog                              |
-
-### Key Created Dialog
-
-Non-dismissable modal dialog (no close on click-outside, no escape key). Shows the raw API key **once**.
-
-| Element         | Type    | Action                                               |
-| --------------- | ------- | ---------------------------------------------------- |
-| Warning banner  | Display | AlertTriangle icon + "This key won't be shown again" |
-| Raw key display | Code    | Monospace, break-all, with copy button               |
-| Copy button     | Button  | Copies key to clipboard (Check icon for 2s feedback) |
-| Dismiss button  | Button  | Closes dialog, key is no longer retrievable          |
-
-### Delete API Key Dialog
-
-| Element       | Type                   | Action                   |
-| ------------- | ---------------------- | ------------------------ |
-| ConfirmDialog | Standard (destructive) | Confirm → DELETE API key |
-| "Cancel"      | Action                 | Close dialog             |
-| "Confirm"     | Submit                 | DELETE → refresh list    |
-
----
-
-## Permission Gates
-
-| Permission       | Gated Elements             |
-| ---------------- | -------------------------- |
-| `members.manage` | Create and delete API keys |
+- **Rotate** replaces the secret immediately. Confirm, copy the new secret from the one-time dialog and update clients. Rotation keeps the existing permissions and expiration.
+- **Revoke** disables the key. Confirm to leave it listed as revoked with no further actions.
+- An expired key can still be revoked. To resume access, create a new key.

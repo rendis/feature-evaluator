@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rendis/feature-evaluator/internal/domain/resourcekey"
@@ -22,6 +23,7 @@ func NewService(repo Repository) *Service {
 // Create creates a new workspace after validation.
 func (s *Service) Create(ctx context.Context, w *Workspace) error {
 	w.Key = resourcekey.Normalize(w.Key)
+	w.Name = strings.TrimSpace(w.Name)
 	if !resourcekey.IsValid(w.Key) {
 		return apierror.NewBadRequest(
 			fmt.Sprintf("invalid workspace key format: %s", w.Key),
@@ -32,7 +34,7 @@ func (s *Service) Create(ctx context.Context, w *Workspace) error {
 		return apierror.NewBadRequest("workspace name is required", "error.workspaceNameRequired")
 	}
 
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	w.CreatedAt = now
 	w.UpdatedAt = now
 
@@ -49,12 +51,13 @@ func (s *Service) GetByKey(ctx context.Context, key string) (*Workspace, error) 
 }
 
 // Update updates an existing workspace.
-func (s *Service) Update(ctx context.Context, w *Workspace) error {
+func (s *Service) Update(ctx context.Context, w *Workspace, expectedUpdatedAt *time.Time) error {
+	w.Name = strings.TrimSpace(w.Name)
 	if w.Name == "" {
 		return apierror.NewBadRequest("workspace name is required", "error.workspaceNameRequired")
 	}
 	w.UpdatedAt = time.Now().UTC()
-	return s.repo.Update(ctx, w)
+	return s.repo.Update(ctx, w, expectedUpdatedAt)
 }
 
 // Archive marks a workspace as archived.
@@ -75,6 +78,25 @@ func (s *Service) Delete(ctx context.Context, key, archivedBy string) error {
 // List returns workspaces, excluding archived ones by default.
 func (s *Service) List(ctx context.Context, includeArchived bool) ([]Workspace, error) {
 	return s.repo.List(ctx, includeArchived)
+}
+
+func (s *Service) ListAccessible(ctx context.Context, email string, includeArchived bool) ([]Workspace, error) {
+	return s.repo.ListAccessible(ctx, strings.ToLower(strings.TrimSpace(email)), includeArchived, "")
+}
+
+func (s *Service) GetAccessible(ctx context.Context, email, key string) (*Workspace, error) {
+	items, err := s.repo.ListAccessible(ctx, strings.ToLower(strings.TrimSpace(email)), true, key)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, apierror.NewNotFound("workspace not found", "error.workspaceNotFound")
+	}
+	return &items[0], nil
+}
+
+func (s *Service) IsEmpty(ctx context.Context, lock bool) (bool, error) {
+	return s.repo.IsEmpty(ctx, lock)
 }
 
 // CountActive returns the number of active workspaces.

@@ -4,12 +4,12 @@ import "github.com/rendis/feature-evaluator/internal/domain/evaluation"
 
 // OFREPEvalRequest is the OFREP single-flag evaluation request body.
 type OFREPEvalRequest struct {
-	Context map[string]any `json:"context"`
+	Context map[string]any `json:"context" validate:"required"`
 }
 
 // OFREPBulkRequest is the OFREP bulk evaluation request body.
 type OFREPBulkRequest struct {
-	Context map[string]any `json:"context"`
+	Context map[string]any `json:"context" validate:"required"`
 }
 
 // OFREPEvalResponse is the OFREP single-flag evaluation success response.
@@ -46,7 +46,7 @@ type OFREPBulkResponse struct {
 // Valid OFREP reason values: STATIC, DEFAULT, TARGETING_MATCH, SPLIT, DISABLED, ERROR, UNKNOWN.
 func ToOFREPReason(r evaluation.Reason) string {
 	switch r {
-	case evaluation.ReasonMatchedRule:
+	case evaluation.ReasonMatchedRule, evaluation.ReasonTrialActive:
 		return "TARGETING_MATCH"
 	case evaluation.ReasonDefaultValue:
 		return "STATIC"

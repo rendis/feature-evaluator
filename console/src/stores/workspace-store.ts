@@ -1,41 +1,31 @@
 import { create } from 'zustand';
 
 import { queryClient } from '@/config/query-client';
+import { readPreference, writePreference } from '@/lib/preferences';
 
 const STORAGE_KEY = 'fe-workspace';
 
-function storage() {
-  const candidate = globalThis.localStorage;
-  if (
-    candidate &&
-    typeof candidate.getItem === 'function' &&
-    typeof candidate.setItem === 'function' &&
-    typeof candidate.removeItem === 'function'
-  ) {
-    return candidate;
-  }
-  return null;
-}
-
 function getInitialWorkspaceKey() {
-  return storage()?.getItem(STORAGE_KEY) ?? '';
+  // Never let a corrupt preference break the first X-Workspace header.
+  const saved = readPreference(STORAGE_KEY);
+  return saved && /^[a-zA-Z0-9_-]{1,128}$/.test(saved) ? saved : '';
 }
 
 interface WorkspaceState {
   workspaceKey: string;
+  workspaceGeneration: number;
   setWorkspace: (key: string) => void;
 }
 
-export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
+export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
   workspaceKey: getInitialWorkspaceKey(),
+  workspaceGeneration: 0,
   setWorkspace: (key) => {
-    if (key) {
-      storage()?.setItem(STORAGE_KEY, key);
-    } else {
-      storage()?.removeItem(STORAGE_KEY);
-    }
-    set({ workspaceKey: key });
-    queryClient.clear();
+    if (get().workspaceKey === key) return;
+    writePreference(STORAGE_KEY, key || null);
+    set((state) => ({ workspaceKey: key, workspaceGeneration: state.workspaceGeneration + 1 }));
+    queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'workspaces' });
+    queryClient.getMutationCache().clear();
   },
 }));
 

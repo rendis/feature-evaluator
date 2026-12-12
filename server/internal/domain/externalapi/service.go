@@ -3,6 +3,7 @@ package externalapi
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -32,7 +33,7 @@ func (s *Service) Create(ctx context.Context, api *ExternalAPI, secretPayload ma
 		return err
 	}
 
-	mergedSecrets, err := s.resolveDraftSecrets(ctx, "", api, secretPayload, true)
+	mergedSecrets, err := s.mergeDraftSecrets(nil, api, secretPayload, true)
 	if err != nil {
 		return err
 	}
@@ -77,16 +78,23 @@ func (s *Service) Update(
 	if err != nil {
 		return err
 	}
+	if (api.ID != "" && api.ID != existing.ID) ||
+		(api.Version != 0 && api.Version != existing.Version) {
+		return apierror.NewConflict("external api changed since it was loaded", "error.externalAPIConflict")
+	}
 
 	api.Key = resourcekey.Normalize(api.Key)
 	if !resourcekey.IsValid(api.Key) {
 		return apierror.NewBadRequest("invalid external api key format", "error.invalidExternalAPIKey")
 	}
+	if api.ExpressionVariables == nil {
+		api.ExpressionVariables = existing.ExpressionVariables
+	}
 	if err := Validate(api); err != nil {
 		return err
 	}
 
-	mergedSecrets, err := s.resolveDraftSecrets(ctx, currentKey, api, secretPayload, replaceSecret)
+	mergedSecrets, err := s.mergeDraftSecrets(existing, api, secretPayload, replaceSecret)
 	if err != nil {
 		return err
 	}
@@ -96,10 +104,10 @@ func (s *Service) Update(
 	existing.Active = api.Active
 	existing.Request = api.Request
 	existing.Params = api.Params
+	existing.ExpressionVariables = api.ExpressionVariables
 	existing.ResponseValidation = api.ResponseValidation
 	existing.UpdatedAt = time.Now().UTC()
 	existing.UpdatedBy = api.UpdatedBy
-	existing.Version++
 
 	if len(mergedSecrets) == 0 {
 		existing.SecretPayloadEncrypted = ""
@@ -113,7 +121,11 @@ func (s *Service) Update(
 		existing.HasSecrets = true
 	}
 
-	return s.repo.Update(ctx, currentKey, existing)
+	if err := s.repo.Update(ctx, currentKey, existing); err != nil {
+		return err
+	}
+	*api = *existing
+	return nil
 }
 
 // DecryptSecrets decrypts and returns the secret payload for the given API.
@@ -126,18 +138,7 @@ func (s *Service) DecryptSecrets(_ context.Context, api *ExternalAPI) (map[strin
 
 // Delete removes a reusable external API when no rules reference it.
 func (s *Service) Delete(ctx context.Context, key string) error {
-	key = resourcekey.Normalize(key)
-	count, err := s.repo.CountRuleUsages(ctx, key)
-	if err != nil {
-		return fmt.Errorf("counting rule usages for external api %q: %w", key, err)
-	}
-	if count > 0 {
-		return apierror.NewConflict(
-			fmt.Sprintf("external api %q is used by %d rule(s)", key, count),
-			"error.externalApiInUse",
-		)
-	}
-	return s.repo.Delete(ctx, key)
+	return s.repo.Delete(ctx, resourcekey.Normalize(key))
 }
 
 // ResolveDraftSecrets validates a draft and returns the merged plaintext secrets needed for tests.
@@ -149,51 +150,39 @@ func (s *Service) ResolveDraftSecrets(
 	replaceSecret bool,
 ) (map[string]string, error) {
 	currentKey = resourcekey.Normalize(currentKey)
-	if currentKey == "" {
-		api.Key = resourcekey.Normalize(api.Key)
-		if !resourcekey.IsValid(api.Key) {
-			return nil, apierror.NewBadRequest("invalid external api key format", "error.invalidExternalAPIKey")
-		}
-	} else {
-		api.Key = resourcekey.Normalize(api.Key)
-		if !resourcekey.IsValid(api.Key) {
-			return nil, apierror.NewBadRequest("invalid external api key format", "error.invalidExternalAPIKey")
-		}
+	api.Key = resourcekey.Normalize(api.Key)
+	if !resourcekey.IsValid(api.Key) {
+		return nil, apierror.NewBadRequest("invalid external api key format", "error.invalidExternalAPIKey")
 	}
 	if err := Validate(api); err != nil {
 		return nil, err
 	}
-	return s.resolveDraftSecrets(ctx, currentKey, api, secretPayload, replaceSecret)
+	var existing *ExternalAPI
+	if currentKey != "" {
+		var err error
+		existing, err = s.repo.GetByKey(ctx, currentKey)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.mergeDraftSecrets(existing, api, secretPayload, replaceSecret)
 }
 
-func (s *Service) resolveDraftSecrets(
-	ctx context.Context,
-	currentKey string,
-	api *ExternalAPI,
+func (s *Service) mergeDraftSecrets(
+	existing, api *ExternalAPI,
 	secretPayload map[string]string,
 	replaceSecret bool,
 ) (map[string]string, error) {
 	merged := map[string]string{}
-	if currentKey != "" { //nolint:nestif // key rename validation
-		existing, err := s.repo.GetByKey(ctx, currentKey)
+	if existing != nil && existing.SecretPayloadEncrypted != "" && !replaceSecret {
+		existingSecrets, err := s.cipher.DecryptMap(
+			existing.SecretPayloadEncrypted,
+			secretAAD(existing.WorkspaceKey, existing.Key),
+		)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decrypting external api secret payload: %w", err)
 		}
-		if existing.SecretPayloadEncrypted != "" && !replaceSecret {
-			existingSecrets, decErr := s.cipher.DecryptMap(
-				existing.SecretPayloadEncrypted,
-				secretAAD(existing.WorkspaceKey, existing.Key),
-			)
-			if decErr != nil {
-				return nil, fmt.Errorf("decrypting external api secret payload: %w", decErr)
-			}
-			for key, value := range existingSecrets {
-				merged[key] = value
-			}
-		}
-	}
-	if replaceSecret {
-		merged = map[string]string{}
+		maps.Copy(merged, existingSecrets)
 	}
 	for key, value := range secretPayload {
 		trimmedKey := strings.TrimSpace(key)

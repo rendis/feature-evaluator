@@ -3,3 +3,8 @@ dist
 .git
 *.md
 .env*
+**/.env*
+playwright-report
+test-results
+coverage
+e2e

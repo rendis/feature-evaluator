@@ -9,58 +9,72 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/rendis/feature-evaluator/internal/domain/authprofile"
 	"github.com/rendis/feature-evaluator/internal/domain/evaluation"
-	"github.com/rendis/feature-evaluator/internal/external"
+	"github.com/rendis/feature-evaluator/internal/domain/segment"
 	"github.com/rendis/feature-evaluator/internal/server/middleware"
 	redisclient "github.com/rendis/feature-evaluator/internal/storage/redis"
 )
 
-const defaultTimeout = 5 * time.Second
+const (
+	defaultTimeout       = 5 * time.Second
+	oidcValidatorLimit   = 64
+	maxAuthResponseBytes = 1 << 20
+)
+
+type oidcAuthority struct {
+	issuer   string
+	audience string
+}
 
 // Validator validates incoming eval requests using feature-bound auth profiles.
 type Validator struct {
 	profiles   *authprofile.Service
 	redis      *redisclient.Client
 	httpClient *http.Client
-	oidcMu     sync.Mutex
-	oidc       map[string]*middleware.JWTValidator
+	oidc       *lru.Cache[oidcAuthority, *middleware.JWTValidator]
 }
 
 // NewValidator creates a new inbound auth validator.
 func NewValidator(redis *redisclient.Client, profiles *authprofile.Service) *Validator {
+	oidc, err := lru.New[oidcAuthority, *middleware.JWTValidator](oidcValidatorLimit)
+	if err != nil {
+		// A nonpositive compile-time capacity is a programming error.
+		panic(err)
+	}
 	return &Validator{
 		profiles:   profiles,
 		redis:      redis,
 		httpClient: &http.Client{Timeout: 30 * time.Second},
-		oidc:       make(map[string]*middleware.JWTValidator),
+		oidc:       oidc,
 	}
 }
 
-// Validate resolves a stored auth profile and validates the incoming request.
-func (v *Validator) Validate(
+// ValidateByID resolves the stored auth profile by its immutable identity and validates the request.
+func (v *Validator) ValidateByID(
 	ctx context.Context,
-	key string,
+	id string,
 	input map[string]any,
 ) (*evaluation.AuthValidationResult, error) {
 	if v.profiles == nil {
 		return nil, fmt.Errorf("auth profile service is not configured")
 	}
 
-	profile, secrets, err := v.profiles.Resolve(ctx, key)
+	profile, secrets, err := v.profiles.ResolveByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if !profile.Active {
-		return nil, fmt.Errorf("auth profile %q is inactive", key)
+		return nil, fmt.Errorf("auth profile %q is inactive", profile.Key)
 	}
 	return v.validateProfile(ctx, profile, secrets, input, false)
 }
@@ -191,7 +205,7 @@ func validateFixedAPIKey(
 }
 
 func (v *Validator) validateOIDCStandardDraft(
-	_ context.Context,
+	ctx context.Context,
 	profile *authprofile.Profile,
 	input map[string]any,
 ) (*AuthTestResult, error) {
@@ -223,8 +237,11 @@ func (v *Validator) validateOIDCStandardDraft(
 		stringConfig(profile.Config, "issuer"),
 		stringConfig(profile.Config, "audience"),
 	)
-	claims, err := validator.Validate(strings.TrimSpace(token))
+	claims, err := validator.ValidateContext(ctx, strings.TrimSpace(token))
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return &AuthTestResult{
 			AuthValidationResult: evaluation.AuthValidationResult{Authenticated: false, Attempted: true},
 			Details: map[string]any{
@@ -239,6 +256,9 @@ func (v *Validator) validateOIDCStandardDraft(
 		AuthValidationResult: evaluation.AuthValidationResult{
 			Authenticated: true,
 			Attempted:     true,
+			Subject:       claims.Subject,
+			Email:         claims.Email,
+			Name:          claims.Name,
 		},
 		Details: map[string]any{
 			"issuer":   stringConfig(profile.Config, "issuer"),
@@ -251,17 +271,18 @@ func (v *Validator) validateOIDCStandardDraft(
 }
 
 func (v *Validator) oidcValidator(issuer, audience string) *middleware.JWTValidator {
-	key := strings.TrimRight(strings.TrimSpace(issuer), "/") + "|" + strings.TrimSpace(audience)
-
-	v.oidcMu.Lock()
-	defer v.oidcMu.Unlock()
-
-	if validator, ok := v.oidc[key]; ok {
+	key := oidcAuthority{
+		issuer:   strings.TrimRight(strings.TrimSpace(issuer), "/"),
+		audience: strings.TrimSpace(audience),
+	}
+	if validator, ok := v.oidc.Get(key); ok {
 		return validator
 	}
 
-	validator := middleware.NewJWTValidator(issuer, audience)
-	v.oidc[key] = validator
+	validator := middleware.NewJWTValidator(key.issuer, key.audience)
+	if existing, ok, _ := v.oidc.PeekOrAdd(key, validator); ok {
+		return existing
+	}
 	return validator
 }
 
@@ -319,21 +340,22 @@ func (v *Validator) validateCustomDraft( //nolint:gocognit,cyclop,funlen // cust
 
 	cacheKey := ""
 	ttl := time.Duration(profile.CacheTTLSeconds) * time.Second
-	if profile.CacheEnabled && ttl > 0 {
+	if v.redis != nil && !bypassCache && profile.ID != "" && profile.CacheEnabled && ttl > 0 {
 		cacheKey = redisclient.AuthProfileValidationKey(
 			profile.WorkspaceKey,
-			profile.Key,
+			"id:"+profile.ID,
 			profile.Version,
 			hashObject(fingerprintSeed),
 		)
 	}
-	if cacheKey != "" && !bypassCache {
+	if cacheKey != "" {
 		if cached, err := v.redis.Get(ctx, cacheKey); err == nil && cached == "true" {
 			return &AuthTestResult{
 				AuthValidationResult: evaluation.AuthValidationResult{
 					Authenticated: true,
 					Attempted:     true,
 					Cached:        true,
+					CacheEnabled:  true,
 				},
 				Details: map[string]any{
 					"url": targetURL,
@@ -383,13 +405,14 @@ func (v *Validator) validateCustomDraft( //nolint:gocognit,cyclop,funlen // cust
 	if evalErr != nil {
 		return nil, evalErr
 	}
-	if passed && cacheKey != "" && !bypassCache {
+	if passed && cacheKey != "" {
 		_ = v.redis.Set(ctx, cacheKey, "true", ttl)
 	}
 	return &AuthTestResult{
 		AuthValidationResult: evaluation.AuthValidationResult{
 			Authenticated: passed,
 			Attempted:     true,
+			CacheEnabled:  cacheKey != "",
 			HTTPStatus:    result.statusCode,
 		},
 		Details: map[string]any{
@@ -418,9 +441,12 @@ func (v *Validator) doRequest(req *http.Request) (*doRequestResult, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAuthResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading auth validation response: %w", err)
+	}
+	if len(body) > maxAuthResponseBytes {
+		return nil, fmt.Errorf("auth validation response exceeds %d bytes", maxAuthResponseBytes)
 	}
 	return &doRequestResult{
 		statusCode: resp.StatusCode,
@@ -517,7 +543,7 @@ func resolveSourceValue(input map[string]any, row mappingRow) (any, bool) {
 		}
 		return value, true
 	case "request_body":
-		value := external.ResolveValue(row.SourcePath, getBody(input))
+		value, _ := segment.ResolvePath(getBody(input), row.SourcePath)
 		if value == nil {
 			return nil, false
 		}
@@ -555,7 +581,7 @@ func evaluateSuccessRule(
 		if err := json.Unmarshal(body, &response); err != nil {
 			return false, fmt.Errorf("parsing json response: %w", err)
 		}
-		actual := external.ResolveValue(strings.TrimSpace(fmt.Sprint(rule["path"])), response)
+		actual, _ := segment.ResolvePath(response, strings.TrimSpace(fmt.Sprint(rule["path"])))
 		expected := rule["value"]
 		operator := strings.TrimSpace(fmt.Sprint(rule["operator"]))
 		if operator == "not_equals" {
@@ -620,11 +646,14 @@ func setValueAtPath(target map[string]any, path string, value any) {
 			current[part] = value
 			return
 		}
-		next, ok := current[part].(map[string]any)
-		if !ok {
+		next, _ := current[part].(map[string]any)
+		if next == nil {
 			next = map[string]any{}
-			current[part] = next
+		} else {
+			// It may have been assigned from the request by an earlier mapping.
+			next = maps.Clone(next)
 		}
+		current[part] = next
 		current = next
 	}
 }

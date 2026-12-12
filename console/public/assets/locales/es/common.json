@@ -8,20 +8,24 @@
     "segments": "Segmentos",
     "settings": "Configuración",
     "members": "Miembros",
-    "apiKeys": "API keys",
+    "apiKeys": "Claves de API",
     "security": "Seguridad",
-    "authProfiles": "Auth profiles",
+    "authProfiles": "Perfiles de acceso",
     "externalApis": "APIs externas",
     "packs": "Packs",
     "audit": "Auditoría",
     "history": "Historial",
-    "workspaces": "Workspaces",
-    "experiments": "Experimentos"
+    "workspaces": "Espacios de trabajo",
+    "experiments": "Experimentos",
+    "main": "Principal",
+    "open": "Abrir menú",
+    "collapse": "Contraer menú",
+    "expand": "Ampliar menú"
   },
   "actions": {
     "create": "Crear",
     "edit": "Editar",
-    "configureSchema": "Configurar schema",
+    "configureSchema": "Configurar esquema",
     "delete": "Eliminar",
     "save": "Guardar",
     "cancel": "Cancelar",
@@ -33,7 +37,13 @@
     "add": "Agregar",
     "remove": "Quitar",
     "retry": "Reintentar",
-    "loading": "Cargando..."
+    "loading": "Cargando...",
+    "account": "Mi cuenta",
+    "logout": "Cerrar sesión",
+    "clearFilters": "Limpiar filtros",
+    "removeTag": "Quitar etiqueta {{name}}",
+    "editNamed": "Editar {{name}}",
+    "deleteNamed": "Eliminar {{name}}"
   },
   "status": {
     "enabled": "Activo",
@@ -51,14 +61,33 @@
   },
   "errors": {
     "unknown": "Ocurrió un error inesperado",
+    "metricsUnavailable": "Las métricas no están disponibles en este momento.",
     "notFound": "No encontrado",
     "forbidden": "Sin permisos",
     "unauthorized": "La sesión expiró",
-    "validation": "Error de validación"
+    "validation": "Error de validación",
+    "editConflict": "Alguien cambió este registro mientras lo editabas. Copia tus cambios y vuelve a abrirlo para ver la última versión.",
+    "invalidDateRange": "Revisa las fechas. La fecha inicial debe ser anterior o igual a la final.",
+    "invalidExpression": "Revisa la sintaxis de la expresión.",
+    "externalApiBindingMismatch": "Configura una conexión por cada API externa de la expresión y elimina las que no se usen.",
+    "externalApiInUse": "Hay reglas que dependen de esta API. Actualiza primero sus conexiones.",
+    "missingRequiredParam": "Asigna todos los parámetros y las variables obligatorias de la API externa.",
+    "invalidExternalAPIParam": "Revisa los parámetros y el modo de fallo de la API externa.",
+    "externalApiNotFound": "No se encontró la API externa en este espacio.",
+    "ruleExpressionBuilderIncompatible": "Usa el modo avanzado para guardar esta expresión.",
+    "invalidRuleSourceBindings": "Elige un solo campo de búsqueda para cada segmento y revisa las conexiones de la regla.",
+    "bodyTooLarge": "La solicitud es demasiado grande. Reduce el tamaño de los datos e inténtalo de nuevo.",
+    "invalidContextId": "Revisa los identificadores. Usa texto para los que tienen muchos dígitos.",
+    "segmentRecordKeyInvalid": "La clave de cada registro debe ser texto o un número. Escribe las claves largas entre comillas.",
+    "featureKeyRequired": "Indica la clave de la función.",
+    "featuresRequired": "Indica al menos una función.",
+    "targetingKeyRequired": "Incluye un targetingKey de tipo texto en el contexto de OFREP."
   },
   "empty": {
     "title": "Sin datos",
-    "description": "No hay datos para mostrar"
+    "description": "No hay datos para mostrar",
+    "noMatches": "No hay coincidencias",
+    "hint": "Prueba otra búsqueda o cambia los filtros."
   },
   "confirm": {
     "title": "Confirmar acción",
@@ -81,11 +110,30 @@
   "theme": {
     "light": "Claro",
     "dark": "Oscuro",
-    "system": "Sistema"
+    "system": "Sistema",
+    "change": "Cambiar tema"
   },
   "language": {
     "change": "Cambiar idioma",
     "es": "Español",
     "en": "English"
+  },
+  "builder": {
+    "advancedTitle": "Detalles avanzados",
+    "humanSummary": "Resumen",
+    "generatedPayload": "Solicitud generada"
+  },
+  "evaluationReasons": {
+    "matched_rule": "Regla aplicada",
+    "default_value": "Valor por defecto",
+    "feature_disabled": "Feature deshabilitada",
+    "error": "Error",
+    "not_yet_active": "Aún sin activar",
+    "expired": "Vencida",
+    "environment_mismatch": "Otro entorno",
+    "trial_active": "Prueba activa",
+    "unauthorized": "Sin autorización",
+    "experiment": "Experimento",
+    "rollout_excluded": "Fuera del despliegue"
   }
 }

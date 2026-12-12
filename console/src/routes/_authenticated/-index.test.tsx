@@ -1,6 +1,6 @@
 import * as rq from '@tanstack/react-query';
 
-import { DashboardContent } from './index';
+import { Route } from './index';
 
 import type { AnchorHTMLAttributes, ReactNode } from 'react';
 
@@ -27,7 +27,7 @@ vi.mock('@tanstack/react-router', () => ({
       {children}
     </a>
   ),
-  createFileRoute: () => () => ({}),
+  createFileRoute: () => (options: unknown) => ({ options }),
 }));
 
 vi.mock('@/components/dashboard/stats-grid', () => ({
@@ -54,9 +54,24 @@ vi.mock('@/components/shared/permission-button', () => ({
   PermissionButton: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
+if (!Route.options.component) throw new Error('Expected a route component');
+const DashboardPage = Route.options.component;
+
 const mockedUseSuspenseQuery = vi.mocked(rq.useSuspenseQuery);
 
 describe('DashboardContent', () => {
+  it('offers creation and metrics on a populated workspace', () => {
+    mockedUseSuspenseQuery.mockReturnValue({
+      data: { totalFeatures: 3, activeFeatures: 2, totalSegments: 1, totalSegmentMembers: 1 },
+    } as ReturnType<typeof rq.useSuspenseQuery>);
+
+    render(<DashboardPage />);
+
+    expect(screen.getByText('metrics-section')).toBeInTheDocument();
+    expect(screen.getByText('activity-feed')).toBeInTheDocument();
+    expect(screen.getByText('empty.cta')).toHaveAttribute('href', '/features/new');
+  });
+
   it('keeps the operations panel visible when there are no features', () => {
     mockedUseSuspenseQuery.mockReturnValue({
       data: {
@@ -67,7 +82,7 @@ describe('DashboardContent', () => {
       },
     } as ReturnType<typeof rq.useSuspenseQuery>);
 
-    render(<DashboardContent />);
+    render(<DashboardPage />);
 
     expect(screen.getByText('stats-grid')).toBeInTheDocument();
     expect(screen.getByText('system-operations-panel')).toBeInTheDocument();

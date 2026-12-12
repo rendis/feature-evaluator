@@ -65,7 +65,7 @@ func (r *EvalTraceRepo) Create(ctx context.Context, trace *audit.EvalTrace) erro
 }
 
 // List returns paginated traces for a feature.
-func (r *EvalTraceRepo) List(ctx context.Context, params audit.TraceListParams) (*audit.TraceListResult, error) { //nolint:funlen,cyclop // query builder
+func (r *EvalTraceRepo) List(ctx context.Context, params audit.TraceListParams) (*audit.TraceListResult, error) {
 	pageSize := params.PageSize
 	if pageSize < 1 || pageSize > 100 {
 		pageSize = 20
@@ -74,60 +74,33 @@ func (r *EvalTraceRepo) List(ctx context.Context, params audit.TraceListParams) 
 	if page < 1 {
 		page = 1
 	}
-	where := []string{"workspace_key = $1"}
-	args := []any{wsKey(ctx)}
-	arg := 2
-
-	if params.FeatureKey != "" {
-		where = append(where, fmt.Sprintf("feature_key = $%d", arg))
-		args = append(args, params.FeatureKey)
-		arg++
+	f, err := newActivityFilter(ctx, params.From, params.To)
+	if err != nil {
+		return nil, err
 	}
-	if params.RuleID != "" {
-		where = append(where, fmt.Sprintf("rule_id = $%d", arg))
-		args = append(args, params.RuleID)
-		arg++
-	}
+	f.match("feature_key", params.FeatureKey)
+	f.match("rule_id", params.RuleID)
 	if search := sanitizeSearch(params.Search); search != "" {
-		where = append(where, fmt.Sprintf("request_id ILIKE $%d", arg))
-		args = append(args, "%"+search+"%")
-		arg++
+		f.add("request_id ILIKE", "%"+search+"%")
 	}
-	if params.CacheStatus != "" {
-		where = append(where, fmt.Sprintf("cache_status = $%d", arg))
-		args = append(args, params.CacheStatus)
-		arg++
-	}
+	f.match("cache_status", params.CacheStatus)
 	if params.UsedRedis != nil {
-		where = append(where, fmt.Sprintf("used_redis = $%d", arg))
-		args = append(args, *params.UsedRedis)
-		arg++
+		f.add("used_redis =", *params.UsedRedis)
 	}
+	predicate, args := f.predicate(), f.args
+	arg := len(args) + 1
 
-	fromPtr, toPtr := parseCreatedAtFilters(params.From, params.To)
-	if fromPtr != nil {
-		where = append(where, fmt.Sprintf("created_at >= $%d", arg))
-		args = append(args, *fromPtr)
-		arg++
-	}
-	if toPtr != nil {
-		where = append(where, fmt.Sprintf("created_at <= $%d", arg))
-		args = append(args, *toPtr)
-		arg++
-	}
-
-	predicate := strings.Join(where, " AND ")
 	var total int64
 	if err := r.client.db(ctx).QueryRow(ctx, `SELECT COUNT(*) FROM evaluation_traces WHERE `+predicate, args...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("count evaluation traces: %w", err)
 	}
 
-	args = append(args, pageSize, (page-1)*pageSize)
+	args = append(args, pageSize, pageOffset(page, pageSize))
 	rows, err := r.client.db(ctx).Query(ctx, `
 		SELECT id, trace
 		FROM evaluation_traces
 		WHERE `+predicate+`
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id DESC
 		LIMIT $`+fmt.Sprint(arg)+` OFFSET $`+fmt.Sprint(arg+1), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list evaluation traces: %w", err)

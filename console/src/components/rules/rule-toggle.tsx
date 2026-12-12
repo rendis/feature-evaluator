@@ -55,7 +55,7 @@ export function RuleToggle({ featureKey, rule }: RuleToggleProps) {
       <TooltipTrigger asChild>
         <span tabIndex={0}>{control}</span>
       </TooltipTrigger>
-      <TooltipContent>Sin permisos</TooltipContent>
+      <TooltipContent>{t('errors.forbidden', { ns: 'common' })}</TooltipContent>
     </Tooltip>
   );
 }

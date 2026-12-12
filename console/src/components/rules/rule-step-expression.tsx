@@ -16,19 +16,22 @@ interface StepExpressionProps {
 export function StepExpression({ draft, feature, onChange }: StepExpressionProps) {
   const handleConditionsChange = useCallback(
     (value: RuleConditionsValue) => {
-      onChange((c) => ({
-        ...c,
-        expression: value.expression,
-        metadata: value.metadata,
-        sourceBindings: value.sourceBindings,
-        externalApiBindings: value.externalApiBindings,
-      }));
+      onChange((draft) => {
+        if (
+          draft.expression === value.expression &&
+          draft.metadata === value.metadata &&
+          draft.sourceBindings === value.sourceBindings &&
+          draft.externalApiBindings === value.externalApiBindings
+        )
+          return draft;
+        return { ...draft, ...value };
+      });
     },
     [onChange],
   );
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-1 py-1">
+    <div className="min-h-0 min-w-0 flex-1 sm:px-1 py-1">
       <RuleConditionsCanvas
         feature={feature}
         initialExpression={draft.expression}

@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { MoreHorizontal, ArrowUpRight, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -28,27 +28,21 @@ interface PackListProps {
   packs: Pack[];
 }
 
-function PackActions({
-  onDelete,
-  pack,
-}: {
-  onDelete: (pack: Pack) => void;
-  pack: Pack;
-}) {
+function PackActions({ onDelete, pack }: { onDelete: (pack: Pack) => void; pack: Pack }) {
   const { t } = useTranslation('packs');
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon">
+        <Button variant="ghost" size="icon" aria-label={t('fields.actions') + ' · ' + pack.name}>
           <MoreHorizontal className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem asChild>
           <Link to="/settings/packs/$packKey" params={{ packKey: pack.key }}>
-            <Pencil className="mr-2 h-4 w-4" />
-            {t('edit')}
+            <ArrowUpRight className="mr-2 h-4 w-4" />
+            {t('details')}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem className="text-destructive" onClick={() => onDelete(pack)}>
@@ -71,22 +65,24 @@ function PackDesktopRow({
 }) {
   const { formatDate } = useLocaleFormatters();
   return (
-    <tr className="border-b last:border-0">
+    <tr className="border-b transition-colors last:border-0 hover:bg-muted/40">
       <td className="px-4 py-3">
         <div className="flex items-center gap-2">
           <Link
             to="/settings/packs/$packKey"
             params={{ packKey: pack.key }}
-            className="hover:text-primary font-medium transition-colors"
+            className="wrap-anywhere hover:text-primary font-medium transition-colors"
           >
             {pack.name}
           </Link>
           {pack.tier ? <TierBadge tier={pack.tier} size="sm" /> : null}
         </div>
       </td>
-      <td className="text-muted-foreground hidden px-4 py-3 font-mono text-xs sm:table-cell">{pack.key}</td>
+      <td className="text-muted-foreground hidden px-4 py-3 font-mono text-xs wrap-anywhere sm:table-cell">
+        {pack.key}
+      </td>
       <td className="px-4 py-3">
-        <Badge variant="secondary">{pack.featureKeys.length}</Badge>
+        <Badge variant="secondary">{pack.resolvedFeatureCount ?? pack.featureKeys.length}</Badge>
       </td>
       <td className="px-4 py-3 text-center">
         <PackToggle packKey={pack.key} enabled={pack.enabled} />
@@ -132,7 +128,7 @@ function PackDeleteDialog({
 function PackDesktopTable({ packs }: { packs: Pack[] }) {
   const { t } = useTranslation('packs');
   const { can } = usePermissions();
-  const canWrite = can('features.write');
+  const canWrite = can('packs.write');
   const deletePack = useDeletePack();
   const [deleteTarget, setDeleteTarget] = useState<Pack | null>(null);
 
@@ -149,21 +145,32 @@ function PackDesktopTable({ packs }: { packs: Pack[] }) {
 
   return (
     <>
-      <div className="rounded-md border">
+      <div className="bg-card overflow-hidden rounded-xl border">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/50">
               <th className="px-4 py-3 text-left font-medium">{t('fields.name')}</th>
-              <th className="hidden px-4 py-3 text-left font-medium sm:table-cell">{t('fields.key')}</th>
+              <th className="hidden px-4 py-3 text-left font-medium sm:table-cell">
+                {t('fields.key')}
+              </th>
               <th className="px-4 py-3 text-left font-medium">{t('fields.features')}</th>
               <th className="px-4 py-3 text-center font-medium">{t('fields.enabled')}</th>
-              <th className="hidden px-4 py-3 text-left font-medium lg:table-cell">{t('fields.created')}</th>
-              {canWrite ? <th className="px-4 py-3 text-right font-medium">{t('fields.actions')}</th> : null}
+              <th className="hidden px-4 py-3 text-left font-medium lg:table-cell">
+                {t('fields.created')}
+              </th>
+              {canWrite ? (
+                <th className="px-4 py-3 text-right font-medium">{t('fields.actions')}</th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
             {packs.map((pack) => (
-              <PackDesktopRow key={pack.key} canWrite={canWrite} onDelete={setDeleteTarget} pack={pack} />
+              <PackDesktopRow
+                key={pack.key}
+                canWrite={canWrite}
+                onDelete={setDeleteTarget}
+                pack={pack}
+              />
             ))}
           </tbody>
         </table>

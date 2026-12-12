@@ -1,46 +1,69 @@
 package engine
 
 import (
-	"crypto/sha256"
 	"fmt"
+	"slices"
+	"strings"
 
-	lru "github.com/hashicorp/golang-lru/v2"
-
+	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
+	"github.com/rendis/feature-evaluator/internal/domain/feature"
 )
 
-// CompilerCache is an LRU cache for compiled expressions.
-type CompilerCache struct {
-	cache *lru.Cache[string, *vm.Program]
+// Condition holds only immutable program data. Context, credentials and
+// function closures are supplied afresh by the caller for each evaluation.
+type Condition struct {
+	program      *vm.Program
+	segments     []string
+	externalAPIs map[string]struct{}
 }
 
-// NewCompilerCache creates a new compiler cache with the given max size.
-func NewCompilerCache(maxSize int) (*CompilerCache, error) {
-	cache, err := lru.New[string, *vm.Program](maxSize)
+// Run executes one rule and rejects dynamically typed non-boolean results.
+func (c *Condition) Run(env map[string]any) (bool, error) {
+	result, err := expr.Run(c.program, env)
 	if err != nil {
-		return nil, fmt.Errorf("creating compiler cache: %w", err)
+		return false, fmt.Errorf("running expression: %w", err)
 	}
-	return &CompilerCache{cache: cache}, nil
+	matched, ok := result.(bool)
+	if !ok {
+		return false, fmt.Errorf("expression returned non-boolean: %T", result)
+	}
+	return matched, nil
 }
 
-// Get retrieves a compiled program from cache by expression hash.
-func (c *CompilerCache) Get(expression string) (*vm.Program, bool) {
-	key := hashExpression(expression)
-	return c.cache.Get(key)
+// ValidateBindings requires a one-to-one mapping between the distinct API
+// keys in the expression and the configured calls, including negated calls.
+func (c *Condition) ValidateBindings(bindings []feature.ExternalAPIBinding) error {
+	if len(bindings) != len(c.externalAPIs) {
+		return fmt.Errorf("external API bindings do not match the expression")
+	}
+	used := make(map[string]struct{}, len(bindings))
+	for i := range bindings {
+		key := bindings[i].ExternalAPIKey
+		if _, ok := c.externalAPIs[key]; !ok {
+			return fmt.Errorf("unexpected external API binding")
+		}
+		used[key] = struct{}{}
+	}
+	if len(used) != len(bindings) {
+		return fmt.Errorf("duplicate external API binding")
+	}
+	return nil
 }
 
-// Put stores a compiled program in the cache.
-func (c *CompilerCache) Put(expression string, program *vm.Program) {
-	key := hashExpression(expression)
-	c.cache.Add(key, program)
+// SegmentKeys exposes the parsed references to the rule simulators.
+func (c *Condition) SegmentKeys() []string {
+	return slices.Clone(c.segments)
 }
 
-// Len returns the number of cached programs.
-func (c *CompilerCache) Len() int {
-	return c.cache.Len()
-}
-
-func hashExpression(expr string) string {
-	h := sha256.Sum256([]byte(expr))
-	return fmt.Sprintf("%x", h)
+// SegmentKeys returns the literal keys needed before evaluating a rule. The
+// preliminary lookup must not warm the compiler cache or change hit metrics.
+func (e *Engine) SegmentKeys(expression string) []string {
+	if !strings.Contains(expression, "inSegment") {
+		return nil
+	}
+	if condition, ok := e.cache.Peek(expression); ok {
+		return condition.SegmentKeys()
+	}
+	return ExtractInSegmentKeys(expression)
 }

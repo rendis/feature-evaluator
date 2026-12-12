@@ -4,7 +4,6 @@ import type { ExperimentStatus } from '@/api/types';
 
 import { render, screen } from '@/test/test-utils';
 
-
 describe('ExperimentStatusBadge', () => {
   const cases: { status: ExperimentStatus; variant: string }[] = [
     { status: 'draft', variant: 'secondary' },

@@ -2,6 +2,7 @@ package dto
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rendis/feature-evaluator/internal/domain/audit"
@@ -14,10 +15,41 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/tag"
 	"github.com/rendis/feature-evaluator/internal/domain/tier"
 	"github.com/rendis/feature-evaluator/internal/engine"
+	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
 func formatTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
+}
+
+func formatVersion(t time.Time) string {
+	return t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+}
+
+// ParseExpectedUpdatedAt preserves the PostgreSQL revision precision. Only an
+// omitted version may use the zero value that triggers a fresh rule lookup.
+func ParseExpectedUpdatedAt(value *string) (time.Time, error) {
+	if value == nil {
+		return time.Time{}, nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, *value)
+	version := parsed.UTC().Truncate(time.Microsecond)
+	if err != nil || version.IsZero() {
+		return time.Time{}, apierror.NewBadRequest("expectedUpdatedAt must be a nonzero RFC3339 timestamp", "error.invalidExpectedUpdatedAt")
+	}
+	return version, nil
+}
+
+// ParseExpectedVersion returns nil for clients that omit the optional edit version.
+func ParseExpectedVersion(raw *string) (*time.Time, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	version, err := ParseExpectedUpdatedAt(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &version, nil
 }
 
 func formatTimePtr(t *time.Time) *string {
@@ -83,20 +115,7 @@ func enrichTags(keys []string, tagMap map[string]tag.Tag) []TagResponse {
 
 // ToFeatureResponse maps a domain feature to its list response DTO.
 // tagMap enriches the tag keys with name and color; pass nil if not available.
-// tiers provides tier refs resolved from packs; pass nil if not available.
-// packs provides pack membership info; pass nil if not available.
-func ToFeatureResponse(f *feature.Feature, tagMap map[string]tag.Tag, tiers []TierRef, packs ...[]PackRef) FeatureResponse {
-	var packRefs []PackRef
-	if len(packs) > 0 && packs[0] != nil {
-		packRefs = packs[0]
-	}
-	if packRefs == nil {
-		packRefs = []PackRef{}
-	}
-	tierRefs := tiers
-	if tierRefs == nil {
-		tierRefs = []TierRef{}
-	}
+func ToFeatureResponse(f *feature.Feature, tagMap map[string]tag.Tag, refs pack.References) FeatureResponse {
 	ruleCount := f.RuleCount
 	if ruleCount == 0 {
 		ruleCount = len(f.Rules)
@@ -119,25 +138,21 @@ func ToFeatureResponse(f *feature.Feature, tagMap map[string]tag.Tag, tiers []Ti
 		InputContract:       toInputContractResponse(f.InputContract),
 		Metadata:            f.Metadata,
 		Tags:                enrichTags(f.Tags, tagMap),
-		Packs:               packRefs,
+		Packs:               PacksToRefs(refs),
 		RolloutSalt:         f.RolloutSalt,
 		RuleCount:           ruleCount,
 		CreatedAt:           formatTime(f.CreatedAt),
-		UpdatedAt:           formatTime(f.UpdatedAt),
+		UpdatedAt:           formatVersion(f.UpdatedAt),
 		CreatedBy:           f.CreatedBy,
 		UpdatedBy:           f.UpdatedBy,
 		TrialUntil:          formatTimePtr(f.TrialUntil),
 		TrialValue:          f.TrialValue,
-		Tiers:               tierRefs,
+		Tiers:               TiersToRefs(refs.TierKeys()),
 	}
 }
 
 // ToFeatureSummaryResponse maps a domain feature to the lightweight list DTO.
-func ToFeatureSummaryResponse(f *feature.Feature, tagMap map[string]tag.Tag, tiers []TierRef) FeatureSummaryResponse {
-	tierRefs := tiers
-	if tierRefs == nil {
-		tierRefs = []TierRef{}
-	}
+func ToFeatureSummaryResponse(f *feature.Feature, tagMap map[string]tag.Tag) FeatureSummaryResponse {
 	return FeatureSummaryResponse{
 		ID:                  f.ID,
 		Key:                 f.Key,
@@ -147,6 +162,8 @@ func ToFeatureSummaryResponse(f *feature.Feature, tagMap map[string]tag.Tag, tie
 		EvalCacheEnabled:    f.EvalCacheEnabled,
 		EvalCacheTTLSeconds: f.EvalCacheTTLSeconds,
 		ValueType:           string(f.ValueType),
+		ActiveFrom:          formatTimePtr(f.ActiveFrom),
+		ActiveUntil:         formatTimePtr(f.ActiveUntil),
 		Environments:        f.Environments,
 		AccessPolicy:        string(f.AccessPolicy),
 		AuthProfileKey:      f.AuthProfileKey,
@@ -154,30 +171,48 @@ func ToFeatureSummaryResponse(f *feature.Feature, tagMap map[string]tag.Tag, tie
 		PackCount:           f.PackCount,
 		RuleCount:           f.RuleCount,
 		CreatedAt:           formatTime(f.CreatedAt),
-		UpdatedAt:           formatTime(f.UpdatedAt),
+		UpdatedAt:           formatVersion(f.UpdatedAt),
 		CreatedBy:           f.CreatedBy,
 		UpdatedBy:           f.UpdatedBy,
 		TrialUntil:          formatTimePtr(f.TrialUntil),
-		Tiers:               tierRefs,
+		Tiers:               TiersToRefs(f.PackTierKeys),
 	}
 }
 
 // ToFeatureDetailResponse maps a domain feature to its detail response DTO.
 // tagMap enriches the tag keys with name and color; pass nil if not available.
-// tiers provides tier refs resolved from packs; pass nil if not available.
-// packs provides pack membership info; pass nil if not available.
-func ToFeatureDetailResponse(f *feature.Feature, tagMap map[string]tag.Tag, tiers []TierRef, packs ...[]PackRef) FeatureDetailResponse {
+func ToFeatureDetailResponse(f *feature.Feature, tagMap map[string]tag.Tag, refs pack.References) FeatureDetailResponse {
 	rules := make([]RuleResponse, 0, len(f.Rules))
 	for i := range f.Rules {
 		rules = append(rules, ToRuleResponse(&f.Rules[i]))
 	}
-	var packRefs []PackRef
-	if len(packs) > 0 {
-		packRefs = packs[0]
-	}
 	return FeatureDetailResponse{
-		FeatureResponse: ToFeatureResponse(f, tagMap, tiers, packRefs),
+		FeatureResponse: ToFeatureResponse(f, tagMap, refs),
 		Rules:           rules,
+	}
+}
+
+// Older v2 trees could lose list element types, embedded commas and dynamic
+// accessors. Use the source expression for these rules, preserving unknown
+// metadata versions and leaving unsupported expressions in advanced mode.
+func restoreRuleTree(r *feature.Rule, metadata map[string]any) {
+	saved := metadata[engine.ConditionsBuilderMetadataKey]
+	if saved != nil {
+		// Older v2 trees lost numeric list types, optional access or segment
+		// operation IDs. Rebuild only these cases, leaving future formats intact.
+		if len(r.SourceBindings.Segments) == 0 && !strings.Contains(r.Expression, "[") && !strings.Contains(r.Expression, "?.") {
+			return
+		}
+		tree, _ := saved.(map[string]any)
+		switch tree["version"] {
+		case 2, float64(2), "2":
+		default:
+			return
+		}
+		delete(metadata, engine.ConditionsBuilderMetadataKey)
+	}
+	if tree := engine.ParseToBuilderTree(r.Expression, r.SourceBindings); tree != nil {
+		metadata[engine.ConditionsBuilderMetadataKey] = tree
 	}
 }
 
@@ -187,11 +222,7 @@ func ToRuleResponse(r *feature.Rule) RuleResponse {
 	for k, v := range r.Metadata {
 		metadata[k] = v
 	}
-	if metadata[engine.ConditionsBuilderMetadataKey] == nil && r.Expression != "" {
-		if tree := engine.ParseToBuilderTree(r.Expression, r.SourceBindings); tree != nil {
-			metadata[engine.ConditionsBuilderMetadataKey] = tree
-		}
-	}
+	restoreRuleTree(r, metadata)
 
 	return RuleResponse{
 		ID:                  r.ID,
@@ -205,7 +236,7 @@ func ToRuleResponse(r *feature.Rule) RuleResponse {
 		ExternalAPIBindings: toExternalAPIBindingsResponse(r.ExternalAPIBindings),
 		Metadata:            metadata,
 		CreatedAt:           formatTime(r.CreatedAt),
-		UpdatedAt:           formatTime(r.UpdatedAt),
+		UpdatedAt:           formatVersion(r.UpdatedAt),
 	}
 }
 
@@ -281,7 +312,7 @@ func ToSegmentResponse(s *segment.Segment) SegmentResponse {
 		SourceType:                string(s.SourceType),
 		LastImportAt:              formatTimePtr(s.LastImportAt),
 		CreatedAt:                 formatTime(s.CreatedAt),
-		UpdatedAt:                 formatTime(s.UpdatedAt),
+		UpdatedAt:                 formatVersion(s.UpdatedAt),
 		CreatedBy:                 s.CreatedBy,
 		UpdatedBy:                 s.UpdatedBy,
 	}
@@ -348,7 +379,7 @@ func ToPackResponse(p *pack.Pack, tier *TierRef, resolvedFeatureCount int) PackR
 		Enabled:              p.Enabled,
 		Metadata:             p.Metadata,
 		CreatedAt:            formatTime(p.CreatedAt),
-		UpdatedAt:            formatTime(p.UpdatedAt),
+		UpdatedAt:            formatVersion(p.UpdatedAt),
 		CreatedBy:            p.CreatedBy,
 		UpdatedBy:            p.UpdatedBy,
 		TierKey:              p.TierKey,
@@ -414,7 +445,7 @@ func ToActivationResponse(a *pack.Activation) ActivationResponse {
 }
 
 // PacksToRefs converts a slice of packs to a slice of PackRef.
-func PacksToRefs(packs []pack.Pack) []PackRef {
+func PacksToRefs(packs pack.References) []PackRef {
 	refs := make([]PackRef, 0, len(packs))
 	for i := range packs {
 		refs = append(refs, PackRef{Key: packs[i].Key, Name: packs[i].Name})
@@ -431,8 +462,9 @@ func ToTierRef(t *tier.Def) TierRef {
 	}
 }
 
-// TiersToRefs maps a slice of predefined tier.Def to refs.
-func TiersToRefs(tiers []tier.Def) []TierRef {
+// TiersToRefs maps known pack tiers to their first occurrence in display order.
+func TiersToRefs(keys []string) []TierRef {
+	tiers := tier.FindByKeys(pack.UniqueTierKeys(keys))
 	refs := make([]TierRef, 0, len(tiers))
 	for i := range tiers {
 		refs = append(refs, ToTierRef(&tiers[i]))

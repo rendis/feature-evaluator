@@ -70,14 +70,14 @@ func (r *APIKeyRepo) Create(ctx context.Context, key *apikey.APIKey) error {
 	return nil
 }
 
-// FindByHash finds an API key by hash without workspace scoping.
+// FindByHash finds an API key by hash in the current workspace.
 func (r *APIKeyRepo) FindByHash(ctx context.Context, hash string) (*apikey.APIKey, error) {
 	row := r.client.db(ctx).QueryRow(ctx, `
 		SELECT id, workspace_key, name, hash, prefix, type, description, permissions,
 		       created_by, created_by_permissions, created_at, expires_at, last_used_at, revoked
 		FROM api_keys
-		WHERE hash = $1
-	`, hash)
+		WHERE hash = $1 AND workspace_key = $2
+	`, hash, wsKey(ctx))
 
 	key, err := scanAPIKey(row)
 	if err != nil {
@@ -153,7 +153,7 @@ func (r *APIKeyRepo) Revoke(ctx context.Context, id string) error {
 	return nil
 }
 
-// UpdateLastUsed updates last_used_at without workspace scoping.
+// UpdateLastUsed updates last_used_at in the current workspace.
 func (r *APIKeyRepo) UpdateLastUsed(ctx context.Context, id string, t time.Time) error {
 	parsed, err := parseUUID(id)
 	if err != nil {
@@ -163,34 +163,48 @@ func (r *APIKeyRepo) UpdateLastUsed(ctx context.Context, id string, t time.Time)
 	if _, err := r.client.db(ctx).Exec(ctx, `
 		UPDATE api_keys
 		SET last_used_at = $2
-		WHERE id = $1
-	`, parsed, t); err != nil {
+		WHERE id = $1 AND workspace_key = $3
+	`, parsed, t, wsKey(ctx)); err != nil {
 		return fmt.Errorf("update api key last_used_at: %w", err)
 	}
 
 	return nil
 }
 
-// UpdateHash rotates the stored hash and prefix for a key.
-func (r *APIKeyRepo) UpdateHash(ctx context.Context, id string, newHash string, newPrefix string) error {
+// UpdateHash checks eligibility in the same write that replaces the secret.
+func (r *APIKeyRepo) UpdateHash(ctx context.Context, id string, newHash string, newPrefix string, now time.Time) (*apikey.APIKey, error) {
 	parsed, err := parseUUID(id)
 	if err != nil {
-		return apierror.NewBadRequest("invalid api key id", "error.invalidId")
+		return nil, apierror.NewBadRequest("invalid api key id", "error.invalidId")
 	}
 
-	tag, err := r.client.db(ctx).Exec(ctx, `
+	key, err := scanAPIKey(r.client.db(ctx).QueryRow(ctx, `
 		UPDATE api_keys
 		SET hash = $3, prefix = $4
 		WHERE workspace_key = $1 AND id = $2 AND revoked = FALSE
-	`, wsKey(ctx), parsed, newHash, newPrefix)
-	if err != nil {
-		return fmt.Errorf("update api key hash: %w", err)
+		  AND (expires_at IS NULL OR expires_at > $5)
+		RETURNING id, workspace_key, name, hash, prefix, type, description, permissions,
+		          created_by, created_by_permissions, created_at, expires_at, last_used_at, revoked
+	`, wsKey(ctx), parsed, newHash, newPrefix, now))
+	if err == nil {
+		return key, nil
 	}
-	if tag.RowsAffected() == 0 {
-		return apierror.NewNotFound("api key not found or revoked", "error.apiKeyNotFound")
+	if !isNoRows(err) {
+		return nil, fmt.Errorf("update api key hash: %w", err)
 	}
 
-	return nil
+	var revoked bool
+	err = r.client.db(ctx).QueryRow(ctx, `SELECT revoked FROM api_keys WHERE workspace_key = $1 AND id = $2`, wsKey(ctx), parsed).Scan(&revoked)
+	switch {
+	case isNoRows(err):
+		return nil, apierror.NewNotFound("api key not found", "error.apiKeyNotFound")
+	case err != nil:
+		return nil, fmt.Errorf("check api key status: %w", err)
+	case revoked:
+		return nil, apierror.NewBadRequest("cannot rotate a revoked key", "error.apiKeyRevoked")
+	default:
+		return nil, apierror.NewBadRequest("cannot rotate an expired key", "error.apiKeyExpired")
+	}
 }
 
 type apiKeyScanner interface {

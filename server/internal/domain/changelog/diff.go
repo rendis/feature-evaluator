@@ -17,10 +17,10 @@ func ComputeDiff(old, new any) []FieldChange {
 	newVal := reflect.ValueOf(new)
 
 	// Dereference pointers.
-	if oldVal.Kind() == reflect.Ptr {
+	if oldVal.Kind() == reflect.Pointer {
 		oldVal = oldVal.Elem()
 	}
-	if newVal.Kind() == reflect.Ptr {
+	if newVal.Kind() == reflect.Pointer {
 		newVal = newVal.Elem()
 	}
 
@@ -90,7 +90,7 @@ func formatValue(v reflect.Value) any {
 		return nil
 	}
 	// Handle nil pointers and interfaces.
-	if (v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface) && v.IsNil() {
+	if (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil() {
 		return nil
 	}
 	// Handle nil slices and maps.

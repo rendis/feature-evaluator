@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMemo, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useState } from 'react';
+import { useForm, useWatch, type Control } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -20,12 +20,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useSubmissionLoadingModal } from '@/hooks/use-global-loading';
+import { usePermissions } from '@/hooks/use-permissions';
 import { getVisibleErrorMessage } from '@/lib/display-error';
-import { slugifyResourceKey } from '@/lib/resource-key';
+import { RESOURCE_KEY_PATTERN, slugifyResourceKey } from '@/lib/resource-key';
 import { useCreateSegment, useUpdateSegment } from '@/mutations/segment-mutations';
 
 const segmentSchema = z.object({
-  name: z.string().min(1).max(256),
+  name: z.string().trim().min(1).max(256),
   description: z.string().max(1024),
 });
 
@@ -38,13 +39,14 @@ interface SegmentFormProps {
   onSuccess?: (key: string) => void;
 }
 
-function SegmentDerivedKey({ derivedKey }: { derivedKey: string }) {
+function SegmentDerivedKey({ control }: { control: Control<FormValues> }) {
   const { t } = useTranslation('segments');
+  const derivedKey = slugifyResourceKey(useWatch({ control, name: 'name' }));
 
   return (
     <div className="space-y-2">
       <Label>{t('fields.key')}</Label>
-      <div className="text-muted-foreground border-border/70 bg-muted/35 flex h-10 items-center rounded-md border px-3 font-mono text-sm">
+      <div className="text-muted-foreground border-border/70 bg-muted/35 flex min-h-10 items-center break-all rounded-md border px-3 font-mono text-sm">
         {derivedKey || t('form.generatedKey')}
       </div>
       <p className="text-muted-foreground min-h-4 text-xs">{t('form.generatedKeyHelp')}</p>
@@ -52,29 +54,35 @@ function SegmentDerivedKey({ derivedKey }: { derivedKey: string }) {
   );
 }
 
-export function SegmentForm({ segment, open, onOpenChange, onSuccess }: SegmentFormProps) {
+export function SegmentForm(props: SegmentFormProps) {
+  const { can } = usePermissions();
+  return props.open && can('segments.write') ? (
+    <SegmentEditor key={props.segment?.key} {...props} />
+  ) : null;
+}
+
+function useCacheSettings(initialEnabled?: boolean, initialTTL?: number) {
+  const [enabled, onEnabledChange] = useState(initialEnabled ?? (initialTTL ?? 0) > 0);
+  const [ttlSeconds, onTTLChange] = useState(initialTTL ? String(initialTTL) : '300');
+  return { enabled, onEnabledChange, ttlSeconds, onTTLChange };
+}
+
+function useSegmentForm({ segment, onOpenChange, onSuccess }: SegmentFormProps) {
   const { t } = useTranslation('segments');
   const createSegment = useCreateSegment();
   const updateSegment = useUpdateSegment();
   const isEditing = !!segment;
-  const [membershipCacheEnabled, setMembershipCacheEnabled] = useState(
-    segment?.membershipCacheEnabled ?? (segment?.membershipCacheTTLSeconds ?? 0) > 0,
+  const membership = useCacheSettings(
+    segment?.membershipCacheEnabled,
+    segment?.membershipCacheTTLSeconds,
   );
-  const [membershipCacheTTLSeconds, setMembershipCacheTTLSeconds] = useState(
-    segment?.membershipCacheTTLSeconds ? String(segment.membershipCacheTTLSeconds) : '300',
-  );
-  const [recordCacheEnabled, setRecordCacheEnabled] = useState(
-    segment?.recordCacheEnabled ?? (segment?.recordCacheTTLSeconds ?? 0) > 0,
-  );
-  const [recordCacheTTLSeconds, setRecordCacheTTLSeconds] = useState(
-    segment?.recordCacheTTLSeconds ? String(segment.recordCacheTTLSeconds) : '300',
-  );
+  const record = useCacheSettings(segment?.recordCacheEnabled, segment?.recordCacheTTLSeconds);
 
   const {
     register,
     handleSubmit,
-    reset,
-    watch,
+    setError,
+    control,
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(segmentSchema),
@@ -84,108 +92,94 @@ export function SegmentForm({ segment, open, onOpenChange, onSuccess }: SegmentF
     },
   });
 
-  const name = watch('name');
-  const derivedKey = useMemo(() => slugifyResourceKey(name), [name]);
-
   const onSubmit = (data: FormValues) => {
+    if (isPending) return;
+    const derivedKey = slugifyResourceKey(data.name);
+    if (!isEditing && !RESOURCE_KEY_PATTERN.test(derivedKey)) {
+      setError('name', { type: 'key' }, { shouldFocus: true });
+      return;
+    }
+
+    const payload = {
+      ...data,
+      membershipCacheEnabled: membership.enabled,
+      membershipCacheTTLSeconds: membership.enabled ? Number(membership.ttlSeconds) : 0,
+      recordCacheEnabled: record.enabled,
+      recordCacheTTLSeconds: record.enabled ? Number(record.ttlSeconds) : 0,
+    };
     const callbacks = {
-      onSuccess: (key: string) => {
+      onSuccess: (saved: Segment) => {
         toast.success(t('form.success'));
-        reset();
-        setMembershipCacheEnabled(segment?.membershipCacheEnabled ?? false);
-        setMembershipCacheTTLSeconds(
-          segment?.membershipCacheTTLSeconds ? String(segment.membershipCacheTTLSeconds) : '300',
-        );
-        setRecordCacheEnabled(segment?.recordCacheEnabled ?? false);
-        setRecordCacheTTLSeconds(
-          segment?.recordCacheTTLSeconds ? String(segment.recordCacheTTLSeconds) : '300',
-        );
         onOpenChange(false);
-        onSuccess?.(key);
+        onSuccess?.(saved.key);
       },
       onError: (error: unknown) => toast.error(getVisibleErrorMessage(error, t('form.error'))),
     };
-
     if (isEditing) {
       updateSegment.mutate(
-        {
-          key: segment.key,
-          data: {
-            name: data.name,
-            description: data.description,
-            membershipCacheEnabled,
-            membershipCacheTTLSeconds: membershipCacheEnabled
-              ? normalizePositiveInt(membershipCacheTTLSeconds, 300)
-              : 0,
-            recordCacheEnabled,
-            recordCacheTTLSeconds: recordCacheEnabled
-              ? normalizePositiveInt(recordCacheTTLSeconds, 300)
-              : 0,
-          },
-        },
-        { onSuccess: () => callbacks.onSuccess(segment.key), onError: callbacks.onError },
+        { key: segment.key, data: { ...payload, expectedUpdatedAt: segment.updatedAt } },
+        callbacks,
       );
     } else {
-      createSegment.mutate(
-        {
-          key: derivedKey,
-          name: data.name,
-          description: data.description,
-          membershipCacheEnabled,
-          membershipCacheTTLSeconds: membershipCacheEnabled
-            ? normalizePositiveInt(membershipCacheTTLSeconds, 300)
-            : 0,
-          recordCacheEnabled,
-          recordCacheTTLSeconds: recordCacheEnabled
-            ? normalizePositiveInt(recordCacheTTLSeconds, 300)
-            : 0,
-        },
-        {
-          onSuccess: (s) => callbacks.onSuccess(s.key),
-          onError: callbacks.onError,
-        },
-      );
+      createSegment.mutate({ key: derivedKey, ...payload }, callbacks);
     }
   };
 
   const isPending = createSegment.isPending || updateSegment.isPending;
   useSubmissionLoadingModal(isPending, isEditing ? 'update' : 'create');
 
+  return {
+    register,
+    errors,
+    control,
+    membership,
+    record,
+    isPending,
+    submit: handleSubmit(onSubmit),
+  };
+}
+
+function SegmentEditor(props: SegmentFormProps) {
+  const { t } = useTranslation('segments');
+  const { open, onOpenChange, segment } = props;
+  const { register, errors, control, membership, record, isPending, submit } =
+    useSegmentForm(props);
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={isPending ? undefined : onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{isEditing ? t('form.editTitle') : t('form.createTitle')}</DialogTitle>
-          <DialogDescription>
-            {t('form.dialogDescription', { defaultValue: 'Define a segment to group users for targeted feature delivery.' })}
-          </DialogDescription>
+          <DialogTitle>{segment ? t('form.editTitle') : t('form.createTitle')}</DialogTitle>
+          <DialogDescription>{t('form.dialogDescription')}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <form onSubmit={submit} className="min-w-0 space-y-4">
           <div className="space-y-2">
             <Label htmlFor="name">{t('fields.name')}</Label>
-            <Input id="name" {...register('name')} />
-            {errors.name ? <p className="text-destructive text-sm">{t('form.nameRequired')}</p> : null}
+            <Input id="name" maxLength={256} aria-invalid={!!errors.name} {...register('name')} />
+            {errors.name ? (
+              <p role="alert" className="text-destructive text-sm">
+                {t(errors.name.type === 'key' ? 'form.keyInvalid' : 'form.nameRequired')}
+              </p>
+            ) : null}
           </div>
-          {!isEditing ? <SegmentDerivedKey derivedKey={derivedKey} /> : null}
+          {!segment ? <SegmentDerivedKey control={control} /> : null}
           <div className="space-y-2">
             <Label htmlFor="description">{t('fields.description')}</Label>
-            <Input id="description" {...register('description')} />
+            <Input id="description" maxLength={1024} {...register('description')} />
           </div>
-          <CacheSection
-            membershipCacheEnabled={membershipCacheEnabled}
-            membershipCacheTTLSeconds={membershipCacheTTLSeconds}
-            onMembershipCacheEnabledChange={setMembershipCacheEnabled}
-            onMembershipCacheTTLSecondsChange={setMembershipCacheTTLSeconds}
-            recordCacheEnabled={recordCacheEnabled}
-            recordCacheTTLSeconds={recordCacheTTLSeconds}
-            onRecordCacheEnabledChange={setRecordCacheEnabled}
-            onRecordCacheTTLSecondsChange={setRecordCacheTTLSeconds}
-          />
+          <CacheSection membership={membership} record={record} />
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isPending}
+              onClick={() => onOpenChange(false)}
+            >
               {t('actions.cancel', { ns: 'common' })}
             </Button>
-            <Button type="submit" disabled={isPending}>{t('actions.save', { ns: 'common' })}</Button>
+            <Button type="submit" disabled={isPending}>
+              {t('actions.save', { ns: 'common' })}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -194,23 +188,11 @@ export function SegmentForm({ segment, open, onOpenChange, onSuccess }: SegmentF
 }
 
 function CacheSection({
-  membershipCacheEnabled,
-  membershipCacheTTLSeconds,
-  onMembershipCacheEnabledChange,
-  onMembershipCacheTTLSecondsChange,
-  recordCacheEnabled,
-  recordCacheTTLSeconds,
-  onRecordCacheEnabledChange,
-  onRecordCacheTTLSecondsChange,
+  membership,
+  record,
 }: {
-  membershipCacheEnabled: boolean;
-  membershipCacheTTLSeconds: string;
-  onMembershipCacheEnabledChange: (value: boolean) => void;
-  onMembershipCacheTTLSecondsChange: (value: string) => void;
-  recordCacheEnabled: boolean;
-  recordCacheTTLSeconds: string;
-  onRecordCacheEnabledChange: (value: boolean) => void;
-  onRecordCacheTTLSecondsChange: (value: string) => void;
+  membership: ReturnType<typeof useCacheSettings>;
+  record: ReturnType<typeof useCacheSettings>;
 }) {
   const { t } = useTranslation('segments');
 
@@ -221,22 +203,16 @@ function CacheSection({
         <p className="text-muted-foreground text-xs">{t('cache.help')}</p>
       </div>
       <CacheRow
-        enabled={membershipCacheEnabled}
-        ttlSeconds={membershipCacheTTLSeconds}
+        {...membership}
         label={t('cache.membership')}
         help={t('cache.membershipHelp')}
         inputId="segment-membership-cache-ttl"
-        onEnabledChange={onMembershipCacheEnabledChange}
-        onTTLChange={onMembershipCacheTTLSecondsChange}
       />
       <CacheRow
-        enabled={recordCacheEnabled}
-        ttlSeconds={recordCacheTTLSeconds}
+        {...record}
         label={t('cache.record')}
         help={t('cache.recordHelp')}
         inputId="segment-record-cache-ttl"
-        onEnabledChange={onRecordCacheEnabledChange}
-        onTTLChange={onRecordCacheTTLSecondsChange}
       />
     </div>
   );
@@ -274,6 +250,12 @@ function CacheRow({
         </Label>
         <Input
           id={inputId}
+          type="number"
+          inputMode="numeric"
+          min={30}
+          max={3600}
+          required={enabled}
+          aria-label={label + ' TTL'}
           value={ttlSeconds}
           disabled={!enabled}
           onChange={(event) => onTTLChange(event.target.value)}
@@ -282,9 +264,4 @@ function CacheRow({
       </div>
     </div>
   );
-}
-
-function normalizePositiveInt(value: string, fallback: number) {
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }

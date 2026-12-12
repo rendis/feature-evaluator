@@ -22,7 +22,8 @@
     "title": "Allowed CORS origins",
     "description": "Use exact browser origins in scheme://host[:port] format.",
     "add": "Add origin",
-    "placeholder": "https://console.example.com"
+    "placeholder": "https://console.example.com",
+    "origin": "Allowed origin"
   },
   "notes": {
     "title": "How it applies",
@@ -38,5 +39,11 @@
   "messages": {
     "saved": "Security policy updated",
     "saveError": "Security policy could not be updated"
+  },
+  "conflict": {
+    "reloadError": "Could not load the current list. Your draft was kept.",
+    "message": "Allowed origins changed while you were editing. Your draft is still here.",
+    "reload": "Load current list",
+    "discard": "Discard your draft and load the saved list?"
   }
 }

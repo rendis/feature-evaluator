@@ -24,7 +24,7 @@ import (
 )
 
 // LatencyFunc is called after each external HTTP call with the duration.
-type LatencyFunc func(d time.Duration)
+type LatencyFunc func(workspaceKey string, d time.Duration)
 
 // CallResult holds the result of an external validation call.
 type CallResult struct {
@@ -34,13 +34,10 @@ type CallResult struct {
 }
 
 type httpCallResult struct {
-	Body           []byte
-	Headers        http.Header
-	HTTPStatus     int
-	RequestURL     string
-	RequestMethod  string
-	RequestHeaders map[string]string
-	RequestBody    any
+	Body       []byte
+	Headers    http.Header
+	HTTPStatus int
+	Request    APITestRequestPreview
 }
 
 // APITestRequestPreview describes the rendered outbound request shown in the test UI.
@@ -60,7 +57,10 @@ type APITestDetails struct {
 	Evaluations     APIEvaluationDetails  `json:"evaluations"`
 }
 
-const defaultOutboundUserAgent = "feature-evaluator/1.0"
+const (
+	defaultOutboundUserAgent = "feature-evaluator/1.0"
+	maxResponseBytes         = 1 << 20
+)
 
 // Caller handles external HTTP calls for rule validation.
 type Caller struct {
@@ -107,23 +107,34 @@ func (c *Caller) CallExternalAPI(
 	paramValues map[string]any,
 	secretValues map[string]string,
 ) (*CallResult, error) {
-	if cached := c.getCachedCallResult(ctx, api, binding, paramValues); cached != nil {
-		return cached, nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
 	expressionVars, err := buildExternalAPIExpressionVars(api, paramValues)
 	if err != nil {
 		return nil, err
 	}
-
-	rendered, err := RenderExternalAPIRequest(api.Request, api.Params, paramValues, secretValues)
-	if err != nil {
-		return nil, err
+	key := c.externalCallCacheKey(ctx, api, binding, expressionVars)
+	if cached := c.getCachedCallResult(ctx, key); cached != nil {
+		return cached, nil
 	}
 
-	callResult, err := c.executeRenderedRequest(ctx, rendered, 10*time.Second, nil)
+	rendered, err := RenderExternalAPIRequest(api.Request, api.Params, expressionVars, secretValues)
 	if err != nil {
-		return nil, err
+		return nil, newPreviewRedactor(secretValues).err(err)
+	}
+
+	breakerID := api.ID
+	if breakerID == "" {
+		breakerID = api.Key
+	}
+	if breakerID != "" {
+		// Edits bump the revision. In-flight calls keep their original breaker.
+		breakerID = fmt.Sprintf("%s:%d", breakerID, api.Version)
+	}
+	callResult, err := c.executeRenderedRequest(ctx, rendered, 10*time.Second, breakerID)
+	if err != nil {
+		return nil, newPreviewRedactor(secretValues).err(err)
 	}
 
 	passed, err := EvaluateExternalAPIResponse(
@@ -140,14 +151,12 @@ func (c *Caller) CallExternalAPI(
 		// that should trigger fail-mode logic.
 		slog.Warn("external api response evaluation failed, treating as not-passed",
 			"apiKey", api.Key,
-			"error", err,
+			"error", newPreviewRedactor(secretValues).err(err),
 		)
-		result := &CallResult{Passed: false, HTTPStatus: callResult.HTTPStatus}
-		c.setCachedCallResult(ctx, api, binding, paramValues, result)
-		return result, nil
+		passed = false
 	}
 	result := &CallResult{Passed: passed, HTTPStatus: callResult.HTTPStatus}
-	c.setCachedCallResult(ctx, api, binding, paramValues, result)
+	c.setCachedCallResult(ctx, key, binding.CacheTTL, result)
 	return result, nil
 }
 
@@ -158,19 +167,20 @@ func (c *Caller) TestExternalAPI(
 	paramValues map[string]any,
 	secretValues map[string]string,
 ) (*CallResult, *APITestDetails, error) {
+	redactor := newPreviewRedactor(secretValues)
 	expressionVars, err := buildExternalAPIExpressionVars(api, paramValues)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	rendered, err := RenderExternalAPIRequest(api.Request, api.Params, paramValues, secretValues)
+	rendered, err := RenderExternalAPIRequest(api.Request, api.Params, expressionVars, secretValues)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, redactor.err(err)
 	}
 
-	callResult, err := c.executeRenderedRequest(ctx, rendered, 10*time.Second, nil)
+	callResult, err := c.executeRenderedRequest(ctx, rendered, 10*time.Second, "")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, redactor.err(err)
 	}
 
 	evaluations, err := EvaluateExternalAPIResponseDetailed(
@@ -181,22 +191,28 @@ func (c *Caller) TestExternalAPI(
 		expressionVars,
 	)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, redactor.err(err)
+	}
+	request := callResult.Request
+	request.URL = redactor.text(request.URL)
+	request.Headers = redactor.headers(request.Headers)
+	request.Body = redactor.body(request.Body)
+	responseText := redactor.text(string(callResult.Body))
+	evaluations.Expression.Expression = redactor.text(evaluations.Expression.Expression)
+	evaluations.Expression.ResolvedExpression = redactor.text(evaluations.Expression.ResolvedExpression)
+	if evaluations.Expression.Error != nil {
+		message := redactor.text(*evaluations.Expression.Error)
+		evaluations.Expression.Error = &message
 	}
 
 	return &CallResult{
 			Passed:     evaluations.Final.Passed,
 			HTTPStatus: callResult.HTTPStatus,
 		}, &APITestDetails{
-			Request: APITestRequestPreview{
-				URL:     callResult.RequestURL,
-				Method:  callResult.RequestMethod,
-				Headers: callResult.RequestHeaders,
-				Body:    callResult.RequestBody,
-			},
-			ResponseText:    string(callResult.Body),
-			ResponseHeaders: previewHeaderStrings(callResult.Headers),
-			ResponseBody:    requestBodyPreview(callResult.Body),
+			Request:         request,
+			ResponseText:    responseText,
+			ResponseHeaders: redactor.headers(previewHeaderStrings(callResult.Headers)),
+			ResponseBody:    requestBodyPreview([]byte(responseText)),
 			Evaluations:     evaluations,
 		}, nil
 }
@@ -217,17 +233,8 @@ type externalCallCachePayload struct {
 	HTTPStatus int  `json:"httpStatus"`
 }
 
-func (c *Caller) getCachedCallResult(
-	ctx context.Context,
-	api *externalapi.ExternalAPI,
-	binding feature.ExternalAPIBinding,
-	paramValues map[string]any,
-) *CallResult {
-	if c.redis == nil || !binding.CacheEnabled || binding.CacheTTL <= 0 {
-		return nil
-	}
-	key, err := externalCallCacheKey(ctx, api, paramValues)
-	if err != nil {
+func (c *Caller) getCachedCallResult(ctx context.Context, key string) *CallResult {
+	if key == "" {
 		return nil
 	}
 	raw, _ := c.redis.Get(ctx, key)
@@ -246,18 +253,8 @@ func (c *Caller) getCachedCallResult(
 	}
 }
 
-func (c *Caller) setCachedCallResult(
-	ctx context.Context,
-	api *externalapi.ExternalAPI,
-	binding feature.ExternalAPIBinding,
-	paramValues map[string]any,
-	result *CallResult,
-) {
-	if c.redis == nil || result == nil || !binding.CacheEnabled || binding.CacheTTL <= 0 {
-		return
-	}
-	key, err := externalCallCacheKey(ctx, api, paramValues)
-	if err != nil {
+func (c *Caller) setCachedCallResult(ctx context.Context, key string, ttl int, result *CallResult) {
+	if key == "" {
 		return
 	}
 	payload, err := json.Marshal(externalCallCachePayload{
@@ -267,26 +264,36 @@ func (c *Caller) setCachedCallResult(
 	if err != nil {
 		return
 	}
-	_ = c.redis.Set(ctx, key, payload, time.Duration(binding.CacheTTL)*time.Second)
+	_ = c.redis.Set(ctx, key, payload, time.Duration(ttl)*time.Second)
 }
 
-func externalCallCacheKey(ctx context.Context, api *externalapi.ExternalAPI, paramValues map[string]any) (string, error) {
+func (c *Caller) externalCallCacheKey(
+	ctx context.Context,
+	api *externalapi.ExternalAPI,
+	binding feature.ExternalAPIBinding,
+	paramValues map[string]any,
+) string {
+	if c.redis == nil || api.ID == "" || !binding.CacheEnabled || binding.CacheTTL <= 0 {
+		return ""
+	}
 	payload, err := json.Marshal(struct {
 		Workspace string         `json:"workspace"`
-		API       string         `json:"api"`
+		APIID     string         `json:"apiId"`
 		Version   int            `json:"version"`
+		CacheTTL  int            `json:"cacheTTL"`
 		Params    map[string]any `json:"params"`
 	}{
 		Workspace: workspace.KeyFromContext(ctx),
-		API:       api.Key,
+		APIID:     api.ID,
 		Version:   api.Version,
+		CacheTTL:  binding.CacheTTL,
 		Params:    paramValues,
 	})
 	if err != nil {
-		return "", err
+		return ""
 	}
 	sum := sha256.Sum256(payload)
-	return redisclient.ExternalCallKey(hex.EncodeToString(sum[:])), nil
+	return redisclient.ExternalCallKey(hex.EncodeToString(sum[:]))
 }
 
 func previewHeaderStrings(headers http.Header) map[string]string {
@@ -302,14 +309,16 @@ func (c *Caller) executeRenderedRequest(
 	ctx context.Context,
 	rendered *RenderedRequest,
 	timeout time.Duration,
-	prepare func(*http.Request) error,
+	breakerID string,
 ) (*httpCallResult, error) {
-	if err := isPrivateURL(rendered.URL); err != nil {
-		return nil, fmt.Errorf("SSRF protection: %w", err)
-	}
-
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if err := callCtx.Err(); err != nil {
+		return nil, err
+	}
+	if err := isPrivateURL(callCtx, rendered.URL); err != nil {
+		return nil, fmt.Errorf("SSRF protection: %w", err)
+	}
 
 	bodyBytes, bodyReader, err := buildRequestBodyReader(rendered)
 	if err != nil {
@@ -318,35 +327,57 @@ func (c *Caller) executeRenderedRequest(
 
 	req, err := http.NewRequestWithContext(callCtx, strings.ToUpper(rendered.Method), rendered.URL, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("creating request: %w", err)
+		return nil, outboundError{message: "creating external request", cause: err}
 	}
 	applyRenderedRequestHeaders(req, rendered.Headers, bodyReader != nil)
-	if prepare != nil {
-		if err := prepare(req); err != nil {
+	if breakerID == "" {
+		result, err := c.doHTTPRequest(req)
+		if err != nil {
 			return nil, err
 		}
+		previewURL := *req.URL
+		previewURL.User = nil
+		result.Request = APITestRequestPreview{
+			URL: previewURL.String(), Method: req.Method,
+			Headers: previewHeaderStrings(req.Header), Body: requestBodyPreview(bodyBytes),
+		}
+		return result, nil
 	}
 
+	workspaceKey := workspace.KeyFromContext(ctx)
+	return c.cbManager.get(workspaceKey, breakerID).Execute(func() (*httpCallResult, error) {
+		start := time.Now()
+		result, err := c.doHTTPRequest(req)
+		if c.onLatency != nil {
+			c.onLatency(workspaceKey, time.Since(start))
+		}
+		if err != nil && ctx.Err() != nil {
+			return nil, callerCancellation{ctx.Err()}
+		}
+		return result, err
+	})
+}
+
+func (c *Caller) doHTTPRequest(req *http.Request) (*httpCallResult, error) {
 	//nolint:gosec // The URL is validated by isPrivateURL before issuing the request.
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("executing external call to %s: %w", rendered.URL, err)
+		return nil, safeHTTPError("executing external call", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("reading response body: %w", err)
+		return nil, safeHTTPError("reading external response", err)
+	}
+	if len(body) > maxResponseBytes {
+		return nil, fmt.Errorf("external response exceeds %d bytes", maxResponseBytes)
 	}
 
 	return &httpCallResult{
-		Body:           body,
-		Headers:        resp.Header.Clone(),
-		HTTPStatus:     resp.StatusCode,
-		RequestURL:     req.URL.String(),
-		RequestMethod:  req.Method,
-		RequestHeaders: previewHeaderStrings(req.Header),
-		RequestBody:    requestBodyPreview(bodyBytes),
+		Body:       body,
+		Headers:    resp.Header,
+		HTTPStatus: resp.StatusCode,
 	}, nil
 }
 
@@ -375,14 +406,14 @@ func buildRequestBodyReader(rendered *RenderedRequest) ([]byte, io.Reader, error
 
 // isPrivateURL checks if a URL resolves to a private, loopback, link-local, or cloud metadata IP.
 // Set ALLOW_PRIVATE_URLS=true to bypass this check (dev/test only).
-func isPrivateURL(rawURL string) error {
+func isPrivateURL(ctx context.Context, rawURL string) error {
 	if os.Getenv("ALLOW_PRIVATE_URLS") == "true" {
 		return nil
 	}
 
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		return outboundError{message: "invalid URL", cause: err}
 	}
 
 	host := parsed.Hostname()
@@ -391,7 +422,7 @@ func isPrivateURL(rawURL string) error {
 		return fmt.Errorf("blocked: cloud metadata endpoint")
 	}
 
-	ips, err := net.LookupHost(host)
+	ips, err := net.DefaultResolver.LookupHost(ctx, host)
 	if err != nil {
 		return fmt.Errorf("resolving host %s: %w", host, err)
 	}

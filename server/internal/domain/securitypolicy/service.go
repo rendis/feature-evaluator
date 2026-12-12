@@ -73,7 +73,7 @@ func (s *Service) Start(interval time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := s.Load(context.Background()); err != nil {
+				if err := s.Load(ctx); err != nil && ctx.Err() == nil {
 					slog.Warn("refreshing security policy snapshot", "error", err)
 				}
 			}
@@ -100,14 +100,13 @@ func (s *Service) Snapshot() Snapshot {
 }
 
 // Update replaces the app-managed lists and refreshes the in-memory snapshot immediately.
-func (s *Service) Update(ctx context.Context, policy ManagedPolicy) (Snapshot, error) {
+func (s *Service) Update(ctx context.Context, policy ManagedPolicy, expectedUpdatedAt *time.Time) (Snapshot, error) {
 	normalized, err := normalizeManagedPolicy(&policy)
 	if err != nil {
 		return Snapshot{}, apierror.NewBadRequest(err.Error(), "error.invalidSecurityPolicy")
 	}
 
-	normalized.UpdatedAt = time.Now().UTC()
-	if err := s.repo.Upsert(ctx, &normalized); err != nil {
+	if err := s.repo.Upsert(ctx, &normalized, expectedUpdatedAt); err != nil {
 		return Snapshot{}, fmt.Errorf("upserting security policy: %w", err)
 	}
 
@@ -121,7 +120,10 @@ func (s *Service) setSnapshot(snapshot Snapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.snapshot = cloneSnapshot(snapshot)
+	// A delayed poll or write can finish after a newer version was already published.
+	if !snapshot.UpdatedAt.Before(s.snapshot.UpdatedAt) {
+		s.snapshot = cloneSnapshot(snapshot)
+	}
 }
 
 func normalizeManagedPolicy(policy *ManagedPolicy) (ManagedPolicy, error) {

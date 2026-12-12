@@ -1,8 +1,8 @@
 import { AlertCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { getVisibleErrorMessage } from '@/lib/display-error';
 import { Button } from '@/components/ui/button';
+import { getVisibleErrorMessage } from '@/lib/display-error';
 
 interface ErrorStateProps {
   message?: string;
@@ -10,7 +10,7 @@ interface ErrorStateProps {
 }
 
 export function ErrorState({ message, onRetry }: ErrorStateProps) {
-  const { t } = useTranslation();
+  const { t } = useTranslation('common');
 
   return (
     <div className="fe-empty-surface flex flex-col items-center justify-center px-6 py-16 text-center">
@@ -28,12 +28,9 @@ export function ErrorState({ message, onRetry }: ErrorStateProps) {
 }
 
 export function ApiErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation('common');
 
   return (
-    <ErrorState
-      message={getVisibleErrorMessage(error, t('errors.unknown'))}
-      onRetry={onRetry}
-    />
+    <ErrorState message={getVisibleErrorMessage(error, t('errors.unknown'))} onRetry={onRetry} />
   );
 }

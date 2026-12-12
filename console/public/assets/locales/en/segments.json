@@ -13,17 +13,18 @@
   "form": {
     "createTitle": "Create new segment",
     "editTitle": "Edit segment",
-    "keyInvalid": "Invalid format: use safe snake_case with letters, numbers, and underscores; it must start with a letter",
+    "keyInvalid": "Use a name that generates a key with at least two characters.",
     "keyPattern": "The key is normalized automatically to safe snake_case for later namespace use",
     "nameRequired": "Name is required",
     "generatedKey": "Auto-generated",
     "generatedKeyHelp": "Automatically generated from the name.",
     "success": "Segment saved successfully",
-    "error": "Error saving segment"
+    "error": "Error saving segment",
+    "dialogDescription": "Define a segment to use its records in evaluation rules."
   },
   "cache": {
     "title": "Cache",
-    "help": "Choose whether this segment should cache membership and record lookups.",
+    "help": "Set membership and record caches separately. TTL is in seconds, from 30 to 3600.",
     "membership": "Membership cache",
     "membershipHelp": "Cache the result of segment membership checks.",
     "record": "Record cache",
@@ -48,6 +49,8 @@
     "type": "Type",
     "required": "Required",
     "nullable": "Nullable",
+    "yes": "Yes",
+    "no": "No",
     "raw": "Schema JSON"
   },
   "data": {
@@ -56,7 +59,12 @@
     "filterKey": "Search by key...",
     "recordKey": "Record Key",
     "createdAt": "Created",
-    "recordCountLabel": "{{count}} records"
+    "details": "View record {{key}}",
+    "recordDescription": "Attributes of the selected record.",
+    "importHint": "Import a CSV or JSON file to add records.",
+    "noResults": "No matching records.",
+    "recordCountLabel_one": "{{count}} record",
+    "recordCountLabel_other": "{{count}} records"
   },
   "import": {
     "title": "Import data",
@@ -77,21 +85,16 @@
     "recommended": "Recommended",
     "unique": "Unique",
     "notUnique": "Repeated",
-    "keySuggestions": "{{count}} unique key candidates found ({{analyzed}} scalar fields analyzed).",
     "excludedTitle": "Discarded because they contain duplicates",
     "duplicateField": "Duplicated field",
     "selectDuplicateField": "Select a duplicated field",
     "duplicateValuesTitle": "Detected duplicate values",
     "rowsSummary": "{{count}} rows: {{rows}}",
-    "moreDuplicateValues": "+{{count}} more duplicated values in the report",
     "duplicatePreviewHint": "The preview highlights rows duplicated for the selected field.",
     "downloadDuplicateReport": "Download duplicate report",
-    "distinctSummary": "{{count}} distinct values out of {{total}} records",
-    "duplicateSummary": "{{count}} duplicates",
     "sampleValue": "Example: {{value}}",
     "schemaTitle": "Step 3: Review schema",
     "confirmTitle": "Step 4: Confirmation",
-    "summaryRecords": "{{count}} records ready to import",
     "summaryKey": "Key path: {{key}}",
     "summarySource": "Source: {{source}}",
     "startImport": "Start import",
@@ -109,11 +112,33 @@
       "pipe": "Pipe (|)"
     },
     "errors": {
+      "processing": "Could not process the data. Try again or reload the page.",
       "noRecords": "No valid records were found",
       "noKeyCandidates": "There are no valid field paths resolving to string or number across all records",
       "noUniqueKeyCandidates": "No field can be used as key yet. A valid key must be string or number and have no duplicates.",
       "invalidDelimiter": "The selected separator {{current}} does not match this file. Try {{suggested}}.",
-      "noDuplicateValuesForReport": "There are no duplicates to export for the selected field."
-    }
+      "noDuplicateValuesForReport": "There are no duplicates to export for the selected field.",
+      "fileRead": "Could not read the file. Choose it again or paste its contents.",
+      "invalidCsv": "Check the delimiter, quotes and column names. Each field needs a unique header.",
+      "invalidJson": "Use a JSON array of objects. Put long identifiers in quotes.",
+      "unsafeNumber": "Put large numbers in quotes to preserve every digit.",
+      "tooLarge": "Records and schema exceed the 1 MiB limit. Reduce the dataset before importing."
+    },
+    "processingTitle": "Processing data",
+    "processingDescription": "Reading records and inferring the schema.",
+    "importingTitle": "Importing segment",
+    "importingDescription": "Replacing the segment records.",
+    "replaceWarning": "This import will replace all records and the schema for “{{segment}}”. This cannot be undone.",
+    "datasetVersion": "Dataset version",
+    "duplicateSummary_one": "{{count}} duplicate",
+    "duplicateSummary_other": "{{count}} duplicates",
+    "moreDuplicateValues_one": "+{{count}} more duplicate value in the report",
+    "moreDuplicateValues_other": "+{{count}} more duplicated values in the report",
+    "summaryRecords_one": "{{count}} record ready to import",
+    "summaryRecords_other": "{{count}} records ready to import",
+    "distinctSummary_one": "{{count}} distinct value out of {{total}}",
+    "distinctSummary_other": "{{count}} distinct values out of {{total}} records",
+    "keySuggestions_one": "{{count}} unique key out of {{analyzed}}",
+    "keySuggestions_other": "{{count}} unique key candidates found ({{analyzed}} scalar fields analyzed)."
   }
 }

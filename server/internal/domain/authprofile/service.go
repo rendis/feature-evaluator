@@ -91,6 +91,10 @@ func (s *Service) Update( //nolint:cyclop,funlen // update validates many option
 	if err != nil {
 		return err
 	}
+	if (profile.ID != "" && profile.ID != existing.ID) ||
+		(profile.Version != 0 && profile.Version != existing.Version) {
+		return apierror.NewConflict("auth profile changed since it was loaded", "error.authProfileConflict")
+	}
 
 	profile.Key = resourcekey.Normalize(profile.Key)
 	if !resourcekey.IsValid(profile.Key) {
@@ -145,40 +149,36 @@ func (s *Service) Update( //nolint:cyclop,funlen // update validates many option
 	existing.UpdatedAt = time.Now().UTC()
 	existing.UpdatedBy = profile.UpdatedBy
 
-	//nolint:nestif // Secret rotation keeps the replace/clear/encrypt branches explicit.
 	if replaceSecret {
-		if len(secretPayloadToStore) == 0 {
-			existing.SecretPayloadEncrypted = ""
-			existing.HasSecret = false
-		} else {
-			ciphertext, encErr := s.cipher.EncryptMap(
-				secretPayloadToStore,
-				secretAAD(existing.WorkspaceKey, existing.Key),
-			)
-			if encErr != nil {
-				return fmt.Errorf("encrypting auth profile secret payload: %w", encErr)
-			}
-			existing.SecretPayloadEncrypted = ciphertext
-			existing.HasSecret = true
+		if err := s.replaceSecretPayload(existing, secretPayloadToStore); err != nil {
+			return err
 		}
 	}
 
-	existing.Version++
-	return s.repo.Update(ctx, currentKey, existing)
+	if err := s.repo.Update(ctx, currentKey, existing); err != nil {
+		return err
+	}
+	*profile = *existing
+	return nil
+}
+
+func (s *Service) replaceSecretPayload(profile *Profile, payload map[string]string) error {
+	if len(payload) == 0 {
+		profile.SecretPayloadEncrypted = ""
+		profile.HasSecret = false
+		return nil
+	}
+	ciphertext, err := s.cipher.EncryptMap(payload, secretAAD(profile.WorkspaceKey, profile.Key))
+	if err != nil {
+		return fmt.Errorf("encrypting auth profile secret payload: %w", err)
+	}
+	profile.SecretPayloadEncrypted = ciphertext
+	profile.HasSecret = true
+	return nil
 }
 
 // Delete removes an auth profile when no feature references it.
 func (s *Service) Delete(ctx context.Context, key string) error {
-	usageCount, err := s.repo.CountFeatureUsages(ctx, key)
-	if err != nil {
-		return fmt.Errorf("counting auth profile usages: %w", err)
-	}
-	if usageCount > 0 {
-		return apierror.NewConflict(
-			fmt.Sprintf("auth profile %q is used by %d feature(s)", key, usageCount),
-			"error.authProfileInUse",
-		)
-	}
 	return s.repo.Delete(ctx, key)
 }
 
@@ -188,12 +188,26 @@ func (s *Service) Resolve(ctx context.Context, key string) (*Profile, map[string
 	if err != nil {
 		return nil, nil, err
 	}
+	return s.resolveSecrets(profile)
+}
+
+// ResolveByID loads the profile bound to a feature, independent of key renames.
+func (s *Service) ResolveByID(ctx context.Context, id string) (*Profile, map[string]string, error) {
+	profile, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.resolveSecrets(profile)
+}
+
+func (s *Service) resolveSecrets(profile *Profile) (*Profile, map[string]string, error) {
 	secrets := map[string]string{}
 	if profile.SecretPayloadEncrypted != "" {
-		secrets, err = s.cipher.DecryptMap(profile.SecretPayloadEncrypted, secretAAD(profile.WorkspaceKey, profile.Key))
+		decrypted, err := s.cipher.DecryptMap(profile.SecretPayloadEncrypted, secretAAD(profile.WorkspaceKey, profile.Key))
 		if err != nil {
 			return nil, nil, fmt.Errorf("decrypting auth profile secret payload: %w", err)
 		}
+		secrets = decrypted
 	}
 	return profile, secrets, nil
 }

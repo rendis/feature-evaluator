@@ -7,7 +7,7 @@ export const scheduleQueries = {
   list: (featureKey: string) =>
     queryOptions({
       queryKey: [...scheduleQueries.all(), 'list', featureKey],
-      queryFn: () => schedulesApi.list(featureKey),
+      queryFn: ({ signal }) => schedulesApi.list(featureKey, signal),
       staleTime: 15_000,
     }),
 };

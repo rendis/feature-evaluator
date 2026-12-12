@@ -16,9 +16,14 @@ type Cache interface {
 type Repository interface {
 	Create(ctx context.Context, exp *Experiment) error
 	GetByID(ctx context.Context, id string) (*Experiment, error)
+	// WithFeatureLock serializes starts for one feature in the current workspace.
+	WithFeatureLock(ctx context.Context, featureKey string, fn func(context.Context) error) error
+	// Update compares exp.UpdatedAt and replaces it with the persisted revision.
 	Update(ctx context.Context, exp *Experiment) error
 	List(ctx context.Context) ([]Experiment, error)
 	FindRunningByFeatureKey(ctx context.Context, featureKey string) (*Experiment, error)
+	FindRunningByFeatureKeys(ctx context.Context, featureKeys []string) (map[string]*AssignmentConfig, error)
+	RunningSnapshotCurrent(ctx context.Context, snapshot *Experiment) (bool, error)
 }
 
 // ExposureRepository defines the persistence interface for exposures.

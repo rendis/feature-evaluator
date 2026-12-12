@@ -23,6 +23,7 @@ flowchart TD
   PFORM -- "Cancel / close" --> PLIST
   PLIST -- "Click pack name" --> PDET
   PLIST -- "Toggle switch" --> PLIST
+  PLIST -- "Delete" --> PDEL
 
   PDET -- "Back arrow" --> PLIST
   PDET -- "'Edit'" --> PEDIT
@@ -45,222 +46,43 @@ flowchart TD
 
 ---
 
-## Screens
+## List and create plans
 
-### `/settings/packs` -- Pack List
+Open **Packs** at `/settings/packs`. Search by name or key and page through 20 results at a time. The feature count includes distinct direct and inherited features. Viewing packs requires `packs.read`. Changing a pack, its features or its assignments requires `packs.write`.
 
-| Element                  | Type    | Action                                                  |
-| ------------------------ | ------- | ------------------------------------------------------- |
-| "+ New Pack" button      | Button  | Opens Create Pack modal dialog (perm: `features.write`) |
-| Search input             | Filter  | Debounced text search, resets page                      |
-| Pack name (row/card)     | Link    | → `/settings/packs/:key`                                |
-| Key column               | Display | Monospace text                                          |
-| Feature count badge      | Display | Badge showing number of features in pack                |
-| Active activations count | Display | Badge showing active activations                        |
-| Toggle switch (per row)  | API     | PATCH toggle enabled + optimistic UI                    |
-| Actions menu             | Menu    | Edit, Delete (perm: `features.write`)                   |
-| Pagination               | State   | Previous / Next                                         |
-| Empty state CTA          | Button  | Opens Create Pack modal dialog                          |
+Choose **New Pack** and enter a name. Review the suggested snake_case key before saving. It must start with a letter and contain 2–128 lowercase letters, digits or underscores. The key stays fixed after creation.
 
-**Desktop table columns:** Name, Key (mono), Features (count badge), Activations (count badge), Enabled (toggle), Actions.
+Select up to 50 direct features. Optionally add a description, plan tier, parent packs and a trial end date. A pack cannot inherit from itself, even indirectly. New packs start disabled unless you turn on **Enable pack**. Save to open `/settings/packs/:key`.
 
-> **Mobile**: renders `PackCard` list instead of table. Each card shows name, key (mono), feature count, activation count, and enabled toggle.
+See [Plan entitlements](../plan-entitlements.md) for how assignments affect evaluations.
 
----
+## Review features and inheritance
 
-### Create Pack -- Modal Dialog
+The **Features** tab separates direct features from those inherited through enabled parents.
 
-Create and Edit Pack use a **modal dialog** (`Dialog` component), not a separate route page. The dialog is opened from the pack list (create) or pack detail page (edit).
+- Use **Add Features** to search and select features, then confirm the selection. Removing a direct feature requires confirmation. It can still appear under **Inherited** if a parent supplies it.
+- To change an inherited feature, edit the parent or change **Inherits from** on this pack. Use **Edit** on the detail page to update pack settings.
+- If the pack changed while the editor was open, copy pending edits and reopen it to review the current version before saving.
 
-| Element          | Type      | Action                                                                         |
-| ---------------- | --------- | ------------------------------------------------------------------------------ |
-| Name input       | Field     | Required, max 256. Auto-slugs key on create                                    |
-| Key input        | Field     | Monospace, regex-validated (`^[a-z0-9][a-z0-9\-_.]{1,127}$`), disabled on edit |
-| Description      | Field     | Optional, max 1024                                                             |
-| Feature selector | Component | Searchable dropdown with selected features as removable badges                 |
-| "Cancel"         | Button    | Closes dialog                                                                  |
-| "Save"           | Submit    | POST → navigates to `/settings/packs/:key`                                     |
+## Activate a pack
 
-> Dialog width: `sm:max-w-lg`. Name field auto-generates slug for key on create (user can override by editing key directly).
+1. Open **Activations** and choose **Activate**.
+2. Select tenant, campus or program. Enter the exact target ID used in evaluation requests. The console trims spaces at either end by default. If they are part of the ID, check **Keep leading and trailing spaces in the ID**. The API always preserves them.
+3. Leave expiration off for an open-ended assignment or select a future date and time in your local time zone.
+4. Confirm. The same pack and target cannot have two current assignments. Activating again after expiry replaces the expired assignment.
 
-#### Feature Selector (inline on form)
+A disabled pack keeps its assignments. An enabled pack with a matching, unexpired assignment sets `derived.packGranted` to true. Check individual pack flags in `derived.packs` in [rules and their simulator](features-flow.md). Configure the rule's return value to implement the plan. Assigning a pack alone leaves the feature default unchanged.
 
-| Element                  | Type    | Action                                                      |
-| ------------------------ | ------- | ----------------------------------------------------------- |
-| Search input             | Filter  | Instant search across all existing features                 |
-| Feature dropdown results | List    | Shows matching features: name + key (mono). Click to select |
-| Selected features badges | Display | Removable badges below input. Each badge: name + X button   |
-| Empty results message    | Display | "No features found" when search has no matches              |
+For a trial, set the pack's **Trial until** and configure a trial value on the feature. The trial ends at its deadline or when the assignment expires, whichever comes first. An active feature-level trial takes precedence.
 
----
+## Remove access
 
-### `/settings/packs/:key` -- Pack Detail
+Search by target ID on the **Activations** tab. The list shows 20 assignments per page, newest first, including expired assignments. Check the target type as well as its ID.
 
-This is the pack "command center". Two-tab layout with a detail header.
+- **Deactivate** removes the selected assignment after confirmation. If someone replaced it while the dialog was open, the new assignment remains in place. Review the refreshed list before trying again.
+- **Disable** suspends the whole pack while preserving its assignments. Re-enabling restores the effect of assignments that are still valid.
+- **Delete** removes the pack and its assignments after confirmation.
 
-#### Header (`PackDetailHeader`)
+To [trace an assignment in history](history-flow.md#trace-a-pack-assignment), use **ID** on its row before deactivating it. If the clipboard is unavailable, copy the ID from the field that appears. History records the assignment ID on creation and removal and omits the target ID and metadata. A scheduled expiry takes effect during evaluation and does not generate a removal event.
 
-| Element             | Type          | Action                                                |
-| ------------------- | ------------- | ----------------------------------------------------- |
-| Back arrow          | Navigate      | → `/settings/packs`                                   |
-| Pack name + toggle  | Display + API | Toggle enabled                                        |
-| Key (monospace)     | Display       |                                                       |
-| Description         | Display       | Below key, muted text                                 |
-| Feature count badge | Display       | e.g. "8 features"                                     |
-| Activation summary  | Display       | e.g. "3 tenants, 5 campuses, 1 program"               |
-| "Edit" button       | Button        | Opens Edit Pack modal dialog (perm: `features.write`) |
-| Delete icon         | Modal         | Opens delete ConfirmDialog (perm: `features.write`)   |
-
-#### Tab Bar
-
-| Tab           | Label       | Content            |
-| ------------- | ----------- | ------------------ |
-| `features`    | Features    | Feature cards grid |
-| `activations` | Activations | Activations table  |
-
-Default tab: `features`. Tab state managed via component state.
-
----
-
-#### Tab 1 -- Features
-
-| Element                        | Type    | Action                                                      |
-| ------------------------------ | ------- | ----------------------------------------------------------- |
-| "Add Features" button          | Modal   | Opens Add Features Dialog (perm: `features.write`)          |
-| Feature card grid              | Display | Responsive grid: 1 col mobile, 2 cols sm, 3 cols lg         |
-| Feature card: name             | Display | Feature display name                                        |
-| Feature card: key (mono)       | Display | Monospace, muted                                            |
-| Feature card: enabled badge    | Display | Green "Enabled" / gray "Disabled"                           |
-| Feature card: value type badge | Display | Secondary badge: boolean / string / number / json           |
-| Feature card: X button         | Modal   | Opens Remove Feature ConfirmDialog (perm: `features.write`) |
-| Empty state                    | Display | Icon + "No features in this pack yet" + "Add Features" CTA  |
-
-> Cards use `rounded-lg border p-4` with hover elevation. Grid uses `gap-3`.
-
----
-
-#### Tab 2 -- Activations
-
-| Element                | Type    | Action                                                      |
-| ---------------------- | ------- | ----------------------------------------------------------- |
-| Activation summary bar | Display | Inline counts: "3 Tenants, 5 Campuses, 1 Program"           |
-| "Activate" button      | Modal   | Opens Activate Dialog (perm: `features.write`)              |
-| Activation table       | Table   | Desktop table layout                                        |
-| Column: Target Type    | Display | Badge with distinct color per type (see below)              |
-| Column: Target ID      | Display | Monospace text                                              |
-| Column: Activated By   | Display | User name or email                                          |
-| Column: Activated      | Display | Relative time ("2 days ago") with tooltip for absolute date |
-| Column: Expires        | Display | Date or "Never" muted text                                  |
-| Column: Actions        | Button  | "Deactivate" destructive ghost button                       |
-| Empty state            | Display | Icon + "No activations yet" + "Activate" CTA                |
-
-**Target type badge colors:**
-
-| Type    | Badge variant | Color scheme                |
-| ------- | ------------- | --------------------------- |
-| Tenant  | `default`     | Primary (blue/indigo)       |
-| Campus  | `secondary`   | Secondary (gray/slate)      |
-| Program | `outline`     | Outlined with accent border |
-
-> **Mobile**: renders `ActivationCard` list. Each card: target type badge, target ID, dates, deactivate button.
-
----
-
-### Dialogs
-
-#### Add Features Dialog
-
-| Element              | Type    | Action                                                      |
-| -------------------- | ------- | ----------------------------------------------------------- |
-| Dialog title         | Display | "Add Features to Pack"                                      |
-| Search input         | Filter  | Instant search across features not already in pack          |
-| Feature results list | List    | Checkbox + name + key (mono) + value type badge. Scrollable |
-| Selected count       | Display | "4 features selected" below search                          |
-| "Cancel"             | Action  | Close dialog                                                |
-| "Add Selected"       | Submit  | PATCH add features → refresh detail                         |
-
-> Dialog uses `max-h-[60vh]` scrollable list. Features already in pack are excluded from results.
-
----
-
-#### Remove Feature Dialog
-
-| Element       | Type     | Action                                             |
-| ------------- | -------- | -------------------------------------------------- |
-| ConfirmDialog | Standard | "Remove `analytics.advanced` from this pack?"      |
-| Description   | Display  | "This feature will no longer be part of the pack." |
-| "Cancel"      | Action   | Close dialog                                       |
-| "Remove"      | Submit   | PATCH remove feature → refresh detail              |
-
----
-
-#### Activate Dialog
-
-| Element              | Type      | Action                                                      |
-| -------------------- | --------- | ----------------------------------------------------------- |
-| Dialog title         | Display   | "Activate Pack"                                             |
-| Target type          | Segmented | Inline button group: Tenant / Campus / Program (with icons) |
-| Target ID input      | Field     | Label changes: "Tenant ID" / "Campus ID" / "Program ID"     |
-| Expiration toggle    | Checkbox  | "Set expiration" (default: off)                             |
-| Expiration date-time | Field     | `datetime-local` picker, shown only when checkbox checked   |
-| "Cancel"             | Action    | Close dialog                                                |
-| "Activate"           | Submit    | POST activation → refresh activations tab                   |
-
-**Target type icons:**
-
-| Type    | Icon (lucide) |
-| ------- | ------------- |
-| Tenant  | Building2     |
-| Campus  | GraduationCap |
-| Program | BookOpen      |
-
-> Segmented control uses `inline-flex rounded-lg border` with active state `bg-primary text-primary-foreground`. Target ID input uses `font-mono`.
-
----
-
-#### Deactivate Dialog
-
-| Element       | Type                   | Action                                                           |
-| ------------- | ---------------------- | ---------------------------------------------------------------- |
-| ConfirmDialog | Standard (destructive) | "Deactivate premium-pack for campus campus-abc-123?"             |
-| Description   | Display                | "All features in this pack will be deactivated for this target." |
-| "Cancel"      | Action                 | Close dialog                                                     |
-| "Deactivate"  | Submit                 | DELETE activation → refresh activations tab                      |
-
----
-
-#### Delete Pack Dialog
-
-| Element       | Type                   | Action                                           |
-| ------------- | ---------------------- | ------------------------------------------------ |
-| ConfirmDialog | Standard (destructive) | "Delete pack `premium-pack`?"                    |
-| Description   | Display                | "This will remove the pack and all activations." |
-| "Cancel"      | Action                 | Close dialog                                     |
-| "Delete"      | Submit                 | DELETE → `/settings/packs`                       |
-
----
-
-### Edit Pack -- Modal Dialog
-
-Same modal dialog as Create. Key field is **disabled**. Feature selector shows current features pre-selected. Save → PATCH → refreshes pack detail.
-
----
-
-## Component Reuse
-
-| Shared Component   | Usage in Packs                                           |
-| ------------------ | -------------------------------------------------------- |
-| `EmptyState`       | Pack list, features tab, activations tab                 |
-| `ConfirmDialog`    | Delete pack, remove feature, deactivate                  |
-| `PermissionButton` | All write actions gated on `features.write`              |
-| `Badge`            | Feature count, activation count, target type, value type |
-| `useMobile`        | Card/table responsive switch                             |
-| `PageHeader`       | Pack list page header                                    |
-
----
-
-## Permission Gates
-
-| Permission       | Gated Elements                                                                    |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `features.write` | Create/edit/delete pack, toggle enabled, add/remove features, activate/deactivate |
+Other packs and rules can still grant the same feature. Use the rule simulator to inspect conditions, then [evaluate the feature](../plan-entitlements.md#requests) to confirm the effective value.

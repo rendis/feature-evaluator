@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/rendis/feature-evaluator/internal/domain/workspace"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
@@ -99,28 +100,24 @@ func (r *WorkspaceRepo) GetByKey(ctx context.Context, key string) (*workspace.Wo
 	return &w, nil
 }
 
-// Update updates mutable workspace fields.
-func (r *WorkspaceRepo) Update(ctx context.Context, w *workspace.Workspace) error {
-	metadata, err := jsonBytes(w.Metadata, "{}")
-	if err != nil {
-		return fmt.Errorf("marshal workspace metadata: %w", err)
+// Update changes only the editable fields. Metadata is never decoded and re-encoded on write.
+func (r *WorkspaceRepo) Update(ctx context.Context, w *workspace.Workspace, expectedUpdatedAt *time.Time) error {
+	err := r.client.db(ctx).QueryRow(ctx, `
+ UPDATE workspaces
+ SET name = $2, description = $3,
+     updated_at = GREATEST(clock_timestamp(), updated_at + INTERVAL '1 microsecond')
+ WHERE key = $1 AND ($4::timestamptz IS NULL OR updated_at = $4)
+ RETURNING updated_at
+ `, w.Key, w.Name, w.Description, expectedUpdatedAt).Scan(&w.UpdatedAt)
+	if isNoRows(err) {
+		if expectedUpdatedAt != nil {
+			return apierror.NewConflict("workspace changed since it was loaded", "error.workspaceVersionConflict")
+		}
+		return apierror.NewNotFound(fmt.Sprintf("workspace %q not found", w.Key), "error.workspaceNotFound")
 	}
-
-	tag, err := r.client.db(ctx).Exec(ctx, `
-		UPDATE workspaces
-		SET name = $2, description = $3, metadata = $4::jsonb, updated_at = $5
-		WHERE key = $1
-	`, w.Key, w.Name, w.Description, metadata, w.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("update workspace: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return apierror.NewNotFound(
-			fmt.Sprintf("workspace %q not found", w.Key),
-			"error.workspaceNotFound",
-		)
-	}
-
 	return nil
 }
 
@@ -180,18 +177,39 @@ func (r *WorkspaceRepo) Restore(ctx context.Context, key string) error {
 	return nil
 }
 
-// List returns all workspaces.
-func (r *WorkspaceRepo) List(ctx context.Context, includeArchived bool) ([]workspace.Workspace, error) {
-	query := `
-		SELECT id, key, name, description, metadata, created_at, updated_at, created_by, archived_at, archived_by
-		FROM workspaces
-	`
-	args := []any{}
-	if !includeArchived {
-		query += ` WHERE archived_at IS NULL`
-	}
-	query += ` ORDER BY key ASC`
+// The migration-created default workspace can be claimed only before any memberships exist.
+// An empty legacy workspace can be claimed by the authenticated user who created it.
+const workspaceCanBootstrap = `
+	NOT EXISTS (SELECT 1 FROM members WHERE workspace_key = w.key)
+	AND (
+		lower(w.created_by) = $1
+		OR (w.key = 'default' AND w.created_by = 'system:migration' AND NOT EXISTS (SELECT 1 FROM members))
+	)`
 
+// List returns all workspaces for development mode.
+func (r *WorkspaceRepo) List(ctx context.Context, includeArchived bool) ([]workspace.Workspace, error) {
+	return r.list(ctx, `
+		SELECT id, key, name, description, metadata, created_at, updated_at, created_by, archived_at, archived_by, '', false
+		FROM workspaces WHERE ($1 OR archived_at IS NULL) ORDER BY key
+	`, includeArchived)
+}
+
+// ListAccessible returns memberships and eligible bootstrap workspaces without making any changes.
+func (r *WorkspaceRepo) ListAccessible(ctx context.Context, email string, includeArchived bool, key string) ([]workspace.Workspace, error) {
+	return r.list(ctx, `
+		SELECT w.id, w.key, w.name, w.description, w.metadata, w.created_at, w.updated_at,
+		       w.created_by, w.archived_at, w.archived_by, COALESCE(m.role, ''), m.role IS NULL
+		FROM workspaces w
+		LEFT JOIN members m ON m.workspace_key = w.key AND m.email = $1
+		WHERE ($2 OR w.archived_at IS NULL)
+		  AND ($3 = '' OR w.key = $3)
+		  AND $1 <> ''
+		  AND (m.role IS NOT NULL OR (`+workspaceCanBootstrap+`))
+		ORDER BY w.key
+	`, email, includeArchived, key)
+}
+
+func (r *WorkspaceRepo) list(ctx context.Context, query string, args ...any) ([]workspace.Workspace, error) {
 	rows, err := r.client.db(ctx).Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workspaces: %w", err)
@@ -213,6 +231,8 @@ func (r *WorkspaceRepo) List(ctx context.Context, includeArchived bool) ([]works
 			&w.CreatedBy,
 			&w.ArchivedAt,
 			&w.ArchivedBy,
+			&w.MembershipRole,
+			&w.BootstrapAvailable,
 		); err != nil {
 			return nil, fmt.Errorf("scan workspace: %w", err)
 		}
@@ -225,10 +245,22 @@ func (r *WorkspaceRepo) List(ctx context.Context, includeArchived bool) ([]works
 		return nil, fmt.Errorf("iterate workspaces: %w", err)
 	}
 
-	if workspaces == nil {
-		return []workspace.Workspace{}, nil
-	}
 	return workspaces, nil
+}
+
+// IsEmpty identifies a fresh installation. A creating transaction locks the check against other inserts.
+func (r *WorkspaceRepo) IsEmpty(ctx context.Context, lock bool) (bool, error) {
+	db := r.client.db(ctx)
+	if lock {
+		if _, err := db.Exec(ctx, `LOCK TABLE workspaces IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return false, fmt.Errorf("locking workspace bootstrap: %w", err)
+		}
+	}
+	var empty bool
+	if err := db.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM workspaces)`).Scan(&empty); err != nil {
+		return false, fmt.Errorf("checking workspace bootstrap: %w", err)
+	}
+	return empty, nil
 }
 
 // CountActive counts active workspaces.

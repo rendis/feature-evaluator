@@ -5,6 +5,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:4173';
 const configDir = path.dirname(fileURLToPath(import.meta.url));
+// Keep the auth-disabled test build out of the deployable dist directory.
+const previewDir = 'node_modules/.cache/e2e-dist';
 
 export default defineConfig({
   testDir: './e2e',
@@ -35,14 +37,14 @@ export default defineConfig({
     process.env.PLAYWRIGHT_SKIP_WEB_SERVER === 'true'
       ? undefined
       : {
-          command: 'pnpm exec vite --host 127.0.0.1 --port 4173 --strictPort',
+          command: `pnpm exec vite build --outDir ${previewDir} && pnpm exec vite preview --outDir ${previewDir} --host 127.0.0.1 --port 4173 --strictPort`,
           cwd: configDir,
           env: {
             VITE_AUTH_DISABLED: 'true',
             VITE_API_URL: process.env.VITE_API_URL ?? 'http://127.0.0.1:8080/features',
           },
           url: baseURL,
-          reuseExistingServer: !process.env.CI,
+          reuseExistingServer: false,
           timeout: 120_000,
         },
 });
