@@ -25,10 +25,12 @@ func NewTagHandler(svc *tag.Service) *TagHandler {
 // @Description Returns all tags, optionally filtered by search
 // @Tags tags
 // @Produce json
-// @Param search query string false "Filter by name"
+// @Param search query string false "Literal substring of the key or name"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DataResponse[[]dto.TagDetailResponse]
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/tags [get]
 func (h *TagHandler) List(c *gin.Context) {
 	search := c.Query("search")
@@ -53,17 +55,19 @@ func (h *TagHandler) List(c *gin.Context) {
 // @Tags tags
 // @Accept json
 // @Produce json
-// @Param request body object{name=string,color=string} true "Tag name and color"
+// @Param request body dto.CreateTagRequest true "Tag name and color"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 201 {object} dto.TagDetailResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/tags [post]
 func (h *TagHandler) Create(c *gin.Context) {
 	var req struct {
 		Name  string `json:"name" binding:"required"`
 		Color string `json:"color" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -85,11 +89,13 @@ func (h *TagHandler) Create(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param key path string true "Tag key"
-// @Param request body object{name=string,color=string} true "Updated tag name and color"
+// @Param request body dto.UpdateTagRequest true "Updated tag name and color"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.TagDetailResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/tags/{key} [put]
 func (h *TagHandler) Update(c *gin.Context) {
 	key := c.Param("key")
@@ -97,7 +103,7 @@ func (h *TagHandler) Update(c *gin.Context) {
 		Name  string `json:"name" binding:"required"`
 		Color string `json:"color" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -118,9 +124,11 @@ func (h *TagHandler) Update(c *gin.Context) {
 // @Tags tags
 // @Produce json
 // @Param key path string true "Tag key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MessageResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/tags/{key} [delete]
 func (h *TagHandler) Delete(c *gin.Context) {
 	key := c.Param("key")

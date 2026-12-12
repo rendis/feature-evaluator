@@ -33,32 +33,38 @@ func (r *ExposureRepo) Upsert(ctx context.Context, exp *experiment.Exposure) err
 	if err != nil {
 		return fmt.Errorf("invalid experiment id: %w", err)
 	}
-	featureID, err := r.featureIDByKey(ctx, exp.FeatureKey)
-	if err != nil {
-		return err
-	}
-
-	_, err = r.client.db(ctx).Exec(ctx, `
-		INSERT INTO experiment_exposures (
-			id, workspace_key, experiment_id, feature_id, user_id, variant_key, created_at
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7
+	// Skip repeats before ON CONFLICT so they don't even lock the exposure row.
+	// The conflict clause still handles simultaneous first assignments.
+	var matched bool
+	err = r.client.db(ctx).QueryRow(ctx, `
+		WITH target AS (
+			SELECT e.id, e.feature_id
+			FROM experiments e
+			JOIN features f ON f.id = e.feature_id AND f.workspace_key = e.workspace_key
+			WHERE e.workspace_key = $2 AND e.id = $3 AND f.key = $4
+		), saved AS (
+			INSERT INTO experiment_exposures AS prior (
+				id, workspace_key, experiment_id, feature_id, user_id, variant_key, created_at
+			)
+			SELECT $1, $2, t.id, t.feature_id, $5, $6, $7
+			FROM target t
+			WHERE NOT EXISTS (
+				SELECT 1 FROM experiment_exposures ee
+				WHERE ee.experiment_id = t.id AND ee.user_id = $5 AND ee.variant_key = $6
+				  AND ee.feature_id = t.feature_id
+			)
+			ON CONFLICT (experiment_id, user_id) DO UPDATE
+			SET variant_key = EXCLUDED.variant_key, feature_id = EXCLUDED.feature_id
+			WHERE (prior.variant_key, prior.feature_id) IS DISTINCT FROM (EXCLUDED.variant_key, EXCLUDED.feature_id)
 		)
-		ON CONFLICT (experiment_id, user_id)
-		DO UPDATE SET variant_key = EXCLUDED.variant_key, feature_id = EXCLUDED.feature_id
-	`,
-		exp.ID,
-		exp.WorkspaceKey,
-		experimentID,
-		featureID,
-		exp.UserID,
-		exp.VariantKey,
-		exp.CreatedAt,
-	)
+		SELECT EXISTS (SELECT 1 FROM target)
+	`, exp.ID, exp.WorkspaceKey, experimentID, exp.FeatureKey, exp.UserID, exp.VariantKey, exp.CreatedAt).Scan(&matched)
 	if err != nil {
 		return fmt.Errorf("upsert exposure: %w", err)
 	}
-
+	if !matched {
+		return fmt.Errorf("experiment does not match exposure feature in workspace")
+	}
 	return nil
 }
 
@@ -119,17 +125,4 @@ func (r *ExposureRepo) CountByVariant(ctx context.Context, experimentID string) 
 	}
 
 	return result, nil
-}
-
-func (r *ExposureRepo) featureIDByKey(ctx context.Context, featureKey string) (uuid.UUID, error) {
-	var featureID uuid.UUID
-	if err := r.client.db(ctx).QueryRow(ctx, `
-		SELECT id
-		FROM features
-		WHERE workspace_key = $1 AND key = $2
-	`, wsKey(ctx), featureKey).Scan(&featureID); err != nil {
-		return uuid.Nil, fmt.Errorf("find feature id for exposure: %w", err)
-	}
-
-	return featureID, nil
 }

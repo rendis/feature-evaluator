@@ -5,9 +5,9 @@ import "context"
 // Repository defines the persistence interface for team members.
 type Repository interface {
 	Create(ctx context.Context, m *Member) error
+	ClaimOwnership(ctx context.Context, m *Member) error
 	GetByID(ctx context.Context, id string) (*Member, error)
 	GetByEmail(ctx context.Context, email string) (*Member, error)
-	Update(ctx context.Context, m *Member) error
 	UpdateRole(ctx context.Context, id string, role Role) error
 	Delete(ctx context.Context, id string) error
 	List(ctx context.Context) ([]Member, error)

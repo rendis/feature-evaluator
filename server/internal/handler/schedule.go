@@ -8,6 +8,7 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/schedule"
 	"github.com/rendis/feature-evaluator/internal/dto"
 	"github.com/rendis/feature-evaluator/internal/server/middleware"
+	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
 // ScheduleHandler handles scheduled change endpoints.
@@ -28,29 +29,32 @@ func NewScheduleHandler(svc *schedule.Service) *ScheduleHandler {
 // @Produce json
 // @Param key path string true "Feature key"
 // @Param request body dto.CreateScheduleRequest true "Scheduled change payload"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 201 {object} schedule.ScheduledChange
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/schedules [post]
 func (h *ScheduleHandler) Create(c *gin.Context) {
 	featureKey := c.Param("key")
 
-	var req struct {
-		ChangeType  schedule.ChangeType `json:"changeType" binding:"required"`
-		Payload     map[string]any      `json:"payload" binding:"required"`
-		ScheduledAt time.Time           `json:"scheduledAt" binding:"required"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var req dto.CreateScheduleRequest
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
 
+	scheduledAt, err := time.Parse(time.RFC3339Nano, req.ScheduledAt)
+	if err != nil {
+		dto.RespondError(c, apierror.NewBadRequest("scheduledAt must include a time zone and use RFC3339", "error.invalidScheduledAt"))
+		return
+	}
 	sc := &schedule.ScheduledChange{
 		FeatureKey:  featureKey,
-		ChangeType:  req.ChangeType,
+		ChangeType:  schedule.ChangeType(req.ChangeType),
 		Payload:     req.Payload,
-		ScheduledAt: req.ScheduledAt.UTC(),
+		ScheduledAt: scheduledAt.UTC(),
 		CreatedBy:   middleware.GetUserEmail(c),
 	}
 
@@ -68,9 +72,11 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 // @Tags schedules
 // @Produce json
 // @Param key path string true "Feature key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DataResponse[[]schedule.ScheduledChange]
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/schedules [get]
 func (h *ScheduleHandler) List(c *gin.Context) {
 	featureKey := c.Param("key")
@@ -90,9 +96,11 @@ func (h *ScheduleHandler) List(c *gin.Context) {
 // @Tags schedules
 // @Produce json
 // @Param id path string true "Schedule ID"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MessageResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/schedules/{id} [delete]
 func (h *ScheduleHandler) Cancel(c *gin.Context) {
 	id := c.Param("id")

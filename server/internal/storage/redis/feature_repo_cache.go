@@ -10,14 +10,24 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/workspace"
 )
 
+type featureSource interface {
+	feature.Repository
+	SnapshotCurrent(ctx context.Context, snapshot *feature.Feature) (bool, error)
+}
+
+type featureSnapshot struct {
+	feature.Feature
+	AuthProfileID string `json:"authProfileId,omitempty"`
+}
+
 // CachedFeatureRepo decorates a feature repository with Redis-backed snapshot caching.
 type CachedFeatureRepo struct {
-	base  feature.Repository
+	base  featureSource
 	cache *Client
 }
 
 // NewCachedFeatureRepo creates a Redis-backed feature repository decorator.
-func NewCachedFeatureRepo(base feature.Repository, cache *Client) *CachedFeatureRepo {
+func NewCachedFeatureRepo(base featureSource, cache *Client) *CachedFeatureRepo {
 	return &CachedFeatureRepo{base: base, cache: cache}
 }
 
@@ -33,7 +43,11 @@ func (r *CachedFeatureRepo) Create(ctx context.Context, feat *feature.Feature) e
 // GetByKey implements feature.Repository.
 func (r *CachedFeatureRepo) GetByKey(ctx context.Context, key string) (*feature.Feature, error) {
 	start := time.Now()
-	if cachedFeature, ok := r.loadCachedFeature(ctx, key); ok {
+	cachedFeature, err := r.loadCachedFeature(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if cachedFeature != nil {
 		r.recordLookup(ctx, *cachedFeature, observability.CacheStatusHit, time.Since(start), "cached")
 		if trace, ok := observability.TraceRecorderFromContext(ctx); ok && trace != nil {
 			trace.MarkUsedRedis()
@@ -48,7 +62,7 @@ func (r *CachedFeatureRepo) GetByKey(ctx context.Context, key string) (*feature.
 
 	status := observability.CacheStatusDisabled
 	if r.cache != nil && feat.EvalCacheEnabled && feat.EvalCacheTTLSeconds > 0 {
-		payload, marshalErr := json.Marshal(feat)
+		payload, marshalErr := json.Marshal(featureSnapshot{Feature: *feat, AuthProfileID: feat.AuthProfileID})
 		if marshalErr == nil {
 			_ = r.cache.Set(
 				ctx,
@@ -66,21 +80,30 @@ func (r *CachedFeatureRepo) GetByKey(ctx context.Context, key string) (*feature.
 	return feat, nil
 }
 
-func (r *CachedFeatureRepo) loadCachedFeature(ctx context.Context, key string) (*feature.Feature, bool) {
-	if r.cache == nil || !r.cache.Available() {
-		return nil, false
+func (r *CachedFeatureRepo) loadCachedFeature(ctx context.Context, key string) (*feature.Feature, error) {
+	if r.cache == nil {
+		return nil, nil
 	}
 	cacheKey := FeatureWorkspaceKey(workspace.KeyFromContext(ctx), key)
 	cached, _ := r.cache.Get(ctx, cacheKey)
 	if cached == "" {
-		return nil, false
+		return nil, nil
 	}
-	var feat feature.Feature
-	if err := json.Unmarshal([]byte(cached), &feat); err != nil {
+	var snapshot featureSnapshot
+	if err := json.Unmarshal([]byte(cached), &snapshot); err != nil ||
+		snapshot.WorkspaceKey != workspace.KeyFromContext(ctx) || snapshot.Key != key || !snapshot.EvalCacheEnabled ||
+		(snapshot.AuthProfileKey != "" && snapshot.AuthProfileID == "") {
 		_ = r.cache.Del(ctx, cacheKey)
-		return nil, false
+		return nil, nil
 	}
-	return &feat, true
+	feat := snapshot.Feature
+	feat.AuthProfileID = snapshot.AuthProfileID
+	// DEL can fail during an outage, or race a read that fills the old snapshot.
+	current, err := r.base.SnapshotCurrent(ctx, &feat)
+	if err != nil || !current {
+		return nil, err
+	}
+	return &feat, nil
 }
 
 // Update implements feature.Repository.
@@ -139,8 +162,8 @@ func (r *CachedFeatureRepo) UpdateRule(ctx context.Context, featureKey string, r
 }
 
 // DeleteRule implements feature.Repository.
-func (r *CachedFeatureRepo) DeleteRule(ctx context.Context, featureKey string, ruleID string) error {
-	if err := r.base.DeleteRule(ctx, featureKey, ruleID); err != nil {
+func (r *CachedFeatureRepo) DeleteRule(ctx context.Context, featureKey string, ruleID string, expectedUpdatedAt *time.Time) error {
+	if err := r.base.DeleteRule(ctx, featureKey, ruleID, expectedUpdatedAt); err != nil {
 		return err
 	}
 	r.invalidate(ctx, featureKey)
@@ -148,8 +171,8 @@ func (r *CachedFeatureRepo) DeleteRule(ctx context.Context, featureKey string, r
 }
 
 // ReorderRules implements feature.Repository.
-func (r *CachedFeatureRepo) ReorderRules(ctx context.Context, featureKey string, ruleIDs []string) error {
-	if err := r.base.ReorderRules(ctx, featureKey, ruleIDs); err != nil {
+func (r *CachedFeatureRepo) ReorderRules(ctx context.Context, featureKey string, ruleIDs []string, expectedUpdatedAt *time.Time) error {
+	if err := r.base.ReorderRules(ctx, featureKey, ruleIDs, expectedUpdatedAt); err != nil {
 		return err
 	}
 	r.invalidate(ctx, featureKey)
@@ -160,7 +183,9 @@ func (r *CachedFeatureRepo) invalidate(ctx context.Context, key string) {
 	if r.cache == nil {
 		return
 	}
-	_ = r.cache.Del(ctx, FeatureWorkspaceKey(workspace.KeyFromContext(ctx), key))
+	// A deleted feature also deletes its experiments. The same key may be reused.
+	ws := workspace.KeyFromContext(ctx)
+	_ = r.cache.Del(ctx, FeatureWorkspaceKey(ws, key), experimentKey(ws, key))
 }
 
 func (r *CachedFeatureRepo) recordLookup(

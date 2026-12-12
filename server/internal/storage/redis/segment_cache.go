@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rendis/feature-evaluator/internal/domain/segment"
+	"github.com/rendis/feature-evaluator/internal/domain/workspace"
 )
 
 // SegmentCache implements segment.Cache using the Redis client.
@@ -20,8 +21,8 @@ func NewSegmentCache(client *Client) *SegmentCache {
 
 // GetMembership returns the cached membership result.
 // Returns (isMember, found). On Redis errors it returns (false, false) to fail-open.
-func (sc *SegmentCache) GetMembership(ctx context.Context, segmentKey, userID, tenantID string) (bool, bool) {
-	val, _ := sc.client.Get(ctx, SegmentMemberKey(segmentKey, userID, tenantID))
+func (sc *SegmentCache) GetMembership(ctx context.Context, segmentKey, datasetVersion, userID, tenantID string) (bool, bool) {
+	val, _ := sc.client.Get(ctx, SegmentMemberKey(workspace.KeyFromContext(ctx), segmentKey, datasetVersion, userID, tenantID))
 	if val == "" {
 		return false, false
 	}
@@ -29,7 +30,7 @@ func (sc *SegmentCache) GetMembership(ctx context.Context, segmentKey, userID, t
 }
 
 // SetMembership caches the membership result with a TTL.
-func (sc *SegmentCache) SetMembership(ctx context.Context, segmentKey, userID, tenantID string, isMember bool, ttl time.Duration) {
+func (sc *SegmentCache) SetMembership(ctx context.Context, segmentKey, datasetVersion, userID, tenantID string, isMember bool, ttl time.Duration) {
 	if ttl <= 0 {
 		return
 	}
@@ -37,13 +38,13 @@ func (sc *SegmentCache) SetMembership(ctx context.Context, segmentKey, userID, t
 	if isMember {
 		val = "1"
 	}
-	_ = sc.client.Set(ctx, SegmentMemberKey(segmentKey, userID, tenantID), val, ttl)
+	_ = sc.client.Set(ctx, SegmentMemberKey(workspace.KeyFromContext(ctx), segmentKey, datasetVersion, userID, tenantID), val, ttl)
 }
 
 // GetRecord returns the cached record lookup.
 // Returns (record, found). On Redis errors it returns (nil, false) to fail-open.
 func (sc *SegmentCache) GetRecord(ctx context.Context, segmentKey, datasetVersion, recordKey string) (*segment.Record, bool) {
-	val, _ := sc.client.Get(ctx, SegmentRecordKey(segmentKey, datasetVersion, recordKey))
+	val, _ := sc.client.Get(ctx, SegmentRecordKey(workspace.KeyFromContext(ctx), segmentKey, datasetVersion, recordKey))
 	if val == "" {
 		return nil, false
 	}
@@ -63,11 +64,10 @@ func (sc *SegmentCache) SetRecord(ctx context.Context, segmentKey, datasetVersio
 	if err != nil {
 		return
 	}
-	_ = sc.client.Set(ctx, SegmentRecordKey(segmentKey, datasetVersion, recordKey), string(data), ttl)
+	_ = sc.client.Set(ctx, SegmentRecordKey(workspace.KeyFromContext(ctx), segmentKey, datasetVersion, recordKey), string(data), ttl)
 }
 
 // InvalidateSegment removes all cached membership and record entries for a segment.
 func (sc *SegmentCache) InvalidateSegment(ctx context.Context, segmentKey string) {
-	_ = sc.client.DelPattern(ctx, SegmentPattern(segmentKey))
-	_ = sc.client.DelPattern(ctx, SegmentRecordPattern(segmentKey))
+	_ = sc.client.DelPattern(ctx, SegmentPattern(workspace.KeyFromContext(ctx), segmentKey))
 }

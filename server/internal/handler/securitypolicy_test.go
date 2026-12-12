@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rendis/feature-evaluator/internal/domain/securitypolicy"
@@ -189,7 +190,8 @@ func (r *securityPolicyRepositoryStub) Get(_ context.Context) (*securitypolicy.M
 	return &copied, nil
 }
 
-func (r *securityPolicyRepositoryStub) Upsert(_ context.Context, policy *securitypolicy.ManagedPolicy) error {
+func (r *securityPolicyRepositoryStub) Upsert(_ context.Context, policy *securitypolicy.ManagedPolicy, _ *time.Time) error {
+	policy.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
 	copied := *policy
 	copied.CORSOrigins = append([]string(nil), policy.CORSOrigins...)
 	r.managed = &copied

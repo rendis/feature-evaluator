@@ -19,9 +19,9 @@ type TxManager interface {
 // Cache defines the caching interface for segment membership lookups.
 type Cache interface {
 	// GetMembership returns the cached membership value ("1"/"0") and whether it was found.
-	GetMembership(ctx context.Context, segmentKey, userID, tenantID string) (isMember bool, found bool)
+	GetMembership(ctx context.Context, segmentKey, datasetVersion, userID, tenantID string) (isMember bool, found bool)
 	// SetMembership caches the membership result with TTL.
-	SetMembership(ctx context.Context, segmentKey, userID, tenantID string, isMember bool, ttl time.Duration)
+	SetMembership(ctx context.Context, segmentKey, datasetVersion, userID, tenantID string, isMember bool, ttl time.Duration)
 	// GetRecord returns the cached record and whether it was found.
 	GetRecord(ctx context.Context, segmentKey, datasetVersion, recordKey string) (*Record, bool)
 	// SetRecord caches a record with TTL.
@@ -75,10 +75,10 @@ func (s *Service) GetByKey(ctx context.Context, key string) (*Segment, error) {
 }
 
 // Update updates an existing segment.
-func (s *Service) Update(ctx context.Context, seg *Segment) error {
+func (s *Service) Update(ctx context.Context, seg *Segment, expected *time.Time) error {
 	seg.NormalizeCacheConfig()
 	seg.UpdatedAt = time.Now().UTC()
-	if err := s.repo.Update(ctx, seg); err != nil {
+	if err := s.repo.Update(ctx, seg, expected); err != nil {
 		return err
 	}
 	if s.cache != nil {
@@ -88,11 +88,8 @@ func (s *Service) Update(ctx context.Context, seg *Segment) error {
 }
 
 // Delete removes a segment and its records.
-func (s *Service) Delete(ctx context.Context, key string) error {
-	if _, err := s.recordRepo.DeleteAllBySegment(ctx, key); err != nil {
-		return fmt.Errorf("deleting segment records for %s: %w", key, err)
-	}
-	if err := s.repo.Delete(ctx, key); err != nil {
+func (s *Service) Delete(ctx context.Context, key string, expected *time.Time) error {
+	if err := s.repo.Delete(ctx, key, expected); err != nil {
 		return err
 	}
 	if s.cache != nil {
@@ -121,11 +118,6 @@ func (s *Service) ListRecords(ctx context.Context, params RecordListParams) (*Re
 		params.PageSize = 20
 	}
 
-	seg, err := s.GetByKey(ctx, params.SegmentKey)
-	if err != nil {
-		return nil, err
-	}
-	params.DatasetVersion = seg.ActiveDatasetVersion
 	return s.recordRepo.ListRecords(ctx, params)
 }
 
@@ -141,55 +133,42 @@ func (s *Service) GetRecordByKey(ctx context.Context, segmentKey, recordKey stri
 		s.recordRecordTrace(trace, segmentKey, seg, stepStart, observability.CacheStatusHit, "cached")
 		return record, nil
 	}
-	record, err := s.recordRepo.GetRecordByKey(ctx, segmentKey, seg.ActiveDatasetVersion, recordKey)
+	record, err := s.recordRepo.GetRecordByKey(ctx, segmentKey, recordKey)
 	if err != nil {
 		s.recordRecordTrace(trace, segmentKey, seg, stepStart, recordCacheStatusForError(seg, err), recordCacheOutcomeForError(seg, err))
 		return nil, err
 	}
 	if s.shouldCacheRecord(seg) && record != nil {
-		s.cache.SetRecord(ctx, segmentKey, seg.ActiveDatasetVersion, recordKey, record, time.Duration(seg.RecordCacheTTLSeconds)*time.Second)
+		s.cache.SetRecord(ctx, segmentKey, record.DatasetVersion, recordKey, record, time.Duration(seg.RecordCacheTTLSeconds)*time.Second)
 	}
 	s.recordRecordTrace(trace, segmentKey, seg, stepStart, recordCacheStatusForComputed(seg), "computed")
 	return record, nil
 }
 
 // ReplaceRecords imports a new dataset version for a segment.
-func (s *Service) ReplaceRecords(ctx context.Context, segmentKey string, input ReplaceInput) (int64, error) { //nolint:gocognit,cyclop,funlen // batch record replacement
-	if input.SourceType != SourceTypeCSV && input.SourceType != SourceTypeJSON {
-		return 0, fmt.Errorf("invalid source type %q", input.SourceType)
-	}
-	if input.RecordKeyPath == "" {
-		return 0, fmt.Errorf("record key path is required")
-	}
-	if len(input.Records) == 0 {
-		return 0, fmt.Errorf("records are required")
-	}
-	if len(input.Schema) == 0 {
-		return 0, fmt.Errorf("schema is required")
-	}
-	normalizedSchema, err := validateSchemaRecords(input.Schema, input.Records)
+func (s *Service) ReplaceRecords(ctx context.Context, segmentKey string, input ReplaceInput) (*Segment, error) {
+	normalizedSchema, err := input.validate()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-
 	seg, err := s.GetByKey(ctx, segmentKey)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
 	now := time.Now().UTC()
 	datasetVersion := NewDatasetVersion()
 	records := make([]Record, 0, len(input.Records))
-	seen := make(map[string]int, len(input.Records))
+	seen := make(map[string]struct{}, len(input.Records))
 	for idx, record := range input.Records {
 		recordKey, err := ExtractRecordKey(record, input.RecordKeyPath)
 		if err != nil {
-			return 0, fmt.Errorf("record %d: %w", idx+1, err)
+			return nil, fmt.Errorf("record %d: %w", idx+1, err)
 		}
 		if _, exists := seen[recordKey]; exists {
-			return 0, fmt.Errorf("record %d: duplicate record key %q", idx+1, recordKey)
+			return nil, apierror.NewBadRequest(fmt.Sprintf("record %d has a duplicate key", idx+1), "error.duplicateRecordKey")
 		}
-		seen[recordKey] = idx + 1
+		seen[recordKey] = struct{}{}
 		records = append(records, Record{
 			SegmentKey:     segmentKey,
 			DatasetVersion: datasetVersion,
@@ -215,7 +194,7 @@ func (s *Service) ReplaceRecords(ctx context.Context, segmentKey string, input R
 		seg.UpdatedAt = now
 		seg.UpdatedBy = input.UpdatedBy
 
-		if err := s.repo.Update(txCtx, seg); err != nil {
+		if err := s.repo.UpdateDataset(txCtx, seg, input.ExpectedUpdatedAt); err != nil {
 			return fmt.Errorf("updating segment %s import metadata: %w", segmentKey, err)
 		}
 
@@ -226,19 +205,34 @@ func (s *Service) ReplaceRecords(ctx context.Context, segmentKey string, input R
 		return nil
 	}
 
-	if s.txManager != nil {
-		if err := s.txManager.WithinTx(ctx, apply); err != nil {
-			return int64(len(records)), err
-		}
-	} else if err := apply(ctx); err != nil {
-		return int64(len(records)), err
+	if s.txManager == nil {
+		return nil, errors.New("segment import requires transactional storage")
+	}
+	if err := s.txManager.WithinTx(ctx, apply); err != nil {
+		return nil, err
 	}
 
 	if s.cache != nil {
 		s.cache.InvalidateSegment(ctx, segmentKey)
 	}
 
-	return int64(len(records)), nil
+	return seg, nil
+}
+
+func (input ReplaceInput) validate() (map[string]any, error) {
+	if input.SourceType != SourceTypeCSV && input.SourceType != SourceTypeJSON {
+		return nil, apierror.NewBadRequest("sourceType must be csv or json", "error.badRequest")
+	}
+	if input.RecordKeyPath == "" {
+		return nil, apierror.NewBadRequest("record key path is required", "error.badRequest")
+	}
+	if len(input.Records) == 0 {
+		return nil, apierror.NewBadRequest("records are required", "error.badRequest")
+	}
+	if len(input.Schema) == 0 {
+		return nil, apierror.NewBadRequest("schema is required", "error.badRequest")
+	}
+	return validateSchemaRecords(input.Schema, input.Records)
 }
 
 // IsMember keeps current rule evaluation compiling by treating userID as the lookup key.
@@ -264,14 +258,14 @@ func (s *Service) IsMember(ctx context.Context, segmentKey, userID, tenantID str
 		)
 	}
 
-	result, err := s.recordRepo.ExistsRecordKey(ctx, segmentKey, seg.ActiveDatasetVersion, userID)
+	result, version, err := s.recordRepo.ExistsRecordKey(ctx, segmentKey, userID)
 	if err != nil {
 		return false, err
 	}
 
-	// Store in cache when enabled.
+	// The dataset may have changed since the cache read.
 	if s.shouldCacheMembership(seg) {
-		s.cache.SetMembership(ctx, segmentKey, userID, tenantID, result, time.Duration(seg.MembershipCacheTTLSeconds)*time.Second)
+		s.cache.SetMembership(ctx, segmentKey, version, userID, tenantID, result, time.Duration(seg.MembershipCacheTTLSeconds)*time.Second)
 	}
 	s.recordMembershipTrace(trace, segmentKey, seg, stepStart, recordMembershipCacheStatus(seg), "computed")
 
@@ -293,7 +287,7 @@ func (s *Service) cachedMembership(ctx context.Context, seg *Segment, segmentKey
 	if !s.shouldCacheMembership(seg) {
 		return false, false
 	}
-	return s.cache.GetMembership(ctx, segmentKey, userID, tenantID)
+	return s.cache.GetMembership(ctx, segmentKey, seg.ActiveDatasetVersion, userID, tenantID)
 }
 
 func (s *Service) shouldCacheMembership(seg *Segment) bool {

@@ -20,6 +20,10 @@ type mockScheduleRepo struct {
 	setFailedFn        func(ctx context.Context, id string, errMsg string) error
 }
 
+func (m *mockScheduleRepo) WithinTx(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 func (m *mockScheduleRepo) Create(ctx context.Context, sc *ScheduledChange) error {
 	if m.createFn != nil {
 		return m.createFn(ctx, sc)
@@ -48,7 +52,7 @@ func (m *mockScheduleRepo) ListByFeature(ctx context.Context, featureKey string)
 	return nil, nil
 }
 
-func (m *mockScheduleRepo) ClaimNextPending(ctx context.Context) (*ScheduledChange, error) {
+func (m *mockScheduleRepo) ClaimNextPending(ctx context.Context, _ ...string) (*ScheduledChange, error) {
 	if m.claimNextPendingFn != nil {
 		return m.claimNextPendingFn(ctx)
 	}
@@ -80,7 +84,7 @@ func TestCreate_Success(t *testing.T) {
 		},
 	}
 
-	svc := NewService(repo)
+	svc := NewService(repo, newFeatureSvc(&mockFeatureRepo{}))
 	sc := &ScheduledChange{
 		FeatureKey:  "my-feature",
 		ScheduledAt: time.Now().UTC().Add(1 * time.Hour),
@@ -106,7 +110,7 @@ func TestCreate_Success(t *testing.T) {
 func TestCreate_EmptyFeatureKey(t *testing.T) {
 	t.Parallel()
 
-	svc := NewService(&mockScheduleRepo{})
+	svc := NewService(&mockScheduleRepo{}, newFeatureSvc(&mockFeatureRepo{}))
 	sc := &ScheduledChange{
 		FeatureKey:  "",
 		ScheduledAt: time.Now().UTC().Add(1 * time.Hour),
@@ -129,7 +133,7 @@ func TestCreate_EmptyFeatureKey(t *testing.T) {
 func TestCreate_ZeroScheduledAt(t *testing.T) {
 	t.Parallel()
 
-	svc := NewService(&mockScheduleRepo{})
+	svc := NewService(&mockScheduleRepo{}, newFeatureSvc(&mockFeatureRepo{}))
 	sc := &ScheduledChange{
 		FeatureKey: "my-feature",
 		ChangeType: ChangeToggle,
@@ -151,7 +155,7 @@ func TestCreate_ZeroScheduledAt(t *testing.T) {
 func TestCreate_PastScheduledAt(t *testing.T) {
 	t.Parallel()
 
-	svc := NewService(&mockScheduleRepo{})
+	svc := NewService(&mockScheduleRepo{}, newFeatureSvc(&mockFeatureRepo{}))
 	sc := &ScheduledChange{
 		FeatureKey:  "my-feature",
 		ScheduledAt: time.Now().UTC().Add(-1 * time.Hour),
@@ -174,7 +178,7 @@ func TestCreate_PastScheduledAt(t *testing.T) {
 func TestCreate_EmptyChangeType(t *testing.T) {
 	t.Parallel()
 
-	svc := NewService(&mockScheduleRepo{})
+	svc := NewService(&mockScheduleRepo{}, newFeatureSvc(&mockFeatureRepo{}))
 	sc := &ScheduledChange{
 		FeatureKey:  "my-feature",
 		ScheduledAt: time.Now().UTC().Add(1 * time.Hour),
@@ -197,7 +201,7 @@ func TestCreate_EmptyChangeType(t *testing.T) {
 func TestCreate_InvalidChangeType(t *testing.T) {
 	t.Parallel()
 
-	svc := NewService(&mockScheduleRepo{})
+	svc := NewService(&mockScheduleRepo{}, newFeatureSvc(&mockFeatureRepo{}))
 	sc := &ScheduledChange{
 		FeatureKey:  "my-feature",
 		ScheduledAt: time.Now().UTC().Add(1 * time.Hour),
@@ -221,13 +225,14 @@ func TestCreate_AllValidChangeTypes(t *testing.T) {
 	t.Parallel()
 
 	types := []struct {
-		name string
-		ct   ChangeType
+		name    string
+		ct      ChangeType
+		payload map[string]any
 	}{
-		{"toggle", ChangeToggle},
-		{"update", ChangeUpdate},
-		{"default_value", ChangeDefaultVal},
-		{"environment", ChangeEnvironment},
+		{"toggle", ChangeToggle, map[string]any{"enabled": false}},
+		{"update", ChangeUpdate, map[string]any{"description": ""}},
+		{"default_value", ChangeDefaultVal, map[string]any{"defaultValue": false}},
+		{"environment", ChangeEnvironment, map[string]any{"environments": []any{}}},
 	}
 
 	for _, tc := range types {
@@ -239,11 +244,12 @@ func TestCreate_AllValidChangeTypes(t *testing.T) {
 					return nil
 				},
 			}
-			svc := NewService(repo)
+			svc := NewService(repo, newFeatureSvc(&mockFeatureRepo{}))
 			sc := &ScheduledChange{
 				FeatureKey:  "my-feature",
 				ScheduledAt: time.Now().UTC().Add(1 * time.Hour),
 				ChangeType:  tc.ct,
+				Payload:     tc.payload,
 			}
 
 			err := svc.Create(context.Background(), sc)
@@ -268,7 +274,7 @@ func TestCancel_Success(t *testing.T) {
 		},
 	}
 
-	svc := NewService(repo)
+	svc := NewService(repo, newFeatureSvc(&mockFeatureRepo{}))
 	err := svc.Cancel(context.Background(), "sched-1")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
@@ -287,7 +293,7 @@ func TestCancel_NotPending(t *testing.T) {
 		},
 	}
 
-	svc := NewService(repo)
+	svc := NewService(repo, newFeatureSvc(&mockFeatureRepo{}))
 	err := svc.Cancel(context.Background(), "sched-1")
 	if err == nil {
 		t.Fatal("expected error for non-pending schedule")
@@ -311,7 +317,7 @@ func TestCancel_NotFound(t *testing.T) {
 		},
 	}
 
-	svc := NewService(repo)
+	svc := NewService(repo, newFeatureSvc(&mockFeatureRepo{}))
 	err := svc.Cancel(context.Background(), "missing")
 	if err != wantErr {
 		t.Errorf("expected error to be propagated, got %v", err)
@@ -332,7 +338,7 @@ func TestListByFeature_Success(t *testing.T) {
 		},
 	}
 
-	svc := NewService(repo)
+	svc := NewService(repo, newFeatureSvc(&mockFeatureRepo{}))
 	got, err := svc.ListByFeature(context.Background(), "feat-1")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
@@ -343,6 +349,42 @@ func TestListByFeature_Success(t *testing.T) {
 	for i, s := range got {
 		if s.ID != want[i].ID {
 			t.Errorf("schedule[%d]: expected ID %q, got %q", i, want[i].ID, s.ID)
+		}
+	}
+}
+
+func TestCreate_RejectsMalformedPayload(t *testing.T) {
+	t.Parallel()
+	repo := &mockScheduleRepo{
+		createFn: func(context.Context, *ScheduledChange) error {
+			t.Fatal("invalid payload persisted")
+			return nil
+		},
+	}
+	svc := NewService(repo, newFeatureSvc(&mockFeatureRepo{}))
+	for _, tc := range []struct {
+		change  ChangeType
+		payload map[string]any
+	}{
+		{ChangeToggle, map[string]any{"enabled": "false"}},
+		{ChangeToggle, map[string]any{"enabled": true, "name": "extra"}},
+		{ChangeDefaultVal, map[string]any{"defaultValue": "true"}},
+		{ChangeDefaultVal, map[string]any{"defaultValue": nil}},
+		{ChangeEnvironment, map[string]any{}},
+		{ChangeEnvironment, map[string]any{"environments": nil}},
+		{ChangeEnvironment, map[string]any{"environments": []any{false}}},
+		{ChangeEnvironment, map[string]any{"environments": []any{"dev", 3}}},
+		{ChangeEnvironment, map[string]any{"environments": []string{"stage"}}},
+		{ChangeUpdate, map[string]any{}},
+		{ChangeUpdate, map[string]any{"name": "  "}},
+		{ChangeUpdate, map[string]any{"name": "ok", "defaultValue": 123}},
+		{ChangeUpdate, map[string]any{"enabled": true, "unknown": 1}},
+	} {
+		err := svc.Create(context.Background(), &ScheduledChange{
+			FeatureKey: "flag", ChangeType: tc.change, Payload: tc.payload, ScheduledAt: time.Now().Add(time.Hour),
+		})
+		if apiErr, ok := err.(*apierror.APIError); !ok || apiErr.HTTPStatus != 400 {
+			t.Errorf("expected 400 for %s %#v, got %v", tc.change, tc.payload, err)
 		}
 	}
 }

@@ -17,11 +17,13 @@ import (
 // ===========================================================================
 
 type mockExperimentRepo struct {
-	experiments map[string]*Experiment
-	running     map[string]*Experiment // featureKey -> experiment
-	createErr   error
-	getErr      error
-	updateErr   error
+	experiments    map[string]*Experiment
+	running        map[string]*Experiment // featureKey -> experiment
+	createErr      error
+	getErr         error
+	updateErr      error
+	runningLookups int
+	snapshotChecks int
 }
 
 func newMockExperimentRepo() *mockExperimentRepo {
@@ -55,6 +57,10 @@ func (m *mockExperimentRepo) GetByID(_ context.Context, id string) (*Experiment,
 	return &cp, nil
 }
 
+func (m *mockExperimentRepo) WithFeatureLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 func (m *mockExperimentRepo) Update(_ context.Context, exp *Experiment) error {
 	if m.updateErr != nil {
 		return m.updateErr
@@ -72,11 +78,28 @@ func (m *mockExperimentRepo) List(_ context.Context) ([]Experiment, error) {
 }
 
 func (m *mockExperimentRepo) FindRunningByFeatureKey(_ context.Context, featureKey string) (*Experiment, error) {
+	m.runningLookups++
 	exp, ok := m.running[featureKey]
 	if !ok {
 		return nil, nil
 	}
 	return exp, nil
+}
+
+func (m *mockExperimentRepo) FindRunningByFeatureKeys(_ context.Context, keys []string) (map[string]*AssignmentConfig, error) {
+	running := make(map[string]*AssignmentConfig)
+	for _, key := range keys {
+		if exp := m.running[key]; exp != nil {
+			running[key] = &AssignmentConfig{ID: exp.ID, FeatureID: exp.FeatureID, Variants: exp.Variants}
+		}
+	}
+	return running, nil
+}
+
+func (m *mockExperimentRepo) RunningSnapshotCurrent(_ context.Context, snapshot *Experiment) (bool, error) {
+	m.snapshotChecks++
+	current := m.running[snapshot.FeatureKey]
+	return current != nil && current.ID == snapshot.ID && current.UpdatedAt.Equal(snapshot.UpdatedAt), nil
 }
 
 // ===========================================================================
@@ -245,11 +268,11 @@ func (m *mockFeatureRepo) UpdateRule(_ context.Context, _ string, _ *feature.Rul
 	return nil
 }
 
-func (m *mockFeatureRepo) DeleteRule(_ context.Context, _ string, _ string) error {
+func (m *mockFeatureRepo) DeleteRule(_ context.Context, _, _ string, _ *time.Time) error {
 	return nil
 }
 
-func (m *mockFeatureRepo) ReorderRules(_ context.Context, _ string, _ []string) error {
+func (m *mockFeatureRepo) ReorderRules(_ context.Context, _ string, _ []string, _ *time.Time) error {
 	return nil
 }
 
@@ -453,7 +476,9 @@ func TestStart_FromDraft(t *testing.T) {
 	t.Parallel()
 	repo := newMockExperimentRepo()
 	seedDraftExperiment(repo)
-	svc := newTestService(repo, newMockExposureRepo(), newMockConversionRepo(), newMockFeatureRepo(), nil)
+	fr := newMockFeatureRepo()
+	fr.features["feat-1"] = &feature.Feature{Key: "feat-1", ValueType: feature.ValueTypeBoolean}
+	svc := newTestService(repo, newMockExposureRepo(), newMockConversionRepo(), fr, nil)
 
 	if err := svc.Start(ctxWithWorkspace(), "exp-1"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -479,7 +504,9 @@ func TestStart_FromPaused(t *testing.T) {
 		Status:     StatusPaused,
 		StartedAt:  &startedAt,
 	}
-	svc := newTestService(repo, newMockExposureRepo(), newMockConversionRepo(), newMockFeatureRepo(), nil)
+	fr := newMockFeatureRepo()
+	fr.features["feat-1"] = &feature.Feature{Key: "feat-1", ValueType: feature.ValueTypeBoolean}
+	svc := newTestService(repo, newMockExposureRepo(), newMockConversionRepo(), fr, nil)
 
 	if err := svc.Start(ctxWithWorkspace(), "exp-1"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -902,6 +929,7 @@ func TestFindRunning_CacheHit(t *testing.T) {
 	cache := newMockCache()
 	cachedExp := &Experiment{ID: "cached-exp", FeatureKey: "feat-1", Status: StatusRunning, LookupCacheEnabled: true, LookupCacheTTLSeconds: 60}
 	cache.data["ws-test:feat-1"] = cachedExp
+	repo.running["feat-1"] = cachedExp
 
 	svc := newTestService(repo, newMockExposureRepo(), newMockConversionRepo(), newMockFeatureRepo(), cache)
 
@@ -916,10 +944,9 @@ func TestFindRunning_CacheHit(t *testing.T) {
 	if !cache.getCalled {
 		t.Fatal("expected cache.GetRunning to be called")
 	}
-	// Repo should NOT have been called — verify by checking that the repo has no experiments
-	// but we still got a result from cache.
-	if len(repo.experiments) != 0 {
-		t.Fatal("expected repo to not be populated (cache hit)")
+	if repo.snapshotChecks != 1 || repo.runningLookups != 0 {
+		t.Fatalf("cache hit checked %d snapshots and loaded %d experiments, want one check and no full loads",
+			repo.snapshotChecks, repo.runningLookups)
 	}
 }
 

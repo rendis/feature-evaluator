@@ -1,17 +1,21 @@
 package handler
 
 import (
+	"context"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	evalmetrics "github.com/rendis/feature-evaluator/internal/domain/metrics"
 	"github.com/rendis/feature-evaluator/internal/dto"
+	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
-// swagger type resolution
-var _ dto.MetricsOverviewResponse
+func metricsUnavailable(c *gin.Context) {
+	dto.RespondError(c, apierror.NewServiceUnavailable("metrics unavailable", "error.metricsUnavailable"))
+}
 
 // MetricsHandler handles metrics dashboard endpoints.
 type MetricsHandler struct {
@@ -49,46 +53,38 @@ func dateRange(days int) []string {
 // @Tags metrics
 // @Produce json
 // @Param days query int false "Number of days for the trend (1-30, default 7)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MetricsOverviewResponse
+// @Failure 503 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/metrics/overview [get]
 func (h *MetricsHandler) Overview(c *gin.Context) {
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+	defer cancel()
 	days := parseDays(c)
 	dates := dateRange(days)
+	trend, err := h.collector.EvaluationTrend(ctx, dates)
+	if err != nil {
+		metricsUnavailable(c)
+		return
+	}
 
-	today := dates[0]
-	totalToday := h.collector.DailyCount(ctx, today)
-	reasons := h.collector.ReasonBreakdown(ctx, today)
-	hits := h.collector.CacheHits(ctx, today)
-	misses := h.collector.CacheMisses(ctx, today)
+	hits, misses, err := h.collector.CacheTotals(ctx, dates[:1])
+	if err != nil {
+		metricsUnavailable(c)
+		return
+	}
 
 	var cacheHitRatio float64
 	if total := hits + misses; total > 0 {
 		cacheHitRatio = float64(hits) / float64(total)
 	}
 
-	type trendEntry struct {
-		Date   string `json:"date"`
-		Total  int64  `json:"total"`
-		Errors int64  `json:"errors"`
-	}
-
-	trend := make([]trendEntry, 0, len(dates))
-	for _, d := range dates {
-		total := h.collector.DailyCount(ctx, d)
-		dr := h.collector.ReasonBreakdown(ctx, d)
-		trend = append(trend, trendEntry{
-			Date:   d,
-			Total:  total,
-			Errors: dr["error"],
-		})
-	}
-
 	c.JSON(http.StatusOK, gin.H{
 		"today": gin.H{
-			"total":         totalToday,
-			"errors":        reasons["error"],
+			"total":         trend[0].Total,
+			"errors":        trend[0].Errors,
 			"cacheHitRatio": cacheHitRatio,
 		},
 		"trend": trend,
@@ -102,34 +98,31 @@ func (h *MetricsHandler) Overview(c *gin.Context) {
 // @Produce json
 // @Param days query int false "Number of days (1-30, default 7)"
 // @Param limit query int false "Max results to return (default 10)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {array} dto.MetricsFeatureEntry
+// @Failure 503 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/metrics/features [get]
 func (h *MetricsHandler) Features(c *gin.Context) {
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+	defer cancel()
 	days := parseDays(c)
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	if limit < 1 {
 		limit = 10
 	}
 	dates := dateRange(days)
-
-	// Aggregate across days
-	agg := make(map[string]float64)
-	for _, d := range dates {
-		for _, mc := range h.collector.TopFeatures(ctx, d, 0) {
-			agg[mc.Member] += mc.Count
-		}
+	agg, err := h.collector.FeatureTotals(ctx, dates)
+	if err != nil {
+		metricsUnavailable(c)
+		return
 	}
 
 	sorted := sortMapDesc(agg, limit)
-	type entry struct {
-		FeatureKey string `json:"featureKey"`
-		Count      int64  `json:"count"`
-	}
-	result := make([]entry, 0, len(sorted))
+	result := make([]dto.MetricsFeatureEntry, 0, len(sorted))
 	for _, kv := range sorted {
-		result = append(result, entry{FeatureKey: kv.key, Count: int64(kv.val)})
+		result = append(result, dto.MetricsFeatureEntry{FeatureKey: kv.key, Count: int64(kv.val)})
 	}
 
 	c.JSON(http.StatusOK, result)
@@ -141,19 +134,21 @@ func (h *MetricsHandler) Features(c *gin.Context) {
 // @Tags metrics
 // @Produce json
 // @Param days query int false "Number of days (1-30, default 7)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} map[string]int64
+// @Failure 503 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/metrics/reasons [get]
 func (h *MetricsHandler) Reasons(c *gin.Context) {
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+	defer cancel()
 	days := parseDays(c)
 	dates := dateRange(days)
-
-	agg := make(map[string]int64)
-	for _, d := range dates {
-		for reason, count := range h.collector.ReasonBreakdown(ctx, d) {
-			agg[reason] += count
-		}
+	agg, err := h.collector.ReasonTotals(ctx, dates)
+	if err != nil {
+		metricsUnavailable(c)
+		return
 	}
 
 	c.JSON(http.StatusOK, agg)
@@ -166,33 +161,31 @@ func (h *MetricsHandler) Reasons(c *gin.Context) {
 // @Produce json
 // @Param days query int false "Number of days (1-30, default 7)"
 // @Param limit query int false "Max results to return (default 10)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {array} dto.MetricsTenantEntry
+// @Failure 503 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/metrics/tenants [get]
 func (h *MetricsHandler) Tenants(c *gin.Context) {
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+	defer cancel()
 	days := parseDays(c)
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	if limit < 1 {
 		limit = 10
 	}
 	dates := dateRange(days)
-
-	agg := make(map[string]float64)
-	for _, d := range dates {
-		for _, mc := range h.collector.TopTenants(ctx, d, 0) {
-			agg[mc.Member] += mc.Count
-		}
+	agg, err := h.collector.TenantTotals(ctx, dates)
+	if err != nil {
+		metricsUnavailable(c)
+		return
 	}
 
 	sorted := sortMapDesc(agg, limit)
-	type entry struct {
-		TenantID string `json:"tenantId"`
-		Count    int64  `json:"count"`
-	}
-	result := make([]entry, 0, len(sorted))
+	result := make([]dto.MetricsTenantEntry, 0, len(sorted))
 	for _, kv := range sorted {
-		result = append(result, entry{TenantID: kv.key, Count: int64(kv.val)})
+		result = append(result, dto.MetricsTenantEntry{TenantID: kv.key, Count: int64(kv.val)})
 	}
 
 	c.JSON(http.StatusOK, result)
@@ -204,19 +197,21 @@ func (h *MetricsHandler) Tenants(c *gin.Context) {
 // @Tags metrics
 // @Produce json
 // @Param days query int false "Number of days (1-30, default 7)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} map[string]int64
+// @Failure 503 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/metrics/environments [get]
 func (h *MetricsHandler) Environments(c *gin.Context) {
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+	defer cancel()
 	days := parseDays(c)
 	dates := dateRange(days)
-
-	agg := make(map[string]int64)
-	for _, d := range dates {
-		for env, count := range h.collector.EnvironmentBreakdown(ctx, d) {
-			agg[env] += count
-		}
+	agg, err := h.collector.EnvironmentTotals(ctx, dates)
+	if err != nil {
+		metricsUnavailable(c)
+		return
 	}
 
 	c.JSON(http.StatusOK, agg)
@@ -228,18 +223,21 @@ func (h *MetricsHandler) Environments(c *gin.Context) {
 // @Tags metrics
 // @Produce json
 // @Param days query int false "Number of days (1-30, default 7)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MetricsCacheResponse
+// @Failure 503 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/metrics/cache [get]
 func (h *MetricsHandler) Cache(c *gin.Context) {
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+	defer cancel()
 	days := parseDays(c)
 	dates := dateRange(days)
-
-	var totalHits, totalMisses int64
-	for _, d := range dates {
-		totalHits += h.collector.CacheHits(ctx, d)
-		totalMisses += h.collector.CacheMisses(ctx, d)
+	totalHits, totalMisses, err := h.collector.CacheTotals(ctx, dates)
+	if err != nil {
+		metricsUnavailable(c)
+		return
 	}
 
 	var ratio float64
@@ -247,11 +245,7 @@ func (h *MetricsHandler) Cache(c *gin.Context) {
 		ratio = float64(totalHits) / float64(total)
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"hits":   totalHits,
-		"misses": totalMisses,
-		"ratio":  ratio,
-	})
+	c.JSON(http.StatusOK, dto.MetricsCacheResponse{Hits: totalHits, Misses: totalMisses, Ratio: ratio})
 }
 
 // External godoc
@@ -260,29 +254,25 @@ func (h *MetricsHandler) Cache(c *gin.Context) {
 // @Tags metrics
 // @Produce json
 // @Param days query int false "Number of days (1-30, default 7)"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MetricsExternalResponse
+// @Failure 503 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/dashboard/metrics/external [get]
 func (h *MetricsHandler) External(c *gin.Context) {
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Second)
+	defer cancel()
 	days := parseDays(c)
 	dates := dateRange(days)
-
-	// Use today's latency samples for percentiles
-	p50, p95 := h.collector.ExternalLatencyPercentiles(ctx, dates[0])
-
-	var openEvents, closeEvents int64
-	for _, d := range dates {
-		o, cl := h.collector.CircuitBreakerCounts(ctx, d)
-		openEvents += o
-		closeEvents += cl
+	p50, p95, openEvents, closeEvents, err := h.collector.ExternalStats(ctx, dates)
+	if err != nil {
+		metricsUnavailable(c)
+		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"p50Ms":         p50,
-		"p95Ms":         p95,
-		"cbOpenEvents":  openEvents,
-		"cbCloseEvents": closeEvents,
+	c.JSON(http.StatusOK, dto.MetricsExternalResponse{
+		P50Ms: p50, P95Ms: p95, CBOpenEvents: openEvents, CBCloseEvents: closeEvents,
 	})
 }
 
@@ -296,14 +286,12 @@ func sortMapDesc(m map[string]float64, limit int) []kv {
 	for k, v := range m {
 		items = append(items, kv{k, v})
 	}
-	// Sort descending by value
-	for i := range items {
-		for j := i + 1; j < len(items); j++ {
-			if items[j].val > items[i].val {
-				items[i], items[j] = items[j], items[i]
-			}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].val == items[j].val {
+			return items[i].key < items[j].key
 		}
-	}
+		return items[i].val > items[j].val
+	})
 	if limit > 0 && limit < len(items) {
 		items = items[:limit]
 	}

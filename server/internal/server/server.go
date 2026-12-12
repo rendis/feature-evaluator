@@ -2,9 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +20,7 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/apikey"
 	"github.com/rendis/feature-evaluator/internal/domain/audit"
 	"github.com/rendis/feature-evaluator/internal/domain/authprofile"
+	"github.com/rendis/feature-evaluator/internal/domain/background"
 	"github.com/rendis/feature-evaluator/internal/domain/changelog"
 	"github.com/rendis/feature-evaluator/internal/domain/evaluation"
 	"github.com/rendis/feature-evaluator/internal/domain/experiment"
@@ -28,7 +33,6 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/securitypolicy"
 	"github.com/rendis/feature-evaluator/internal/domain/segment"
 	"github.com/rendis/feature-evaluator/internal/domain/tag"
-	"github.com/rendis/feature-evaluator/internal/domain/tier"
 	"github.com/rendis/feature-evaluator/internal/domain/workspace"
 	"github.com/rendis/feature-evaluator/internal/engine"
 	"github.com/rendis/feature-evaluator/internal/external"
@@ -44,8 +48,7 @@ import (
 type Server struct {
 	cfg              *config.Config
 	httpServer       *http.Server
-	postgres         *postgres.Client
-	redis            *redisclient.Client
+	observability    *evalmetrics.ObservabilityService
 	metricsCollector *evalmetrics.Collector
 	scheduleWorker   *schedule.Worker
 	securityPolicy   *securitypolicy.Service
@@ -54,22 +57,25 @@ type Server struct {
 // New creates a new Server with all routes configured.
 //
 //nolint:funlen // Wiring all repositories, services, handlers, and routes is inherently a large composition root.
-func New(cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Client) *Server {
+func New(ctx context.Context, cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Client, secretCipher *secrets.Cipher) (*Server, error) {
 	if cfg.Log.Format == "json" {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
 	router := gin.New()
+	if err := router.SetTrustedProxies(cfg.Server.TrustedProxies); err != nil {
+		return nil, fmt.Errorf("setting trusted proxies: %w", err)
+	}
 
 	securityPolicyRepo := postgres.NewSecurityPolicyRepo(postgresDB)
 	securityPolicySvc := securitypolicy.NewService(securityPolicyRepo, securitypolicy.ManagedPolicy{
 		CORSOrigins: cfg.CORS.AllowOrigins,
 	})
-	if err := securityPolicySvc.Load(context.Background()); err != nil {
-		slog.Error("loading security policy", "error", err)
-		panic(fmt.Sprintf("loading security policy: %v", err))
+	loadCtx, cancel := context.WithTimeout(ctx, cfg.Postgres.ConnectTimeout)
+	defer cancel()
+	if err := securityPolicySvc.Load(loadCtx); err != nil {
+		return nil, fmt.Errorf("loading security policy: %w", err)
 	}
-	securityPolicySvc.Start(5 * time.Second)
 
 	// Global middleware
 	router.Use(
@@ -106,16 +112,10 @@ func New(cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Cli
 	// Engine
 	exprEngine, err := engine.New()
 	if err != nil {
-		slog.Error("creating expression engine", "error", err)
-		panic(fmt.Sprintf("creating expression engine: %v", err))
+		return nil, fmt.Errorf("creating expression engine: %w", err)
 	}
 
 	// Services
-	secretCipher, err := secrets.NewCipher(cfg.Auth.SecretsMasterKey)
-	if err != nil {
-		slog.Error("creating secret cipher", "error", err)
-		panic(fmt.Sprintf("creating secret cipher: %v", err))
-	}
 	memberSvc := member.NewService(memberRepo)
 	featureSvc := feature.NewService(featureRepo)
 	segmentCache := redisclient.NewSegmentCache(redis)
@@ -126,11 +126,12 @@ func New(cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Cli
 	authProfileSvc := authprofile.NewService(authProfileRepo, secretCipher)
 	externalAPISvc := externalapi.NewService(externalAPIRepo, secretCipher)
 	tagSvc := tag.NewService(tagRepo)
-	packCache := redisclient.NewPackCache(redis)
-	packSvc := pack.NewService(packRepo, packActivationRepo, featureRepo, packCache)
+	packSvc := pack.NewService(packRepo, packActivationRepo)
 	changelogSvc := changelog.NewService(changelogRepo)
 	workspaceSvc := workspace.NewService(workspaceRepo)
-	scheduleSvc := schedule.NewService(scheduleRepo)
+	// Read the locked PostgreSQL row during execution and invalidate Redis only after commit.
+	scheduleFeatures := feature.NewService(baseFeatureRepo)
+	scheduleSvc := schedule.NewService(scheduleRepo, scheduleFeatures)
 	experimentCache := redisclient.NewExperimentCache(redis)
 	experimentSvc := experiment.NewService(experimentRepo, exposureRepo, conversionRepo, featureSvc, experimentCache)
 	experimentSvc.SetTxManager(postgresDB)
@@ -144,42 +145,30 @@ func New(cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Cli
 	extCaller := external.NewCaller(redis, secretCipher)
 	extAPIResolver := external.NewAPIResolver(externalAPISvc, extCaller)
 	evalSvc.SetExternalAPIResolver(extAPIResolver)
-	observabilitySvc := evalmetrics.NewObservabilityService(redis, evalTraceRepo)
+	metricsCollector := evalmetrics.NewCollector(redis)
+	observabilitySvc := evalmetrics.NewObservabilityService(redis, evalTraceRepo, metricsCollector)
 	evalSvc.SetObserver(observabilitySvc)
 
-	// Metrics collector
-	metricsCollector := evalmetrics.NewCollector(redis)
-	metricsCollector.Start()
-
 	// Schedule worker
-	scheduleWorker := schedule.NewWorker(scheduleRepo, featureSvc, changelogSvc)
-	scheduleWorker.Start()
+	scheduleWorker := schedule.NewWorker(scheduleRepo, scheduleFeatures, changelogSvc, func(ctx context.Context, ws, key string) {
+		_ = redis.Del(ctx, redisclient.FeatureWorkspaceKey(ws, key))
+	})
 
 	// Hook: cache access metrics
-	redis.OnCacheAccess = func(hit bool) {
-		metricsCollector.RecordCacheAccess(hit)
-	}
+	redis.OnCacheAccess = metricsCollector.RecordCacheAccess
 
 	// Hook: segment lookup metrics
-	evalSvc.SetOnSegmentLookup(func(segmentKey string) {
-		metricsCollector.RecordSegmentLookup(segmentKey)
-	})
+	evalSvc.SetOnSegmentLookup(metricsCollector.RecordSegmentLookup)
 
 	// External caller metrics hooks
-	extCaller.SetOnLatency(func(d time.Duration) {
-		metricsCollector.RecordExternalLatency(d)
-	})
-	extCaller.CBManager().SetOnStateChange(func(opened bool) {
-		metricsCollector.RecordCircuitBreakerEvent(opened)
-	})
+	extCaller.SetOnLatency(metricsCollector.RecordExternalLatency)
+	extCaller.CBManager().SetOnStateChange(metricsCollector.RecordCircuitBreakerEvent)
 	// JWT validator
 	jwtValidator := middleware.NewJWTValidator(cfg.OIDC.Issuer, cfg.OIDC.Audience)
 
 	// Rate limiter
 	rateLimiter := middleware.NewRateLimiter(redis.Underlying())
-	rateLimiter.SetOnReject(func() {
-		metricsCollector.RecordRateLimitReject()
-	})
+	rateLimiter.SetOnReject(metricsCollector.RecordRateLimitReject)
 
 	// Handlers
 	healthHandler := handler.NewHealthHandler(postgresDB, redis)
@@ -189,17 +178,17 @@ func New(cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Cli
 	featureHandler := handler.NewFeatureHandler(featureSvc, tagSvc, packSvc, changelogSvc)
 	tagHandler := handler.NewTagHandler(tagSvc)
 	packHandler := handler.NewPackHandler(packSvc, changelogSvc)
-	ruleHandler := handler.NewRuleHandler(featureSvc, segmentSvc, externalAPISvc, extAPIResolver, exprEngine, changelogSvc)
+	ruleHandler := handler.NewRuleHandler(featureSvc, segmentSvc, packSvc, externalAPISvc, extAPIResolver, exprEngine, changelogSvc)
 	changelogHandler := handler.NewChangelogHandler(changelogSvc)
-	evalHandler := handler.NewEvalHandler(evalSvc, metricsCollector)
-	ofrepHandler := handler.NewOFREPHandler(evalSvc, metricsCollector)
+	evalHandler := handler.NewEvalHandler(evalSvc)
+	ofrepHandler := handler.NewOFREPHandler(evalSvc)
 	segmentHandler := handler.NewSegmentHandler(segmentSvc, changelogSvc)
 	auditHandler := handler.NewAuditHandler(auditSvc)
 	featureObservabilityHandler := handler.NewFeatureObservabilityHandler(observabilitySvc)
-	dashboardHandler := handler.NewDashboardHandler(featureSvc, segmentSvc, auditSvc, metricsCollector, postgresDB, redis)
+	dashboardHandler := handler.NewDashboardHandler(postgres.NewDashboardRepo(postgresDB), metricsCollector, postgresDB, redis)
 	apiKeyHandler := handler.NewAPIKeyHandler(apiKeySvc)
 	metricsHandler := handler.NewMetricsHandler(metricsCollector)
-	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc, memberSvc)
+	workspaceHandler := handler.NewWorkspaceHandler(workspaceSvc, memberSvc, postgresDB)
 	securityPolicyHandler := handler.NewSecurityPolicyHandler(securityPolicySvc)
 	scheduleHandler := handler.NewScheduleHandler(scheduleSvc)
 	experimentHandler := handler.NewExperimentHandler(experimentSvc, changelogSvc)
@@ -216,41 +205,27 @@ func New(cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Cli
 	base.GET("/healthz", healthHandler.Liveness)
 	base.GET("/readyz", healthHandler.Readiness)
 
-	// Eval routes (require Bearer or API key) + rate limit
-	evalGroup := base.Group("")
-	evalGroup.Use(middleware.RequireActiveWorkspace(workspaceSvc))
-	evalGroup.Use(middleware.EvalAuth(cfg.Auth, jwtValidator, apiKeySvc))
-	evalGroup.Use(rateLimiter.Limit("fe:rl:eval:", cfg.RateLimit.EvalPerSecond, func(c *gin.Context) string {
-		if apiKey := c.GetHeader("X-Api-Key"); apiKey != "" {
-			return apiKey
-		}
-		if userEmail := middleware.GetUserEmail(c); userEmail != "" {
-			return userEmail
-		}
-		return c.ClientIP()
-	}))
+	// Inbound credentials are validated by the feature's configured auth profile.
+	evalMiddleware := []gin.HandlerFunc{
+		middleware.RequireActiveWorkspace(workspaceSvc),
+		rateLimiter.Limit("fe:rl:eval:", cfg.RateLimit.EvalPerSecond, (*gin.Context).ClientIP),
+	}
+	evalGroup := base.Group("", evalMiddleware...)
 	evalGroup.POST("/eval", evalHandler.Evaluate)
 	evalGroup.POST("/eval/bulk", evalHandler.BulkEvaluate)
 	evalGroup.POST("/eval/active", evalHandler.EvaluateAll)
-	evalGroup.POST("/eval/conversions", experimentHandler.RecordConversion)
-
-	// OFREP routes (OpenFeature Remote Evaluation Protocol)
-	ofrep := router.Group("/ofrep/v1")
-	ofrep.Use(
-		middleware.RequireActiveWorkspace(workspaceSvc),
-		middleware.EvalAuth(cfg.Auth, jwtValidator, apiKeySvc),
-		rateLimiter.Limit("fe:rl:eval:", cfg.RateLimit.EvalPerSecond, func(c *gin.Context) string {
-			if apiKey := c.GetHeader("X-Api-Key"); apiKey != "" {
-				return apiKey
-			}
-			if userEmail := middleware.GetUserEmail(c); userEmail != "" {
-				return userEmail
-			}
-			return c.ClientIP()
-		}),
+	evalGroup.POST("/eval/conversions",
+		middleware.ConversionAuth(cfg.Auth, memberSvc, jwtValidator, apiKeySvc),
+		middleware.RequirePermission(member.PermExperimentsWrite),
+		experimentHandler.RecordConversion,
 	)
-	ofrep.POST("/evaluate/flags/:key", ofrepHandler.EvaluateSingle)
-	ofrep.POST("/evaluate/flags", ofrepHandler.EvaluateBulk)
+
+	// OFREP clients use the root path. OpenAPI clients share the configured /features base.
+	for _, root := range []*gin.RouterGroup{&router.RouterGroup, base} {
+		ofrep := root.Group("/ofrep/v1", evalMiddleware...)
+		ofrep.POST("/evaluate/flags/:key", ofrepHandler.EvaluateSingle)
+		ofrep.POST("/evaluate/flags", ofrepHandler.EvaluateBulk)
+	}
 
 	// Admin routes (require auth via JWT or admin API key) + rate limit
 	admin := base.Group("/admin")
@@ -314,9 +289,7 @@ func New(cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Cli
 	// Tiers (read-only, hardcoded catalog)
 	tiersRead := admin.Group("/tiers")
 	tiersRead.Use(middleware.RequirePermission(member.PermFeaturesRead))
-	tiersRead.GET("", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"data": tier.AllTiers})
-	})
+	tiersRead.GET("", handler.ListTiers)
 
 	authProfilesWrite := admin.Group("/auth-profiles")
 	authProfilesWrite.Use(middleware.RequirePermission(member.PermSettingsManage))
@@ -458,58 +431,87 @@ func New(cfg *config.Config, postgresDB *postgres.Client, redis *redisclient.Cli
 	changelogGroup.GET("/:entityType/:entityKey", changelogHandler.ListByEntity)
 
 	// Workspaces
-	workspaceReadGroup := base.Group("/admin/workspaces")
-	workspaceReadGroup.Use(middleware.WorkspaceReadAuth(cfg.Auth, jwtValidator))
-	workspaceReadGroup.GET("", workspaceHandler.List)
-	workspaceReadGroup.GET("/:key", workspaceHandler.Get)
-
-	workspaceWriteGroup := base.Group("/admin/workspaces")
-	workspaceWriteGroup.Use(middleware.WorkspaceManageAuth(cfg.Auth, memberSvc, workspaceSvc, jwtValidator))
-	workspaceWriteGroup.Use(middleware.RequirePermission(member.PermOwnershipTransfer))
-	workspaceWriteGroup.POST("", workspaceHandler.Create)
-	workspaceWriteGroup.PUT("/:key", workspaceHandler.Update)
-	workspaceWriteGroup.POST("/:key/archive", workspaceHandler.Archive)
-	workspaceWriteGroup.POST("/:key/restore", workspaceHandler.Restore)
-	workspaceWriteGroup.DELETE("/:key", workspaceHandler.Delete)
+	workspaceGroup := base.Group("/admin/workspaces")
+	workspaceGroup.Use(middleware.WorkspaceReadAuth(cfg.Auth, jwtValidator))
+	workspaceGroup.GET("", workspaceHandler.List)
+	workspaceGroup.GET("/:key", workspaceHandler.Get)
+	workspaceGroup.POST("", workspaceHandler.Create)
+	workspaceGroup.PUT("/:key", workspaceHandler.Update)
+	workspaceGroup.POST("/:key/archive", workspaceHandler.Archive)
+	workspaceGroup.POST("/:key/restore", workspaceHandler.Restore)
+	workspaceGroup.DELETE("/:key", workspaceHandler.Delete)
 
 	srv := &Server{
 		cfg:              cfg,
-		postgres:         postgresDB,
-		redis:            redis,
+		observability:    observabilitySvc,
 		metricsCollector: metricsCollector,
 		scheduleWorker:   scheduleWorker,
 		securityPolicy:   securityPolicySvc,
 		httpServer: &http.Server{
-			Addr:              fmt.Sprintf(":%d", cfg.Server.Port),
+			Addr:              net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)),
 			Handler:           router,
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 	}
 
-	return srv
+	return srv, nil
 }
 
-// Start begins listening for HTTP requests.
-func (s *Server) Start() error {
-	slog.Info("starting HTTP server", "port", s.cfg.Server.Port)
-	if err := s.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return fmt.Errorf("HTTP server error: %w", err)
+// Run binds before starting workers so a failed deployment cannot claim jobs.
+func (s *Server) Run(ctx context.Context) error {
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", s.httpServer.Addr)
+	if err != nil {
+		return fmt.Errorf("listening for HTTP: %w", err)
 	}
-	return nil
+	return s.serve(ctx, listener)
 }
 
-// Shutdown gracefully shuts down the server.
-func (s *Server) Shutdown(ctx context.Context) error {
-	slog.Info("shutting down HTTP server")
+func (s *Server) serve(ctx context.Context, listener net.Listener) error {
+	// Reserve pool capacity for foreground requests. The signal cancels the
+	// accept loop, never the base context of an already accepted request.
+	tasks := background.NewGroup(min(8, int(s.cfg.Postgres.MaxConns)/2))
+	s.httpServer.BaseContext = func(net.Listener) context.Context {
+		return background.WithGroup(context.Background(), tasks)
+	}
+	s.metricsCollector.Start()
+	if s.securityPolicy != nil {
+		s.securityPolicy.Start(5 * time.Second)
+	}
 	if s.scheduleWorker != nil {
-		s.scheduleWorker.Stop()
+		s.scheduleWorker.Start()
 	}
-	if s.metricsCollector != nil {
-		slog.Info("stopping metrics collector")
-		s.metricsCollector.Stop()
+	slog.Info("HTTP server listening", "address", listener.Addr())
+	served := make(chan error, 1)
+	go func() { served <- s.httpServer.Serve(listener) }()
+	var serveErr error
+	select {
+	case <-ctx.Done():
+	case serveErr = <-served:
+	}
+
+	slog.Info("draining HTTP requests and background work")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), s.cfg.Server.ShutdownTimeout)
+	defer cancel()
+	var workers sync.WaitGroup
+	if s.scheduleWorker != nil {
+		workers.Go(s.scheduleWorker.Stop)
 	}
 	if s.securityPolicy != nil {
-		s.securityPolicy.Stop()
+		workers.Go(s.securityPolicy.Stop)
 	}
-	return s.httpServer.Shutdown(ctx)
+	// The process enforces the overall shutdown deadline. Keep the clients
+	// open until the last handler, its writes and its metrics have finished.
+	httpErr := s.httpServer.Shutdown(context.Background())
+	if serveErr == nil {
+		serveErr = <-served
+	}
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr = nil
+	}
+	workers.Go(s.metricsCollector.Stop)
+	workers.Go(tasks.Wait)
+	traceErr := s.observability.Stop(shutdownCtx)
+	workers.Wait()
+	return errors.Join(serveErr, httpErr, traceErr)
 }

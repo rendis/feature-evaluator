@@ -2,10 +2,13 @@ package authprofile
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"testing"
 
+	"github.com/rendis/feature-evaluator/internal/secrets"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
+	"github.com/stretchr/testify/require"
 )
 
 type serviceTestRepo struct {
@@ -39,8 +42,8 @@ func (m *serviceTestRepo) List(_ context.Context) ([]Profile, error) {
 	return nil, nil
 }
 
-func (m *serviceTestRepo) CountFeatureUsages(_ context.Context, _ string) (int64, error) {
-	return 0, nil
+func (m *serviceTestRepo) GetByID(_ context.Context, _ string) (*Profile, error) {
+	return nil, nil
 }
 
 type serviceTestCipher struct{}
@@ -135,4 +138,42 @@ func TestServiceUpdateAllowsKeyRenameWhenTypeIsUnchanged(t *testing.T) {
 	if gotProfile.Type != TypeAPIKey {
 		t.Fatalf("profile.Type = %q, want %q", gotProfile.Type, TypeAPIKey)
 	}
+}
+
+func TestProfileRenameAndRotationPreserveDecryptableValue(t *testing.T) {
+	ctx := t.Context()
+	cipher, err := secrets.NewCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	require.NoError(t, err)
+	original := map[string]string{"apiKey": "original-fixture"}
+	ciphertext, err := cipher.EncryptMap(original, secretAAD("workspace", "initial"))
+	require.NoError(t, err)
+	stored := Profile{
+		Key: "initial", Name: "Initial", Type: TypeAPIKey, WorkspaceKey: "workspace", HasSecret: true,
+		SecretPayloadEncrypted: ciphertext, Config: map[string]any{"location": "header", "name": "X-Fixture"},
+	}
+	repo := &serviceTestRepo{
+		getByKeyFn: func(_ context.Context, _ string) (*Profile, error) {
+			snapshot := stored
+			return &snapshot, nil
+		},
+		updateFn: func(_ context.Context, _ string, profile *Profile) error {
+			stored = *profile
+			return nil
+		},
+	}
+	svc := NewService(repo, cipher)
+	edit := func() *Profile {
+		return &Profile{Key: "renamed", Name: "Renamed", Type: TypeAPIKey, Config: map[string]any{"location": "header", "name": "X-Fixture"}}
+	}
+	require.NoError(t, svc.Update(ctx, "initial", edit(), nil, false))
+	_, resolved, err := svc.Resolve(ctx, "renamed")
+	require.NoError(t, err)
+	require.Equal(t, original, resolved)
+	require.NotEqual(t, ciphertext, stored.SecretPayloadEncrypted)
+
+	replacement := map[string]string{"apiKey": "rotated-fixture"}
+	require.NoError(t, svc.Update(ctx, "renamed", edit(), replacement, true))
+	_, resolved, err = svc.Resolve(ctx, "renamed")
+	require.NoError(t, err)
+	require.Equal(t, replacement, resolved)
 }

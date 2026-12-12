@@ -29,14 +29,16 @@ func NewExperimentHandler(svc *experiment.Service, changelogSvc *changelog.Servi
 // @Accept       json
 // @Produce      json
 // @Param        body  body      dto.CreateExperimentRequest  true  "Experiment creation payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      201   {object}  dto.ExperimentResponse
 // @Failure      400   {object}  dto.ErrorResponse
 // @Failure      409   {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments [post]
 func (h *ExperimentHandler) Create(c *gin.Context) {
 	var req dto.CreateExperimentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -82,9 +84,11 @@ func (h *ExperimentHandler) Create(c *gin.Context) {
 // @Description  Returns all experiments in the current workspace
 // @Tags         experiments
 // @Produce      json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.DataResponse[[]dto.ExperimentResponse]
 // @Failure      500  {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments [get]
 func (h *ExperimentHandler) List(c *gin.Context) {
 	experiments, err := h.svc.List(c.Request.Context())
@@ -108,9 +112,11 @@ func (h *ExperimentHandler) List(c *gin.Context) {
 // @Tags         experiments
 // @Produce      json
 // @Param        id   path      string  true  "Experiment ID"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.ExperimentResponse
 // @Failure      404  {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments/{id} [get]
 func (h *ExperimentHandler) Get(c *gin.Context) {
 	id := c.Param("id")
@@ -130,15 +136,23 @@ func (h *ExperimentHandler) Get(c *gin.Context) {
 // @Produce      json
 // @Param        id    path      string                       true  "Experiment ID"
 // @Param        body  body      dto.UpdateExperimentRequest   true  "Experiment update payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200   {object}  dto.ExperimentResponse
 // @Failure      400   {object}  dto.ErrorResponse
 // @Failure      404   {object}  dto.ErrorResponse
+// @Failure      409   {object}  dto.ErrorResponse "Experiment changed since expectedUpdatedAt"
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments/{id} [put]
 func (h *ExperimentHandler) Update(c *gin.Context) {
 	id := c.Param("id")
 	var req dto.UpdateExperimentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
+		dto.RespondError(c, err)
+		return
+	}
+	expected, err := dto.ParseExpectedUpdatedAt(req.ExpectedUpdatedAt)
+	if err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -155,6 +169,7 @@ func (h *ExperimentHandler) Update(c *gin.Context) {
 
 	exp := &experiment.Experiment{
 		ID:                    id,
+		UpdatedAt:             expected,
 		Name:                  req.Name,
 		Description:           req.Description,
 		LookupCacheEnabled:    req.LookupCacheEnabled,
@@ -169,20 +184,13 @@ func (h *ExperimentHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// Re-fetch the updated experiment to return full response.
-	updated, err := h.svc.GetByID(c.Request.Context(), id)
-	if err != nil {
-		dto.RespondError(c, err)
-		return
-	}
-
 	recordChange(c, h.changelogSvc, &changelog.ChangeEntry{
 		EntityType: changelog.EntityExperiment,
 		EntityKey:  id,
 		Action:     changelog.ActionUpdate,
 	})
 
-	c.JSON(http.StatusOK, dto.ToExperimentResponse(updated))
+	c.JSON(http.StatusOK, dto.ToExperimentResponse(exp))
 }
 
 // Start godoc
@@ -191,10 +199,13 @@ func (h *ExperimentHandler) Update(c *gin.Context) {
 // @Tags         experiments
 // @Produce      json
 // @Param        id   path      string  true  "Experiment ID"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.MessageResponse
 // @Failure      400  {object}  dto.ErrorResponse
 // @Failure      404  {object}  dto.ErrorResponse
+// @Failure      409  {object}  dto.ErrorResponse "Experiment changed or another experiment is running"
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments/{id}/start [post]
 func (h *ExperimentHandler) Start(c *gin.Context) {
 	id := c.Param("id")
@@ -222,10 +233,13 @@ func (h *ExperimentHandler) Start(c *gin.Context) {
 // @Tags         experiments
 // @Produce      json
 // @Param        id   path      string  true  "Experiment ID"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.MessageResponse
 // @Failure      400  {object}  dto.ErrorResponse
 // @Failure      404  {object}  dto.ErrorResponse
+// @Failure      409  {object}  dto.ErrorResponse "Experiment changed"
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments/{id}/pause [post]
 func (h *ExperimentHandler) Pause(c *gin.Context) {
 	id := c.Param("id")
@@ -253,10 +267,13 @@ func (h *ExperimentHandler) Pause(c *gin.Context) {
 // @Tags         experiments
 // @Produce      json
 // @Param        id   path      string  true  "Experiment ID"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.MessageResponse
 // @Failure      400  {object}  dto.ErrorResponse
 // @Failure      404  {object}  dto.ErrorResponse
+// @Failure      409  {object}  dto.ErrorResponse "Experiment changed"
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments/{id}/complete [post]
 func (h *ExperimentHandler) Complete(c *gin.Context) {
 	id := c.Param("id")
@@ -286,15 +303,18 @@ func (h *ExperimentHandler) Complete(c *gin.Context) {
 // @Produce      json
 // @Param        id    path      string                     true  "Experiment ID"
 // @Param        body  body      dto.DeclareWinnerRequest    true  "Winner declaration payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200   {object}  dto.DeclareWinnerResponse
 // @Failure      400   {object}  dto.ErrorResponse
 // @Failure      404   {object}  dto.ErrorResponse
+// @Failure      409   {object}  dto.ErrorResponse "Experiment or feature changed"
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments/{id}/declare-winner [post]
 func (h *ExperimentHandler) DeclareWinner(c *gin.Context) {
 	id := c.Param("id")
 	var req dto.DeclareWinnerRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -323,9 +343,11 @@ func (h *ExperimentHandler) DeclareWinner(c *gin.Context) {
 // @Tags         experiments
 // @Produce      json
 // @Param        id   path      string  true  "Experiment ID"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  experiment.Results
 // @Failure      404  {object}  dto.ErrorResponse
 // @Security     BearerAuth
+// @Security     ApiKeyAuth
 // @Router       /admin/experiments/{id}/results [get]
 func (h *ExperimentHandler) GetResults(c *gin.Context) {
 	id := c.Param("id")
@@ -340,20 +362,23 @@ func (h *ExperimentHandler) GetResults(c *gin.Context) {
 
 // RecordConversion godoc
 // @Summary      Record conversion
-// @Description  Records a conversion event for an experiment metric
+// @Description  Records a conversion event. Requires experiments.write as a workspace member or with an admin API key.
 // @Tags         experiments
 // @Accept       json
 // @Produce      json
 // @Param        body  body      dto.RecordConversionRequest  true  "Conversion event payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      201   {object}  dto.MessageResponse
 // @Failure      400   {object}  dto.ErrorResponse
+// @Failure      401   {object}  dto.ErrorResponse
+// @Failure      403   {object}  dto.ErrorResponse
 // @Failure      404   {object}  dto.ErrorResponse
 // @Security     BearerAuth
 // @Security     ApiKeyAuth
 // @Router       /eval/conversions [post]
 func (h *ExperimentHandler) RecordConversion(c *gin.Context) {
 	var req dto.RecordConversionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}

@@ -90,14 +90,14 @@ func (m *mockFeatureRepo) UpdateRule(ctx context.Context, featureKey string, rul
 	return nil
 }
 
-func (m *mockFeatureRepo) DeleteRule(ctx context.Context, featureKey string, ruleID string) error {
+func (m *mockFeatureRepo) DeleteRule(ctx context.Context, featureKey string, ruleID string, expectedUpdatedAt *time.Time) error {
 	if m.deleteRuleFn != nil {
 		return m.deleteRuleFn(ctx, featureKey, ruleID)
 	}
 	return nil
 }
 
-func (m *mockFeatureRepo) ReorderRules(ctx context.Context, featureKey string, ruleIDs []string) error {
+func (m *mockFeatureRepo) ReorderRules(ctx context.Context, featureKey string, ruleIDs []string, expectedUpdatedAt *time.Time) error {
 	if m.reorderRulesFn != nil {
 		return m.reorderRulesFn(ctx, featureKey, ruleIDs)
 	}
@@ -248,6 +248,7 @@ func TestApplyChange_Environment(t *testing.T) {
 				Key:          key,
 				Environments: []string{"production"},
 				ValueType:    feature.ValueTypeBoolean,
+				DefaultValue: false,
 				AccessPolicy: feature.AccessPolicyPublic,
 			}, nil
 		},
@@ -393,7 +394,9 @@ func TestExecute_Success(t *testing.T) {
 		Payload:      map[string]any{"enabled": true},
 	}
 
-	w.execute(sc)
+	if err := w.execute(context.Background(), sc); err != nil {
+		t.Fatal(err)
+	}
 
 	if completedID != "sched-ok" {
 		t.Errorf("expected SetCompleted called with 'sched-ok', got %q", completedID)
@@ -425,7 +428,9 @@ func TestExecute_Failure(t *testing.T) {
 		Payload:      map[string]any{"enabled": "not-a-bool"},
 	}
 
-	w.execute(sc)
+	if err := w.execute(context.Background(), sc); err != nil {
+		t.Fatal(err)
+	}
 
 	if failedID != "sched-fail" {
 		t.Errorf("expected SetFailed called with 'sched-fail', got %q", failedID)
@@ -492,7 +497,7 @@ func TestPoll_ProcessesMultiple(t *testing.T) {
 		featureSvc: newFeatureSvc(featRepo),
 	}
 
-	w.poll()
+	w.Poll(context.Background())
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -501,6 +506,24 @@ func TestPoll_ProcessesMultiple(t *testing.T) {
 	}
 	if executedIDs[0] != "sc-1" || executedIDs[1] != "sc-2" {
 		t.Errorf("expected executed IDs [sc-1, sc-2], got %v", executedIDs)
+	}
+}
+
+func TestWorkerStopsPollingOnClaimError(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	w := NewWorker(&mockScheduleRepo{
+		claimNextPendingFn: func(context.Context) (*ScheduledChange, error) {
+			calls++
+			if calls > 1 {
+				t.Fatal("unexpected retry without a claimed schedule")
+			}
+			return nil, errors.New("storage unavailable")
+		},
+	}, nil, nil, nil)
+	w.Poll(t.Context())
+	if calls != 1 {
+		t.Fatalf("claim attempts = %d, want 1", calls)
 	}
 }
 
@@ -520,7 +543,7 @@ func TestPoll_NoPending(t *testing.T) {
 		featureSvc: newFeatureSvc(&mockFeatureRepo{}),
 	}
 
-	w.poll()
+	w.Poll(context.Background())
 
 	if !claimCalled {
 		t.Error("expected ClaimNextPending to be called")
@@ -584,7 +607,9 @@ func TestRecordChangelog_Toggle(t *testing.T) {
 		ChangeType: ChangeToggle,
 	}
 
-	w.recordChangelog(context.Background(), sc)
+	if err := w.recordChangelog(context.Background(), sc); err != nil {
+		t.Fatal(err)
+	}
 
 	if recorded == nil {
 		t.Fatal("expected changelog entry to be recorded")
@@ -618,7 +643,9 @@ func TestRecordChangelog_Update(t *testing.T) {
 		ChangeType: ChangeUpdate,
 	}
 
-	w.recordChangelog(context.Background(), sc)
+	if err := w.recordChangelog(context.Background(), sc); err != nil {
+		t.Fatal(err)
+	}
 
 	if recorded == nil {
 		t.Fatal("expected changelog entry to be recorded")
@@ -639,7 +666,9 @@ func TestRecordChangelog_NilService(t *testing.T) {
 	}
 
 	// Should not panic
-	w.recordChangelog(context.Background(), sc)
+	if err := w.recordChangelog(context.Background(), sc); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // --- lifecycle tests ---
@@ -653,7 +682,7 @@ func TestStartStop(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(schedRepo, newFeatureSvc(&mockFeatureRepo{}), nil)
+	w := NewWorker(schedRepo, newFeatureSvc(&mockFeatureRepo{}), nil, nil)
 	w.Start()
 
 	done := make(chan struct{})

@@ -2,12 +2,14 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/rendis/feature-evaluator/internal/domain/changelog"
 	"github.com/rendis/feature-evaluator/internal/domain/feature"
 	"github.com/rendis/feature-evaluator/internal/domain/workspace"
+	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
 const workerInterval = 30 * time.Second
@@ -17,17 +19,18 @@ type Worker struct {
 	repo         Repository
 	featureSvc   *feature.Service
 	changelogSvc *changelog.Service
-	stopCh       chan struct{}
+	invalidate   func(context.Context, string, string)
+	cancel       context.CancelFunc
 	doneCh       chan struct{}
 }
 
 // NewWorker creates a new schedule worker.
-func NewWorker(repo Repository, featureSvc *feature.Service, changelogSvc *changelog.Service) *Worker {
+func NewWorker(repo Repository, featureSvc *feature.Service, changelogSvc *changelog.Service, invalidate func(context.Context, string, string)) *Worker {
 	return &Worker{
 		repo:         repo,
 		featureSvc:   featureSvc,
 		changelogSvc: changelogSvc,
-		stopCh:       make(chan struct{}),
+		invalidate:   invalidate,
 		doneCh:       make(chan struct{}),
 	}
 }
@@ -35,154 +38,122 @@ func NewWorker(repo Repository, featureSvc *feature.Service, changelogSvc *chang
 // Start begins the background polling loop.
 func (w *Worker) Start() {
 	slog.Info("schedule worker started", "interval", workerInterval)
-	go w.run()
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancel = cancel
+	go w.run(ctx)
 }
 
 // Stop signals the worker to shut down and waits for it to finish.
 func (w *Worker) Stop() {
 	slog.Info("stopping schedule worker")
-	close(w.stopCh)
+	w.cancel()
 	<-w.doneCh
 	slog.Info("schedule worker stopped")
 }
 
-func (w *Worker) run() {
+func (w *Worker) run(ctx context.Context) {
 	defer close(w.doneCh)
 
 	ticker := time.NewTicker(workerInterval)
 	defer ticker.Stop()
 
 	// Run once immediately on start
-	w.poll()
+	w.Poll(ctx)
 
 	for {
 		select {
-		case <-w.stopCh:
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			w.poll()
+			w.Poll(ctx)
 		}
 	}
 }
 
-func (w *Worker) poll() {
-	for {
-		sc, err := w.repo.ClaimNextPending(context.Background())
-		if err != nil {
-			slog.Error("claiming next pending schedule", "error", err)
+// Poll processes due changes once, without waiting for the next tick.
+func (w *Worker) Poll(ctx context.Context) {
+	var skipped []string
+	for ctx.Err() == nil {
+		sc, err := w.processNext(ctx, skipped)
+		if sc == nil {
+			if err != nil && ctx.Err() == nil {
+				slog.Error("claiming pending schedule", "error", err)
+			}
 			return
 		}
-		if sc == nil {
-			return // no more pending changes
+		if err != nil && ctx.Err() == nil {
+			slog.Error("processing pending schedule", "error", err,
+				"id", sc.ID, "workspace", sc.WorkspaceKey, "feature", sc.FeatureKey)
+			skipped = append(skipped, sc.ID)
 		}
-
-		slog.Info("executing scheduled change",
-			"id", sc.ID,
-			"featureKey", sc.FeatureKey,
-			"changeType", sc.ChangeType,
-		)
-
-		w.execute(sc)
 	}
 }
 
-func (w *Worker) execute(sc *ScheduledChange) {
-	// Build a context with the workspace key so all repo operations are scoped.
-	ctx := workspace.WithKey(context.Background(), sc.WorkspaceKey)
-
-	err := w.applyChange(ctx, sc)
-	if err != nil {
-		slog.Error("scheduled change failed",
-			"id", sc.ID,
-			"featureKey", sc.FeatureKey,
-			"error", err,
-		)
-		if setErr := w.repo.SetFailed(context.Background(), sc.ID, err.Error()); setErr != nil {
-			slog.Error("setting schedule failed status", "id", sc.ID, "error", setErr)
-		}
-		return
-	}
-
-	if setErr := w.repo.SetCompleted(context.Background(), sc.ID); setErr != nil {
-		slog.Error("setting schedule completed status", "id", sc.ID, "error", setErr)
-		return
-	}
-
-	// Record changelog entry
-	w.recordChangelog(ctx, sc)
-
-	slog.Info("scheduled change completed",
-		"id", sc.ID,
-		"featureKey", sc.FeatureKey,
-		"changeType", sc.ChangeType,
-	)
+// ProcessNext commits one due change, reporting false when nothing was processed.
+func (w *Worker) ProcessNext(ctx context.Context) (bool, error) {
+	sc, err := w.processNext(ctx, nil)
+	return sc != nil && err == nil, err
 }
 
-//nolint:cyclop,gocognit // Scheduled changes intentionally dispatch different mutation types from one worker entry point.
+func (w *Worker) processNext(ctx context.Context, skipped []string) (*ScheduledChange, error) {
+	var sc *ScheduledChange
+	err := w.repo.WithinTx(ctx, func(txCtx context.Context) error {
+		var err error
+		sc, err = w.repo.ClaimNextPending(txCtx, skipped...)
+		if err != nil || sc == nil {
+			return err
+		}
+		return w.execute(txCtx, sc)
+	})
+	if err == nil && sc != nil && sc.Status == StatusCompleted && w.invalidate != nil {
+		w.invalidate(context.WithoutCancel(ctx), sc.WorkspaceKey, sc.FeatureKey)
+	}
+	return sc, err
+}
+
+func (w *Worker) execute(ctx context.Context, sc *ScheduledChange) error {
+	ctx = workspace.WithKey(ctx, sc.WorkspaceKey)
+	if err := w.applyChange(ctx, sc); err != nil {
+		// Only deterministic validation errors are terminal. Storage errors
+		// must roll back the claim and any partially applied feature changes.
+		var payloadErr *payloadError
+		var apiErr *apierror.APIError
+		if !errors.As(err, &payloadErr) && (!errors.As(err, &apiErr) || apiErr.HTTPStatus >= 500) {
+			return err
+		}
+		slog.Error("invalid scheduled change", "id", sc.ID, "error", err)
+		return w.repo.SetFailed(ctx, sc.ID, err.Error())
+	}
+	if err := w.recordChangelog(ctx, sc); err != nil {
+		return err
+	}
+	sc.Status = StatusCompleted
+	return w.repo.SetCompleted(ctx, sc.ID)
+}
+
 func (w *Worker) applyChange(ctx context.Context, sc *ScheduledChange) error {
-	switch sc.ChangeType {
-	case ChangeToggle:
-		enabled, ok := sc.Payload["enabled"].(bool)
-		if !ok {
-			return errPayload("enabled must be a boolean")
-		}
-		return w.featureSvc.Toggle(ctx, sc.FeatureKey, enabled, "system:scheduler")
-
-	case ChangeDefaultVal:
-		f, err := w.featureSvc.GetByKey(ctx, sc.FeatureKey)
-		if err != nil {
+	if sc.ChangeType == ChangeToggle {
+		var f feature.Feature
+		if err := sc.applyPayload(&f); err != nil {
 			return err
 		}
-		f.DefaultValue = sc.Payload["defaultValue"]
-		f.UpdatedBy = "system:scheduler"
-		return w.featureSvc.Update(ctx, f)
-
-	case ChangeEnvironment:
-		f, err := w.featureSvc.GetByKey(ctx, sc.FeatureKey)
-		if err != nil {
-			return err
-		}
-		if envs, ok := sc.Payload["environments"]; ok {
-			if envSlice, ok := toStringSlice(envs); ok {
-				f.Environments = envSlice
-			}
-		}
-		f.UpdatedBy = "system:scheduler"
-		return w.featureSvc.Update(ctx, f)
-
-	case ChangeUpdate:
-		f, err := w.featureSvc.GetByKey(ctx, sc.FeatureKey)
-		if err != nil {
-			return err
-		}
-		if name, ok := sc.Payload["name"].(string); ok && name != "" {
-			f.Name = name
-		}
-		if desc, ok := sc.Payload["description"].(string); ok {
-			f.Description = desc
-		}
-		if enabled, ok := sc.Payload["enabled"].(bool); ok {
-			f.Enabled = enabled
-		}
-		if dv, ok := sc.Payload["defaultValue"]; ok {
-			f.DefaultValue = dv
-		}
-		if envs, ok := sc.Payload["environments"]; ok {
-			if envSlice, ok := toStringSlice(envs); ok {
-				f.Environments = envSlice
-			}
-		}
-		f.UpdatedBy = "system:scheduler"
-		return w.featureSvc.Update(ctx, f)
-
-	default:
-		return errPayload("unsupported changeType: " + string(sc.ChangeType))
+		return w.featureSvc.Toggle(ctx, sc.FeatureKey, f.Enabled, "system:scheduler")
 	}
+
+	f, err := w.featureSvc.GetByKey(ctx, sc.FeatureKey)
+	if err != nil {
+		return err
+	}
+	if err := sc.applyPayload(f); err != nil {
+		return err
+	}
+	f.UpdatedBy = "system:scheduler"
+	return w.featureSvc.Update(ctx, f)
 }
 
-func (w *Worker) recordChangelog(ctx context.Context, sc *ScheduledChange) {
+func (w *Worker) recordChangelog(ctx context.Context, sc *ScheduledChange) error {
 	if w.changelogSvc == nil {
-		return
+		return nil
 	}
 
 	action := changelog.ActionUpdate
@@ -202,35 +173,5 @@ func (w *Worker) recordChangelog(ctx context.Context, sc *ScheduledChange) {
 		},
 	}
 
-	if err := w.changelogSvc.Record(ctx, entry); err != nil {
-		slog.Error("recording scheduled change changelog", "error", err,
-			"featureKey", sc.FeatureKey,
-			"scheduleId", sc.ID,
-		)
-	}
-}
-
-type payloadError struct {
-	msg string
-}
-
-func (e *payloadError) Error() string { return e.msg }
-
-func errPayload(msg string) error { return &payloadError{msg: msg} }
-
-func toStringSlice(v any) ([]string, bool) {
-	switch val := v.(type) {
-	case []string:
-		return val, true
-	case []any:
-		s := make([]string, 0, len(val))
-		for _, item := range val {
-			if str, ok := item.(string); ok {
-				s = append(s, str)
-			}
-		}
-		return s, true
-	default:
-		return nil, false
-	}
+	return w.changelogSvc.Record(ctx, entry)
 }

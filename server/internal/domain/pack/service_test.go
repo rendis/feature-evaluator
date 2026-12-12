@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
-	"github.com/rendis/feature-evaluator/internal/domain/feature"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
@@ -35,7 +35,7 @@ func (m *mockPackRepo) GetByKey(_ context.Context, key string) (*Pack, error) {
 	return nil, errors.New("not found")
 }
 
-func (m *mockPackRepo) Update(_ context.Context, _ *Pack) error {
+func (m *mockPackRepo) Update(_ context.Context, _ *Pack, _ *time.Time) error {
 	return nil
 }
 
@@ -51,65 +51,42 @@ func (m *mockPackRepo) Toggle(_ context.Context, _ string, _ bool, _ string) err
 	return nil
 }
 
-func (m *mockPackRepo) FindByFeatureKey(_ context.Context, _ string) ([]Pack, error) {
+func (m *mockPackRepo) ReferencesByFeature(_ context.Context, _ []string) (map[string]References, error) {
 	return nil, nil
 }
 
-func (m *mockPackRepo) ListEnabled(_ context.Context) ([]Pack, error) {
-	return nil, nil
+func (m *mockPackRepo) WithInheritanceLock(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
 }
 
 func (m *mockPackRepo) ListAllInheritance(_ context.Context) (map[string][]string, error) {
+	for key, p := range m.packs {
+		m.allInheritance[key] = p.InheritsFrom
+	}
 	return m.allInheritance, nil
 }
 
 type mockActivationRepo struct{}
 
 func (m *mockActivationRepo) Create(_ context.Context, _ *Activation) error { return nil }
-func (m *mockActivationRepo) Delete(_ context.Context, _ string, _ TargetType, _ string) error {
-	return nil
+func (m *mockActivationRepo) Delete(_ context.Context, _ string, _ TargetType, _ string, _ *string) (string, error) {
+	return "", nil
 }
-func (m *mockActivationRepo) ListByPack(_ context.Context, _ string) ([]Activation, error) {
+func (m *mockActivationRepo) ListByPack(_ context.Context, _, _ string, _, _ int) (*ActivationListResult, error) {
 	return nil, nil
 }
 func (m *mockActivationRepo) FindByTarget(_ context.Context, _ TargetType, _ string) ([]Activation, error) {
 	return nil, nil
 }
-func (m *mockActivationRepo) FindActiveFeatureKeys(_ context.Context, _, _, _ string) ([]string, error) {
+func (m *mockActivationRepo) Resolve(_ context.Context, _ []string, _ Target) (Matches, error) {
 	return nil, nil
 }
-
-type mockFeatureRepo struct{}
-
-func (m *mockFeatureRepo) Create(_ context.Context, _ *feature.Feature) error { return nil }
-func (m *mockFeatureRepo) GetByKey(_ context.Context, _ string) (*feature.Feature, error) {
-	return &feature.Feature{Key: "existing_feature"}, nil
-}
-func (m *mockFeatureRepo) Update(_ context.Context, _ *feature.Feature) error { return nil }
-func (m *mockFeatureRepo) Delete(_ context.Context, _ string) error           { return nil }
-func (m *mockFeatureRepo) List(_ context.Context, _ feature.ListParams) (*feature.ListResult, error) {
-	return nil, nil
-}
-func (m *mockFeatureRepo) ListEnabled(_ context.Context) ([]feature.Feature, error)      { return nil, nil }
-func (m *mockFeatureRepo) Toggle(_ context.Context, _ string, _ bool, _ string) error    { return nil }
-func (m *mockFeatureRepo) AddRule(_ context.Context, _ string, _ *feature.Rule) error    { return nil }
-func (m *mockFeatureRepo) UpdateRule(_ context.Context, _ string, _ *feature.Rule) error { return nil }
-func (m *mockFeatureRepo) DeleteRule(_ context.Context, _, _ string) error               { return nil }
-func (m *mockFeatureRepo) ReorderRules(_ context.Context, _ string, _ []string) error    { return nil }
-
-type noopCache struct{}
-
-func (noopCache) GetActiveFeatureKeys(_ context.Context, _, _, _ string) ([]string, bool) {
-	return nil, false
-}
-func (noopCache) SetActiveFeatureKeys(_ context.Context, _, _, _ string, _ []string) {}
-func (noopCache) InvalidateAll(_ context.Context)                                    {}
 
 func TestCreate_NormalizesKey(t *testing.T) {
 	t.Parallel()
 
 	repo := newMockPackRepo()
-	svc := NewService(repo, &mockActivationRepo{}, &mockFeatureRepo{}, noopCache{})
+	svc := NewService(repo, &mockActivationRepo{})
 
 	p := &Pack{Key: "My-Pack.2026", Name: "My Pack"}
 	if err := svc.Create(context.Background(), p); err != nil {
@@ -127,7 +104,7 @@ func TestCreate_InvalidKey(t *testing.T) {
 	t.Parallel()
 
 	repo := newMockPackRepo()
-	svc := NewService(repo, &mockActivationRepo{}, &mockFeatureRepo{}, noopCache{})
+	svc := NewService(repo, &mockActivationRepo{})
 
 	err := svc.Create(context.Background(), &Pack{Key: "!", Name: "My Pack"})
 	if err == nil {
@@ -151,7 +128,7 @@ func TestCreate_WithInheritance_CycleDetected(t *testing.T) {
 	repo.allInheritance = map[string][]string{
 		"parent_pack": {"child_pack"},
 	}
-	svc := NewService(repo, &mockActivationRepo{}, &mockFeatureRepo{}, noopCache{})
+	svc := NewService(repo, &mockActivationRepo{})
 
 	err := svc.Create(context.Background(), &Pack{Key: "child_pack", Name: "Child", InheritsFrom: []string{"parent_pack"}})
 	if err == nil {
@@ -171,7 +148,7 @@ func TestCreate_WithInheritance_ParentNotFound(t *testing.T) {
 	t.Parallel()
 
 	repo := newMockPackRepo()
-	svc := NewService(repo, &mockActivationRepo{}, &mockFeatureRepo{}, noopCache{})
+	svc := NewService(repo, &mockActivationRepo{})
 
 	err := svc.Create(context.Background(), &Pack{Key: "child_pack", Name: "Child", InheritsFrom: []string{"nonexistent"}})
 	if err == nil {
@@ -185,7 +162,7 @@ func TestCreate_WithInheritance_NoCycle(t *testing.T) {
 	repo := newMockPackRepo()
 	repo.packs["parent_pack"] = &Pack{Key: "parent_pack", Name: "Parent", Enabled: true}
 	repo.allInheritance = map[string][]string{}
-	svc := NewService(repo, &mockActivationRepo{}, &mockFeatureRepo{}, noopCache{})
+	svc := NewService(repo, &mockActivationRepo{})
 
 	err := svc.Create(context.Background(), &Pack{Key: "child_pack", Name: "Child", InheritsFrom: []string{"parent_pack"}})
 	if err != nil {
@@ -210,13 +187,13 @@ func TestDeduplicate(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := deduplicate(tc.in)
+			got := UniqueTierKeys(tc.in)
 			if len(got) != len(tc.want) {
-				t.Fatalf("deduplicate(%v) = %v, want %v", tc.in, got, tc.want)
+				t.Fatalf("UniqueTierKeys(%v) = %v, want %v", tc.in, got, tc.want)
 			}
 			for i := range got {
 				if got[i] != tc.want[i] {
-					t.Fatalf("deduplicate(%v)[%d] = %q, want %q", tc.in, i, got[i], tc.want[i])
+					t.Fatalf("UniqueTierKeys(%v)[%d] = %q, want %q", tc.in, i, got[i], tc.want[i])
 				}
 			}
 		})

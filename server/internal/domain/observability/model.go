@@ -27,6 +27,7 @@ const (
 
 // EvaluationMeta contains request metadata captured at the beginning of an evaluation.
 type EvaluationMeta struct {
+	TenantID     string // Metrics dimension only, excluded from the persisted trace.
 	WorkspaceKey string
 	FeatureKey   string
 	RequestID    string

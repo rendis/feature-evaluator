@@ -87,7 +87,8 @@ func normalizeInputContract(contract InputContract) (InputContract, error) {
 	return normalized, nil
 }
 
-func validateRuleSourceBindings(bindings SourceBindings) error {
+// Validate checks segments before binding their records into an expression.
+func (bindings SourceBindings) Validate() error {
 	seen := make(map[string]struct{}, len(bindings.Segments))
 	for _, binding := range bindings.Segments {
 		segmentKey := resourcekey.Normalize(binding.SegmentKey)

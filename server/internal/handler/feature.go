@@ -5,15 +5,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gin-gonic/gin/binding"
 	"github.com/rendis/feature-evaluator/internal/domain/changelog"
 	"github.com/rendis/feature-evaluator/internal/domain/feature"
 	"github.com/rendis/feature-evaluator/internal/domain/pack"
 	"github.com/rendis/feature-evaluator/internal/domain/tag"
-	"github.com/rendis/feature-evaluator/internal/domain/tier"
 	"github.com/rendis/feature-evaluator/internal/dto"
 	"github.com/rendis/feature-evaluator/internal/server/middleware"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
@@ -61,114 +60,25 @@ func (h *FeatureHandler) buildTagMap(c *gin.Context, features []feature.Feature)
 	return m
 }
 
-// buildTagMapForFeature builds a tag map for a single feature.
-func (h *FeatureHandler) buildTagMapForFeature(c *gin.Context, f *feature.Feature) map[string]tag.Tag {
-	return h.buildTagMap(c, []feature.Feature{*f})
-}
-
-// buildPackRefs returns pack refs for a single feature.
-func (h *FeatureHandler) buildPackRefs(c *gin.Context, featureKey string) []dto.PackRef {
-	if h.packSvc == nil {
+func (h *FeatureHandler) packReferences(c *gin.Context, flags []feature.Feature) map[string]pack.References {
+	if h.packSvc == nil || len(flags) == 0 {
 		return nil
 	}
-	packs, err := h.packSvc.FindByFeatureKey(c.Request.Context(), featureKey)
+	ids := make([]string, len(flags))
+	for i := range flags {
+		ids[i] = flags[i].ID
+	}
+	refs, err := h.packSvc.ReferencesByFeature(c.Request.Context(), ids)
 	if err != nil {
-		//nolint:gosec // Structured logging records the feature key for operator debugging only.
-		slog.Warn("fetching packs for feature", "featureKey", featureKey, "error", err, "requestId", middleware.GetRequestID(c))
+		slog.WarnContext(c.Request.Context(), "fetching pack references", "error", err)
 		return nil
 	}
-	return dto.PacksToRefs(packs)
+	return refs
 }
 
-// buildPackMap returns a map of featureKey -> []PackRef for all packs.
-func (h *FeatureHandler) buildPackMap(c *gin.Context) map[string][]dto.PackRef {
-	if h.packSvc == nil {
-		return nil
-	}
-	allPacks, err := h.packSvc.List(c.Request.Context())
-	if err != nil {
-		slog.Warn("fetching packs for feature list", "error", err, "requestId", middleware.GetRequestID(c))
-		return nil
-	}
-	m := make(map[string][]dto.PackRef)
-	for i := range allPacks {
-		ref := dto.PackRef{Key: allPacks[i].Key, Name: allPacks[i].Name}
-		for _, fk := range allPacks[i].FeatureKeys {
-			m[fk] = append(m[fk], ref)
-		}
-	}
-	return m
-}
-
-// buildTierRefs resolves tier refs for a single feature via its packs.
-func (h *FeatureHandler) buildTierRefs(c *gin.Context, featureKey string) []dto.TierRef {
-	if h.packSvc == nil {
-		return nil
-	}
-	tierKeys := h.packSvc.ResolveTierKeysForFeature(c.Request.Context(), featureKey)
-	if len(tierKeys) == 0 {
-		return []dto.TierRef{}
-	}
-	tiers := tier.FindByKeys(tierKeys)
-	return dto.TiersToRefs(tiers)
-}
-
-// collectFeatureTierKeys scans packs and returns a mapping from featureKey to
-// its set of tierKeys, plus the deduplicated set of all tierKeys found.
-func collectFeatureTierKeys(packs []pack.Pack) (featureTierKeys map[string]map[string]struct{}, allTierKeys map[string]struct{}) {
-	featureTierKeys = make(map[string]map[string]struct{})
-	allTierKeys = make(map[string]struct{})
-	for i := range packs {
-		if packs[i].TierKey == nil || *packs[i].TierKey == "" {
-			continue
-		}
-		tk := *packs[i].TierKey
-		allTierKeys[tk] = struct{}{}
-		for _, fk := range packs[i].FeatureKeys {
-			if featureTierKeys[fk] == nil {
-				featureTierKeys[fk] = make(map[string]struct{})
-			}
-			featureTierKeys[fk][tk] = struct{}{}
-		}
-	}
-	return featureTierKeys, allTierKeys
-}
-
-// buildTierMap returns a map of featureKey -> []TierRef for all features.
-func (h *FeatureHandler) buildTierMap(c *gin.Context, _ []feature.Feature) map[string][]dto.TierRef {
-	if h.packSvc == nil {
-		return nil
-	}
-	allPacks, err := h.packSvc.List(c.Request.Context())
-	if err != nil {
-		//nolint:gosec // Structured logging, no user-controlled data in tier map enrichment path.
-		slog.Warn("fetching packs for tier map", "error", err, "requestId", middleware.GetRequestID(c))
-		return nil
-	}
-	featureTierKeys, allTierKeys := collectFeatureTierKeys(allPacks)
-	if len(allTierKeys) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(allTierKeys))
-	for k := range allTierKeys {
-		keys = append(keys, k)
-	}
-	tiers := tier.FindByKeys(keys)
-	tierByKeyMap := make(map[string]dto.TierRef, len(tiers))
-	for i := range tiers {
-		tierByKeyMap[tiers[i].Key] = dto.ToTierRef(&tiers[i])
-	}
-	result := make(map[string][]dto.TierRef)
-	for fk, tkSet := range featureTierKeys {
-		refs := make([]dto.TierRef, 0, len(tkSet))
-		for tk := range tkSet {
-			if ref, ok := tierByKeyMap[tk]; ok {
-				refs = append(refs, ref)
-			}
-		}
-		result[fk] = refs
-	}
-	return result
+func (h *FeatureHandler) detailResponse(c *gin.Context, flag *feature.Feature) dto.FeatureDetailResponse {
+	flags := []feature.Feature{*flag}
+	return dto.ToFeatureDetailResponse(flag, h.buildTagMap(c, flags), h.packReferences(c, flags)[flag.ID])
 }
 
 func applyOptionalFeatureFields(
@@ -207,6 +117,9 @@ func applyOptionalFeatureFields(
 		existing.AccessPolicy = feature.AccessPolicy(req.AccessPolicy)
 	})
 	applyOptionalValueField(payload, "authProfileKey", func() {
+		if strings.TrimSpace(req.AuthProfileKey) != existing.AuthProfileKey {
+			existing.AuthProfileID = ""
+		}
 		existing.AuthProfileKey = req.AuthProfileKey
 	})
 	applyOptionalValueField(payload, "inputContract", func() {
@@ -265,7 +178,7 @@ func toDomainInputContract(req dto.InputContractRequest) feature.InputContract {
 // @Description Returns a paginated list of features with optional filters
 // @Tags features
 // @Produce json
-// @Param search query string false "Filter by name or key"
+// @Param search query string false "Literal substring of the key or name"
 // @Param sort query string false "Sort field"
 // @Param order query string false "Sort order" default(desc) Enums(asc, desc)
 // @Param view query string false "Response view mode" Enums(summary)
@@ -274,10 +187,12 @@ func toDomainInputContract(req dto.InputContractRequest) feature.InputContract {
 // @Param enabled query boolean false "Filter by enabled status"
 // @Param valueType query string false "Filter by value type"
 // @Param tags query []string false "Filter by tag keys" collectionFormat(multi)
-// @Param environment query string false "Filter by environment"
+// @Param environment query string false "Include features for this environment and features available in all environments"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ListResponse[dto.FeatureSummaryResponse]
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features [get]
 func (h *FeatureHandler) List(c *gin.Context) {
 	params := feature.ListParams{
@@ -318,11 +233,10 @@ func (h *FeatureHandler) List(c *gin.Context) {
 	}
 
 	tagMap := h.buildTagMap(c, result.Data)
-	tierMap := h.buildTierMap(c, result.Data)
 	if params.View == feature.ListViewSummary {
 		data := make([]dto.FeatureSummaryResponse, 0, len(result.Data))
 		for i := range result.Data {
-			data = append(data, dto.ToFeatureSummaryResponse(&result.Data[i], tagMap, tierMap[result.Data[i].Key]))
+			data = append(data, dto.ToFeatureSummaryResponse(&result.Data[i], tagMap))
 		}
 
 		c.JSON(http.StatusOK, dto.ListResponse[dto.FeatureSummaryResponse]{
@@ -337,11 +251,10 @@ func (h *FeatureHandler) List(c *gin.Context) {
 		return
 	}
 
-	packMap := h.buildPackMap(c)
-
+	refs := h.packReferences(c, result.Data)
 	data := make([]dto.FeatureResponse, 0, len(result.Data))
 	for i := range result.Data {
-		data = append(data, dto.ToFeatureResponse(&result.Data[i], tagMap, tierMap[result.Data[i].Key], packMap[result.Data[i].Key]))
+		data = append(data, dto.ToFeatureResponse(&result.Data[i], tagMap, refs[result.Data[i].ID]))
 	}
 
 	c.JSON(http.StatusOK, dto.ListResponse[dto.FeatureResponse]{
@@ -361,9 +274,11 @@ func (h *FeatureHandler) List(c *gin.Context) {
 // @Tags features
 // @Produce json
 // @Param key path string true "Feature key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.FeatureDetailResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key} [get]
 func (h *FeatureHandler) Get(c *gin.Context) {
 	key := c.Param("key")
@@ -373,10 +288,7 @@ func (h *FeatureHandler) Get(c *gin.Context) {
 		return
 	}
 
-	tagMap := h.buildTagMapForFeature(c, f)
-	tierRefs := h.buildTierRefs(c, f.Key)
-	packRefs := h.buildPackRefs(c, f.Key)
-	c.JSON(http.StatusOK, dto.ToFeatureDetailResponse(f, tagMap, tierRefs, packRefs))
+	c.JSON(http.StatusOK, h.detailResponse(c, f))
 }
 
 // Create godoc
@@ -386,14 +298,16 @@ func (h *FeatureHandler) Get(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param request body dto.CreateFeatureRequest true "Feature creation payload"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 201 {object} dto.FeatureDetailResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 409 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features [post]
 func (h *FeatureHandler) Create(c *gin.Context) {
 	var req dto.CreateFeatureRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -417,10 +331,6 @@ func (h *FeatureHandler) Create(c *gin.Context) {
 	trialUntil, err := dto.ParseTimePtr(req.TrialUntil)
 	if err != nil {
 		dto.RespondError(c, apierror.NewBadRequest(err.Error(), "error.invalidTrialUntil"))
-		return
-	}
-	if trialUntil != nil && req.TrialValue == nil {
-		dto.RespondError(c, apierror.NewBadRequest("trialValue is required when trialUntil is set", "error.trialValueRequired"))
 		return
 	}
 
@@ -459,35 +369,35 @@ func (h *FeatureHandler) Create(c *gin.Context) {
 		Action:     changelog.ActionCreate,
 	})
 
-	tagMap := h.buildTagMapForFeature(c, f)
-	tierRefs := h.buildTierRefs(c, f.Key)
-	packRefs := h.buildPackRefs(c, f.Key)
-	c.JSON(http.StatusCreated, dto.ToFeatureDetailResponse(f, tagMap, tierRefs, packRefs))
+	c.JSON(http.StatusCreated, h.detailResponse(c, f))
 }
 
 // Update godoc
 // @Summary Update a feature
-// @Description Updates an existing feature flag (partial update supported)
+// @Description Updates an existing feature flag. Pass its last updatedAt as expectedUpdatedAt to reject stale edits.
 // @Tags features
 // @Accept json
 // @Produce json
 // @Param key path string true "Feature key"
 // @Param request body dto.UpdateFeatureRequest true "Feature update payload"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.FeatureDetailResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
+// @Failure 409 {object} dto.ErrorResponse "Feature changed since expectedUpdatedAt"
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key} [put]
 func (h *FeatureHandler) Update(c *gin.Context) {
 	key := c.Param("key")
 	var req dto.UpdateFeatureRequest
-	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
+	var payload map[string]json.RawMessage
+	if err := bindJSON(c, &req, &payload); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
-
-	var payload map[string]json.RawMessage
-	if err := c.ShouldBindBodyWith(&payload, binding.JSON); err != nil {
+	expected, err := dto.ParseExpectedUpdatedAt(req.ExpectedUpdatedAt)
+	if err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -495,6 +405,10 @@ func (h *FeatureHandler) Update(c *gin.Context) {
 	existing, err := h.svc.GetByKey(c.Request.Context(), key)
 	if err != nil {
 		dto.RespondError(c, err)
+		return
+	}
+	if !expected.IsZero() && !existing.UpdatedAt.Equal(expected) {
+		dto.RespondError(c, apierror.NewConflict("feature changed since it was loaded", "error.featureConflict"))
 		return
 	}
 
@@ -519,10 +433,6 @@ func (h *FeatureHandler) Update(c *gin.Context) {
 		dto.RespondError(c, apierror.NewBadRequest(err.Error(), "error.invalidTrialUntil"))
 		return
 	}
-	if trialUntil != nil && req.TrialValue == nil {
-		dto.RespondError(c, apierror.NewBadRequest("trialValue is required when trialUntil is set", "error.trialValueRequired"))
-		return
-	}
 
 	// Snapshot for diff before mutation.
 	oldSnapshot := *existing
@@ -545,10 +455,7 @@ func (h *FeatureHandler) Update(c *gin.Context) {
 		FieldChanges: changelog.ComputeDiff(oldSnapshot, *existing),
 	})
 
-	tagMap := h.buildTagMapForFeature(c, existing)
-	tierRefs := h.buildTierRefs(c, existing.Key)
-	packRefs := h.buildPackRefs(c, existing.Key)
-	c.JSON(http.StatusOK, dto.ToFeatureDetailResponse(existing, tagMap, tierRefs, packRefs))
+	c.JSON(http.StatusOK, h.detailResponse(c, existing))
 }
 
 // Delete godoc
@@ -557,9 +464,11 @@ func (h *FeatureHandler) Update(c *gin.Context) {
 // @Tags features
 // @Produce json
 // @Param key path string true "Feature key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MessageResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key} [delete]
 func (h *FeatureHandler) Delete(c *gin.Context) {
 	key := c.Param("key")
@@ -582,8 +491,10 @@ func (h *FeatureHandler) Delete(c *gin.Context) {
 // @Description Returns the static list of valid environments
 // @Tags features
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {array} string
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/environments [get]
 func (h *FeatureHandler) ListEnvironments(c *gin.Context) {
 	c.JSON(http.StatusOK, feature.AllEnvironments())
@@ -597,15 +508,17 @@ func (h *FeatureHandler) ListEnvironments(c *gin.Context) {
 // @Produce json
 // @Param key path string true "Feature key"
 // @Param request body dto.ToggleFeatureRequest true "Toggle payload with enabled flag"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ToggleMessageResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/toggle [patch]
 func (h *FeatureHandler) Toggle(c *gin.Context) {
 	key := c.Param("key")
 	var req dto.ToggleFeatureRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}

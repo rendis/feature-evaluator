@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
+	"time"
 
 	"github.com/rendis/feature-evaluator/internal/config"
 	"github.com/rendis/feature-evaluator/internal/server"
@@ -29,27 +32,48 @@ import (
 // @name X-Api-Key
 // @description API key for evaluation or admin access
 
-// @securityDefinitions.apikey WorkspaceHeader
-// @in header
-// @name X-Workspace
-// @description Workspace key for multi-tenant isolation
-
 func main() {
-	ctx := context.Background()
-
-	// Load config
-	cfg, err := config.Load()
+	envFile := flag.String("env-file", "", "optional path to a dotenv configuration file")
+	flag.Parse()
+	cfg, err := config.Load(*envFile)
 	if err != nil {
 		slog.Error("loading config", "error", err)
 		os.Exit(1)
 	}
+	setupLogging(cfg, os.Stdout)
 
-	// Setup structured logging
-	setupLogging(cfg.Log)
-
-	if err := runStartupPreflight(ctx, cfg); err != nil {
-		slog.Error("startup preflight failed", "error", err)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	err = supervise(ctx, cfg.Server.ShutdownTimeout, func() error { return run(ctx, cfg) })
+	stop()
+	if err != nil {
+		slog.Error("server stopped with an error", "error", err)
 		os.Exit(1)
+	}
+	slog.Info("server stopped")
+}
+
+// One deadline covers the HTTP drain, background writes and client shutdown.
+// Only the serving goroutine closes resources, never a concurrent timeout path.
+func supervise(ctx context.Context, timeout time.Duration, serve func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- serve() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(timeout):
+		return fmt.Errorf("graceful shutdown exceeded %s: %w", timeout, context.DeadlineExceeded)
+	}
+}
+
+func run(ctx context.Context, cfg *config.Config) error {
+	secretCipher, err := runStartupPreflight(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("startup preflight failed: %w", err)
 	}
 
 	// Connect to PostgreSQL
@@ -63,60 +87,36 @@ func main() {
 		ConnectionTimeout: cfg.Postgres.ConnectTimeout,
 	})
 	if err != nil {
-		slog.Error("connecting to PostgreSQL", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("connecting to PostgreSQL: %w", err)
 	}
+	defer postgresDB.Close()
 
-	// Run migrations
 	if err := postgres.RunMigrations(ctx, postgresDB); err != nil {
-		slog.Error("running migrations", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("running migrations: %w", err)
 	}
 
-	// Connect to Redis
-	redis, err := redisclient.NewClient(ctx, cfg.Redis.URI, cfg.Redis.RedisPassword)
+	redisCtx, cancel := context.WithTimeout(ctx, defaultStartupPreflightTimeout)
+	redis, err := redisclient.NewClient(redisCtx, cfg.Redis.URI, cfg.Redis.RedisPassword)
+	cancel()
 	if err != nil {
-		slog.Error("connecting to Redis", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("connecting to Redis: %w", err)
 	}
-
-	// Create and start server
-	srv := server.New(cfg, postgresDB, redis)
-
-	// Graceful shutdown
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
-	go func() {
-		if err := srv.Start(); err != nil {
-			slog.Error("server error", "error", err)
-			os.Exit(1)
+	defer func() {
+		if err := redis.Close(); err != nil {
+			slog.Error("Redis disconnect error", "error", err)
 		}
 	}()
 
-	slog.Info("server started, waiting for shutdown signal")
-	<-quit
-	slog.Info("shutdown signal received")
-
-	shutdownCtx, cancel := context.WithTimeout(ctx, cfg.Server.ShutdownTimeout)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("server shutdown error", "error", err)
+	srv, err := server.New(ctx, cfg, postgresDB, redis, secretCipher)
+	if err != nil {
+		return fmt.Errorf("creating server: %w", err)
 	}
-
-	postgresDB.Close()
-
-	if err := redis.Close(); err != nil {
-		slog.Error("Redis disconnect error", "error", err)
-	}
-
-	slog.Info("server stopped")
+	return srv.Run(ctx)
 }
 
-func setupLogging(cfg config.LogConfig) {
+func setupLogging(cfg *config.Config, output io.Writer) {
 	var level slog.Level
-	switch strings.ToLower(cfg.Level) {
+	switch cfg.Log.Level {
 	case "debug":
 		level = slog.LevelDebug
 	case "warn":
@@ -130,11 +130,20 @@ func setupLogging(cfg config.LogConfig) {
 	opts := &slog.HandlerOptions{Level: level}
 
 	var h slog.Handler
-	if strings.ToLower(cfg.Format) == "json" {
-		h = slog.NewJSONHandler(os.Stdout, opts)
+	if cfg.Log.Format == "json" {
+		h = slog.NewJSONHandler(output, opts)
 	} else {
-		h = slog.NewTextHandler(os.Stdout, opts)
+		h = slog.NewTextHandler(output, opts)
 	}
 
 	slog.SetDefault(slog.New(h))
+	slog.Info("configuration loaded",
+		"server.port", cfg.Server.Port,
+		"postgres.maxConns", cfg.Postgres.MaxConns,
+		"auth.disabled", cfg.Auth.Disabled,
+		"cors.originCount", len(cfg.CORS.AllowOrigins),
+	)
+	if !cfg.Auth.Disabled && cfg.OIDC.Issuer == "" {
+		slog.Warn("admin OIDC is not configured, bearer access is unavailable")
+	}
 }

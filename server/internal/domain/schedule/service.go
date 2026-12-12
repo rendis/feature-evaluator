@@ -5,17 +5,19 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rendis/feature-evaluator/internal/domain/feature"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
 // Service handles scheduled change business logic.
 type Service struct {
-	repo Repository
+	repo     Repository
+	features *feature.Service
 }
 
 // NewService creates a new schedule service.
-func NewService(repo Repository) *Service {
-	return &Service{repo: repo}
+func NewService(repo Repository, features *feature.Service) *Service {
+	return &Service{repo: repo, features: features}
 }
 
 // Create creates a new scheduled change after validation.
@@ -37,6 +39,18 @@ func (s *Service) Create(ctx context.Context, sc *ScheduledChange) error {
 			fmt.Sprintf("invalid changeType: %s", sc.ChangeType),
 			"error.invalidChangeType",
 		)
+	}
+
+	var target feature.Feature
+	if _, ok := sc.Payload["defaultValue"]; ok {
+		f, err := s.features.GetByKey(ctx, sc.FeatureKey)
+		if err != nil {
+			return err
+		}
+		target.ValueType = f.ValueType
+	}
+	if err := sc.applyPayload(&target); err != nil {
+		return apierror.NewBadRequest(err.Error(), "error.invalidSchedule")
 	}
 
 	sc.Status = StatusPending

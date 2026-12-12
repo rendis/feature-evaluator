@@ -1,6 +1,8 @@
 version: "2"
 run:
-  go: "1.25"
+  go: "1.26"
+  # Another checkout can be using the same system-wide linter lock.
+  allow-serial-runners: true
 linters:
   enable:
     - bodyclose

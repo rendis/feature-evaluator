@@ -3,7 +3,9 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/rendis/feature-evaluator/internal/domain/segment"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
@@ -91,19 +93,21 @@ func (r *SegmentRepo) Create(ctx context.Context, seg *segment.Segment) error {
 	return nil
 }
 
-// GetByKey finds a segment by key.
-func (r *SegmentRepo) GetByKey(ctx context.Context, key string) (*segment.Segment, error) {
-	row := r.client.db(ctx).QueryRow(ctx, `
-		SELECT id, workspace_key, key, name, description, metadata, schema, record_key_path,
+const segmentColumns = `id, workspace_key, key, name, description, metadata, schema, record_key_path,
 		       active_dataset_version, preview_fields, source_type, record_count,
 		       membership_cache_enabled, membership_cache_ttl_seconds,
 		       record_cache_enabled, record_cache_ttl_seconds,
-		       last_import_at, created_at, updated_at, created_by, updated_by
+		       last_import_at, created_at, updated_at, created_by, updated_by`
+
+// GetByKey finds a segment by key.
+func (r *SegmentRepo) GetByKey(ctx context.Context, key string) (*segment.Segment, error) {
+	row := r.client.db(ctx).QueryRow(ctx, `
+		SELECT `+segmentColumns+`
 		FROM segments
 		WHERE workspace_key = $1 AND key = $2
 	`, wsKey(ctx), key)
 
-	seg, err := scanSegment(row)
+	seg, err := scanSegment(row, nil)
 	if err != nil {
 		if isNoRows(err) {
 			return nil, apierror.NewNotFound(
@@ -118,11 +122,34 @@ func (r *SegmentRepo) GetByKey(ctx context.Context, key string) (*segment.Segmen
 }
 
 // Update updates mutable segment fields.
-func (r *SegmentRepo) Update(ctx context.Context, seg *segment.Segment) error {
-	metadataJSON, err := jsonBytes(seg.Metadata, "{}")
+func (r *SegmentRepo) Update(ctx context.Context, seg *segment.Segment, expected *time.Time) error {
+	metadataJSON, err := jsonBytes(seg.Metadata, "null")
 	if err != nil {
 		return fmt.Errorf("marshal segment metadata: %w", err)
 	}
+	tag, err := r.client.db(ctx).Exec(ctx, `
+		UPDATE segments
+		SET name = $3, description = $4, metadata = COALESCE(NULLIF($5::jsonb, 'null'::jsonb), metadata),
+		    membership_cache_enabled = $6, membership_cache_ttl_seconds = $7,
+		    record_cache_enabled = $8, record_cache_ttl_seconds = $9,
+		    updated_at = GREATEST($10, updated_at + INTERVAL '1 microsecond'), updated_by = $11
+		WHERE workspace_key = $1 AND key = $2 AND ($12::timestamptz IS NULL OR updated_at = $12)
+	`, wsKey(ctx), seg.Key, seg.Name, seg.Description, metadataJSON,
+		seg.MembershipCacheEnabled, seg.MembershipCacheTTLSeconds,
+		seg.RecordCacheEnabled, seg.RecordCacheTTLSeconds,
+		seg.UpdatedAt, seg.UpdatedBy, expected,
+	)
+	if err != nil {
+		return fmt.Errorf("update segment: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return segmentWriteMiss(seg.Key, expected)
+	}
+	return nil
+}
+
+// UpdateDataset publishes the imported version without overwriting concurrent edits.
+func (r *SegmentRepo) UpdateDataset(ctx context.Context, seg *segment.Segment, expected *time.Time) error {
 	schemaJSON, err := jsonBytes(seg.Schema, "{}")
 	if err != nil {
 		return fmt.Errorf("marshal segment schema: %w", err)
@@ -134,106 +161,63 @@ func (r *SegmentRepo) Update(ctx context.Context, seg *segment.Segment) error {
 
 	tag, err := r.client.db(ctx).Exec(ctx, `
 		UPDATE segments
-		SET name = $3, description = $4, metadata = $5::jsonb, schema = $6::jsonb,
-		    record_key_path = $7, active_dataset_version = $8, preview_fields = $9::jsonb,
-		    source_type = $10, record_count = $11,
-		    membership_cache_enabled = $12, membership_cache_ttl_seconds = $13,
-		    record_cache_enabled = $14, record_cache_ttl_seconds = $15,
-		    last_import_at = $16, updated_at = $17, updated_by = $18
-		WHERE workspace_key = $1 AND key = $2
-	`,
-		wsKey(ctx),
-		seg.Key,
-		seg.Name,
-		seg.Description,
-		metadataJSON,
-		schemaJSON,
-		seg.RecordKeyPath,
-		seg.ActiveDatasetVersion,
-		previewFieldsJSON,
-		seg.SourceType,
-		seg.RecordCount,
-		seg.MembershipCacheEnabled,
-		seg.MembershipCacheTTLSeconds,
-		seg.RecordCacheEnabled,
-		seg.RecordCacheTTLSeconds,
-		seg.LastImportAt,
-		seg.UpdatedAt,
-		seg.UpdatedBy,
+		SET schema = $3::jsonb, record_key_path = $4, active_dataset_version = $5,
+		    preview_fields = $6::jsonb, source_type = $7, record_count = $8,
+		    last_import_at = $9, updated_at = GREATEST($10, updated_at + INTERVAL '1 microsecond'), updated_by = $11
+		WHERE workspace_key = $1 AND id = $2 AND ($12::timestamptz IS NULL OR updated_at = $12)
+	`, wsKey(ctx), seg.ID, schemaJSON, seg.RecordKeyPath, seg.ActiveDatasetVersion,
+		previewFieldsJSON, seg.SourceType, seg.RecordCount, seg.LastImportAt, seg.UpdatedAt, seg.UpdatedBy, expected,
 	)
 	if err != nil {
-		return fmt.Errorf("update segment: %w", err)
+		return fmt.Errorf("update segment dataset: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return apierror.NewNotFound(
-			fmt.Sprintf("segment %q not found", seg.Key),
-			"error.segmentNotFound",
-		)
+		return segmentWriteMiss(seg.Key, expected)
 	}
 
 	return nil
 }
 
-// Delete removes a segment by key.
-func (r *SegmentRepo) Delete(ctx context.Context, key string) error {
+// Delete removes the segment and its records through ON DELETE CASCADE.
+func (r *SegmentRepo) Delete(ctx context.Context, key string, expected *time.Time) error {
 	tag, err := r.client.db(ctx).Exec(ctx, `
 		DELETE FROM segments
-		WHERE workspace_key = $1 AND key = $2
-	`, wsKey(ctx), key)
+		WHERE workspace_key = $1 AND key = $2 AND ($3::timestamptz IS NULL OR updated_at = $3)
+	`, wsKey(ctx), key, expected)
 	if err != nil {
 		return fmt.Errorf("delete segment: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return apierror.NewNotFound(
-			fmt.Sprintf("segment %q not found", key),
-			"error.segmentNotFound",
-		)
+		return segmentWriteMiss(key, expected)
 	}
 
 	return nil
 }
 
+func segmentWriteMiss(key string, expected *time.Time) error {
+	if expected != nil {
+		return apierror.NewConflict("segment changed since it was loaded", "error.editConflict")
+	}
+	return segmentNotFound(key)
+}
+
 // List returns paginated segments.
 func (r *SegmentRepo) List(ctx context.Context, params segment.ListParams) (*segment.ListResult, error) {
-	search := sanitizeSearch(params.Search)
-
-	var total int64
-	if err := r.client.db(ctx).QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM segments
-		WHERE workspace_key = $1
-		  AND ($2 = '' OR key ILIKE '%' || $2 || '%')
-	`, wsKey(ctx), search).Scan(&total); err != nil {
-		return nil, fmt.Errorf("count segments: %w", err)
-	}
-
+	const filter = `workspace_key = $1 AND ($2 = '%%' OR key ILIKE $2 OR name ILIKE $2)`
+	const order = ` ORDER BY created_at DESC, key ASC`
 	rows, err := r.client.db(ctx).Query(ctx, `
-		SELECT id, workspace_key, key, name, description, metadata, schema, record_key_path,
-		       active_dataset_version, preview_fields, source_type, record_count,
-		       membership_cache_enabled, membership_cache_ttl_seconds,
-		       record_cache_enabled, record_cache_ttl_seconds,
-		       last_import_at, created_at, updated_at, created_by, updated_by
-		FROM segments
-		WHERE workspace_key = $1
-		  AND ($2 = '' OR key ILIKE '%' || $2 || '%')
-		ORDER BY created_at DESC
-		LIMIT $3 OFFSET $4
-	`, wsKey(ctx), search, params.PageSize, (params.Page-1)*params.PageSize)
+		SELECT `+segmentColumns+`, totals.total
+		FROM (SELECT COUNT(*) FROM segments WHERE `+filter+`) totals(total)
+		LEFT JOIN (
+			SELECT * FROM segments WHERE `+filter+order+`
+			LIMIT $3 OFFSET $4
+		) page ON true`+order, wsKey(ctx), containsPattern(params.Search), params.PageSize, pageOffset(params.Page, params.PageSize))
 	if err != nil {
 		return nil, fmt.Errorf("list segments: %w", err)
 	}
-	defer rows.Close()
-
-	segments := make([]segment.Segment, 0)
-	for rows.Next() {
-		item, err := scanSegment(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan segment: %w", err)
-		}
-		segments = append(segments, *item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate segments: %w", err)
+	segments, total, err := scanSegmentPage(rows, scanSegment)
+	if err != nil {
+		return nil, fmt.Errorf("scan segments: %w", err)
 	}
 
 	return &segment.ListResult{
@@ -245,16 +229,36 @@ func (r *SegmentRepo) List(ctx context.Context, params segment.ListParams) (*seg
 	}, nil
 }
 
-type segmentScanner interface {
-	Scan(dest ...any) error
+// Both lists append the total to each row. A null ID represents an empty
+// page with a count, while no rows at all means the parent segment is absent.
+func scanSegmentPage[T any](rows pgx.Rows, scan func(pgx.Row, *int64) (*T, error)) ([]T, int64, error) {
+	defer rows.Close()
+	items := make([]T, 0)
+	total := int64(-1)
+	for rows.Next() {
+		if rows.RawValues()[0] == nil {
+			dest := make([]any, len(rows.RawValues()))
+			dest[len(dest)-1] = &total
+			if err := rows.Scan(dest...); err != nil {
+				return nil, 0, err
+			}
+			continue
+		}
+		item, err := scan(rows, &total)
+		if err != nil {
+			return nil, 0, err
+		}
+		items = append(items, *item)
+	}
+	return items, total, rows.Err()
 }
 
-func scanSegment(scanner segmentScanner) (*segment.Segment, error) {
+func scanSegment(scanner pgx.Row, total *int64) (*segment.Segment, error) {
 	var seg segment.Segment
 	var metadataJSON []byte
 	var schemaJSON []byte
 	var previewFieldsJSON []byte
-	if err := scanner.Scan(
+	dest := []any{
 		&seg.ID,
 		&seg.WorkspaceKey,
 		&seg.Key,
@@ -276,7 +280,11 @@ func scanSegment(scanner segmentScanner) (*segment.Segment, error) {
 		&seg.UpdatedAt,
 		&seg.CreatedBy,
 		&seg.UpdatedBy,
-	); err != nil {
+	}
+	if total != nil {
+		dest = append(dest, total)
+	}
+	if err := scanner.Scan(dest...); err != nil {
 		return nil, err
 	}
 	if err := decodeJSON(metadataJSON, &seg.Metadata); err != nil {

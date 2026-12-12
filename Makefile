@@ -1,63 +1,38 @@
 SHELL := /bin/bash
 
-PROJECT_DIR := $(shell dirname $(realpath $(firstword $(MAKEFILE_LIST))))
-SERVER_DIR := $(PROJECT_DIR)/server
-CONSOLE_DIR := $(PROJECT_DIR)/console
-.PHONY: dev server console lint test quality format \
+# Keep temporary paths valid when Go switches into server/.
+ifdef TMPDIR
+ifeq ($(filter /%,$(TMPDIR)),)
+export TMPDIR := $(CURDIR)/$(TMPDIR)
+endif
+endif
+
+SERVER_DIR := server
+CONSOLE_DIR := console
+.PHONY: dev server console lint test quality format fmt \
         lint-go lint-console test-go test-console typecheck \
         redis redis-stop swagger
 
 ## Development
 
-dev: ## Start backend + frontend (requires local PostgreSQL + Redis)
-	@set -eu -o pipefail; \
-	$(MAKE) --no-print-directory server & \
-	server_pid=$$!; \
-	$(MAKE) --no-print-directory console & \
-	console_pid=$$!; \
-	trap 'kill $$server_pid $$console_pid 2>/dev/null || true' EXIT INT TERM; \
-	status=0; \
-	while true; do \
-		if ! kill -0 $$server_pid 2>/dev/null; then \
-			wait $$server_pid || status=$$?; \
-			break; \
-		fi; \
-		if ! kill -0 $$console_pid 2>/dev/null; then \
-			wait $$console_pid || status=$$?; \
-			break; \
-		fi; \
-		sleep 1; \
-	done; \
-	kill $$server_pid $$console_pid 2>/dev/null || true; \
-	wait $$server_pid 2>/dev/null || true; \
-	wait $$console_pid 2>/dev/null || true; \
-	exit $$status
-
-server: ## Run Go backend (port 8080, requires local PostgreSQL + Redis)
-	@set -eu; \
-	while IFS= read -r line || [ -n "$$line" ]; do \
-		case "$$line" in \
-			''|\#*) continue ;; \
-		esac; \
-		export "$$line"; \
-	done < $(PROJECT_DIR)/.env; \
-	go run -C $(SERVER_DIR) ./cmd/server
-
+dev: ## Start API and console, stop both when either exits
+server: ## Run Go backend (port 8080)
 console: ## Run React frontend (port 5173)
-	pnpm -C $(CONSOLE_DIR) run dev
+dev server console:
+	@exec /bin/bash scripts/dev.sh $@
 
 redis: ## Start local Redis via docker-compose
-	docker compose -f $(PROJECT_DIR)/docker-compose.yml up -d redis
+	docker compose up -d redis
 
 redis-stop: ## Stop Redis
-	docker compose -f $(PROJECT_DIR)/docker-compose.yml down
+	docker compose stop redis
 
 ## Quality
 
 lint: lint-go lint-console ## Run all linters
 
 lint-go: ## Run golangci-lint on server
-	@cd $(SERVER_DIR) && golangci-lint run -c .golangci.yaml ./...
+	env -C $(SERVER_DIR) golangci-lint run -c .golangci.yaml ./...
 
 lint-console: ## Run ESLint on console
 	pnpm -C $(CONSOLE_DIR) run lint
@@ -65,7 +40,7 @@ lint-console: ## Run ESLint on console
 test: test-go test-console ## Run all tests
 
 test-go: ## Run Go tests with race detection and coverage
-	go test -C $(SERVER_DIR) -race -cover ./...
+	go test -C $(SERVER_DIR) -race -count=1 -cover ./...
 
 test-console: ## Run React tests
 	pnpm -C $(CONSOLE_DIR) run test
@@ -77,16 +52,21 @@ quality: lint test typecheck ## Full quality gate (CI)
 
 ## Formatting
 
+fmt: format
+
 format: ## Format all code
-	gofmt -w $(SERVER_DIR)
-	goimports -w $(SERVER_DIR)
+	env -C $(SERVER_DIR) golangci-lint fmt -c .golangci.yaml
 	pnpm -C $(CONSOLE_DIR) run format
 
 ## Swagger
 
 swagger: ## Regenerate OpenAPI spec from handler annotations
-	swag init -d $(SERVER_DIR) -g cmd/server/main.go -o $(SERVER_DIR)/docs --parseDependency --parseInternal
-	npx swagger2openapi $(SERVER_DIR)/docs/swagger.yaml -o $(SERVER_DIR)/docs/openapi.yaml --yaml
+	go run -C $(SERVER_DIR) github.com/swaggo/swag/cmd/swag@v1.16.4 init -d cmd/server,internal,pkg -g main.go -o docs --parseInternal --parseDependencyLevel 1 --quiet
+	@set -euo pipefail; tmp=$$(mktemp -d); trap 'rm -f "$$tmp/openapi.json" "$$tmp/openapi.yaml"; rmdir "$$tmp"' EXIT; \
+		npx --yes swagger2openapi@7.0.8 $(SERVER_DIR)/docs/swagger.json | node scripts/openapi.mjs > "$$tmp/openapi.json"; \
+		npx --yes swagger2openapi@7.0.8 "$$tmp/openapi.json" --yaml -o "$$tmp/openapi.yaml"; \
+		go run -C $(SERVER_DIR) github.com/getkin/kin-openapi/cmd/validate@v0.134.0 "$$tmp/openapi.yaml"; \
+		mv "$$tmp/openapi.yaml" $(SERVER_DIR)/docs/openapi.yaml
 
 ## Help
 

@@ -46,6 +46,7 @@ type CreateFeatureRequest struct {
 
 // UpdateFeatureRequest is the request body for updating a feature.
 type UpdateFeatureRequest struct {
+	ExpectedUpdatedAt   *string              `json:"expectedUpdatedAt,omitempty"`
 	Name                string               `json:"name" binding:"required"`
 	Description         string               `json:"description"`
 	Enabled             *bool                `json:"enabled"`
@@ -72,10 +73,12 @@ type ToggleFeatureRequest struct {
 
 // CreateRuleRequest is the request body for creating a rule.
 type CreateRuleRequest struct {
-	Name                string                      `json:"name" binding:"required"`
-	Priority            int                         `json:"priority"`
-	Enabled             bool                        `json:"enabled"`
-	Expression          string                      `json:"expression" binding:"required"`
+	Name       string `json:"name" binding:"required"`
+	Priority   int    `json:"priority" minimum:"0" maximum:"10000"`
+	Enabled    bool   `json:"enabled"`
+	Expression string `json:"expression" binding:"required"`
+	// Use advanced for manually authored expressions that cannot be represented by the visual editor.
+	ExpressionMode      string                      `json:"expressionMode,omitempty" binding:"omitempty,oneof=guided advanced" enums:"guided,advanced"`
 	Value               any                         `json:"value" binding:"required"`
 	RolloutPercentage   *int                        `json:"rolloutPercentage"`
 	SourceBindings      SourceBindingsRequest       `json:"sourceBindings"`
@@ -85,10 +88,13 @@ type CreateRuleRequest struct {
 
 // UpdateRuleRequest is the request body for updating a rule.
 type UpdateRuleRequest struct {
-	Name                string                      `json:"name" binding:"required"`
-	Priority            int                         `json:"priority"`
-	Enabled             bool                        `json:"enabled"`
-	Expression          string                      `json:"expression" binding:"required"`
+	ExpectedUpdatedAt *string `json:"expectedUpdatedAt,omitempty"`
+	Name              string  `json:"name" binding:"required"`
+	Priority          int     `json:"priority" minimum:"0" maximum:"10000"`
+	Enabled           bool    `json:"enabled"`
+	Expression        string  `json:"expression" binding:"required"`
+	// Use advanced for manually authored expressions that cannot be represented by the visual editor.
+	ExpressionMode      string                      `json:"expressionMode,omitempty" binding:"omitempty,oneof=guided advanced" enums:"guided,advanced"`
 	Value               any                         `json:"value" binding:"required"`
 	RolloutPercentage   *int                        `json:"rolloutPercentage"`
 	SourceBindings      SourceBindingsRequest       `json:"sourceBindings"`
@@ -116,6 +122,8 @@ type ParamMappingRequest struct {
 // ReorderRulesRequest is the request body for reordering rules.
 type ReorderRulesRequest struct {
 	RuleIDs []string `json:"ruleIds" binding:"required"`
+	// ExpectedUpdatedAt is the feature's updatedAt timestamp.
+	ExpectedUpdatedAt *string `json:"expectedUpdatedAt,omitempty"`
 }
 
 // CreateSegmentRequest is the request body for creating a segment.
@@ -132,6 +140,7 @@ type CreateSegmentRequest struct {
 
 // UpdateSegmentRequest is the request body for updating a segment.
 type UpdateSegmentRequest struct {
+	ExpectedUpdatedAt         *string        `json:"expectedUpdatedAt,omitempty"`
 	Name                      string         `json:"name" binding:"required"`
 	Description               string         `json:"description"`
 	Metadata                  map[string]any `json:"metadata"`
@@ -143,11 +152,12 @@ type UpdateSegmentRequest struct {
 
 // ImportSegmentDataRequest is the request body for importing dynamic segment records.
 type ImportSegmentDataRequest struct {
-	Mode          string           `json:"mode" binding:"required"`
-	SourceType    string           `json:"sourceType" binding:"required"`
-	RecordKeyPath string           `json:"recordKeyPath" binding:"required"`
-	Schema        map[string]any   `json:"schema" binding:"required"`
-	Records       []map[string]any `json:"records" binding:"required"`
+	ExpectedUpdatedAt *string          `json:"expectedUpdatedAt,omitempty"`
+	Mode              string           `json:"mode" binding:"required"`
+	SourceType        string           `json:"sourceType" binding:"required"`
+	RecordKeyPath     string           `json:"recordKeyPath" binding:"required"`
+	Schema            map[string]any   `json:"schema" binding:"required"`
+	Records           []map[string]any `json:"records" binding:"required"`
 }
 
 // CreatePackRequest is the request body for creating a pack.
@@ -165,14 +175,15 @@ type CreatePackRequest struct {
 
 // UpdatePackRequest is the request body for updating a pack.
 type UpdatePackRequest struct {
-	Name         string         `json:"name" binding:"required"`
-	Description  string         `json:"description"`
-	FeatureKeys  []string       `json:"featureKeys"`
-	Enabled      bool           `json:"enabled"`
-	Metadata     map[string]any `json:"metadata"`
-	TierKey      *string        `json:"tierKey"`
-	InheritsFrom []string       `json:"inheritsFrom"`
-	TrialUntil   *string        `json:"trialUntil"`
+	ExpectedUpdatedAt *string        `json:"expectedUpdatedAt,omitempty"`
+	Name              string         `json:"name" binding:"required"`
+	Description       string         `json:"description"`
+	FeatureKeys       []string       `json:"featureKeys"`
+	Enabled           bool           `json:"enabled"`
+	Metadata          map[string]any `json:"metadata"`
+	TierKey           *string        `json:"tierKey"`
+	InheritsFrom      []string       `json:"inheritsFrom"`
+	TrialUntil        *string        `json:"trialUntil"`
 }
 
 // ActivatePackRequest is the request body for activating a pack on a target.
@@ -185,8 +196,9 @@ type ActivatePackRequest struct {
 
 // DeactivatePackRequest is the request body for deactivating a pack from a target.
 type DeactivatePackRequest struct {
-	TargetType string `json:"targetType" binding:"required"`
-	TargetID   string `json:"targetId" binding:"required"`
+	TargetType string  `json:"targetType" binding:"required"`
+	TargetID   string  `json:"targetId" binding:"required"`
+	ExpectedID *string `json:"expectedId,omitempty" binding:"omitempty,uuid"`
 }
 
 // ValidateExpressionRequest is the request body for validating an expression.
@@ -237,8 +249,10 @@ type FeatureExpressionTestRequest struct {
 }
 
 type FeatureTestScenario struct {
-	Headers     map[string]string `json:"headers"`
-	RequestBody map[string]any    `json:"requestBody"`
+	// Authenticated simulates the profile result without validating credentials.
+	Authenticated bool              `json:"authenticated"`
+	Headers       map[string]string `json:"headers"`
+	RequestBody   map[string]any    `json:"requestBody"`
 }
 
 // CreateAPIKeyRequest is the request body for creating an API key.
@@ -264,9 +278,9 @@ type UpdateTagRequest struct {
 
 // CreateScheduleRequest is the request body for creating a scheduled change.
 type CreateScheduleRequest struct {
-	ChangeType  string         `json:"changeType" binding:"required"`
+	ChangeType  string         `json:"changeType" binding:"required" enums:"toggle,update,default_value,environment"`
 	Payload     map[string]any `json:"payload" binding:"required"`
-	ScheduledAt string         `json:"scheduledAt" binding:"required"`
+	ScheduledAt string         `json:"scheduledAt" binding:"required" format:"date-time"`
 }
 
 // CreateWorkspaceRequest is the request body for creating a workspace.
@@ -278,13 +292,16 @@ type CreateWorkspaceRequest struct {
 
 // UpdateWorkspaceRequest is the request body for updating a workspace.
 type UpdateWorkspaceRequest struct {
-	Name        string `json:"name" binding:"required"`
-	Description string `json:"description"`
+	ExpectedUpdatedAt *string `json:"expectedUpdatedAt,omitempty"`
+	Name              string  `json:"name" binding:"required"`
+	Description       string  `json:"description"`
 }
 
 // UpdateSecurityPolicyRequest replaces the app-managed global security policy lists.
 type UpdateSecurityPolicyRequest struct {
-	CORSOrigins []string `json:"corsOrigins"`
+	// Send the last updatedAt, or 0001-01-01T00:00:00Z if the policy has never been saved.
+	ExpectedUpdatedAt *string  `json:"expectedUpdatedAt,omitempty"`
+	CORSOrigins       []string `json:"corsOrigins"`
 }
 
 // CreateAuthProfileRequest is the request body for creating an auth profile.
@@ -310,6 +327,8 @@ type UpdateAuthProfileRequest struct {
 	CacheTTLSeconds int               `json:"cacheTTLSeconds"`
 	SecretPayload   map[string]string `json:"secretPayload"`
 	ReplaceSecret   bool              `json:"replaceSecret"`
+	ExpectedID      *string           `json:"expectedId,omitempty" binding:"omitempty,uuid"`
+	ExpectedVersion *int              `json:"expectedVersion,omitempty" binding:"omitempty,min=1"`
 }
 
 // TestRequestPayload simulates an incoming eval request during auth profile testing.
@@ -354,6 +373,8 @@ type UpdateExternalAPIRequest struct {
 	ResponseValidation  externalapi.ResponseValidation   `json:"responseValidation" binding:"required"`
 	SecretPayload       map[string]string                `json:"secretPayload"`
 	ReplaceSecret       bool                             `json:"replaceSecret"`
+	ExpectedID          *string                          `json:"expectedId,omitempty" binding:"omitempty,uuid"`
+	ExpectedVersion     *int                             `json:"expectedVersion,omitempty" binding:"omitempty,min=1"`
 }
 
 // TestExternalAPIRequest executes a reusable external API draft with sample params.

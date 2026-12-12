@@ -3,6 +3,7 @@ package securitypolicy
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestServiceLoadUsesInheritedValuesWhenRepositoryIsEmpty(t *testing.T) {
@@ -36,7 +37,7 @@ func TestServiceUpdateNormalizesAndUnionsManagedValues(t *testing.T) {
 	snapshot, err := svc.Update(context.Background(), ManagedPolicy{
 		CORSOrigins: []string{" https://admin.example.com ", "https://console.example.com"},
 		UpdatedBy:   "owner@example.com",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("Update() error = %v, want nil", err)
 	}
@@ -65,9 +66,38 @@ func TestServiceUpdateRejectsInvalidManagedOrigin(t *testing.T) {
 
 	_, err := svc.Update(context.Background(), ManagedPolicy{
 		CORSOrigins: []string{"https://console.example.com/path"},
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("Update() error = nil, want non-nil")
+	}
+}
+
+func TestSecurityPolicyDelayedLoadCannotRestoreRevokedOrigin(t *testing.T) {
+	t.Parallel()
+
+	old := &ManagedPolicy{
+		UpdatedAt:   time.Unix(1, 0),
+		CORSOrigins: []string{"https://revoked.example.org"},
+	}
+	repo := &repositoryStub{managed: old}
+	svc := NewService(repo, ManagedPolicy{})
+	if err := svc.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := svc.Update(t.Context(), ManagedPolicy{}, &old.UpdatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// These are the two possible results of a poll started before the write.
+	for _, stale := range []*ManagedPolicy{old, nil} {
+		repo.managed = stale
+		if err := svc.Load(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		current := svc.Snapshot()
+		if !current.UpdatedAt.Equal(saved.UpdatedAt) || len(current.CORSOrigins.Effective) != 0 {
+			t.Fatalf("late poll replaced the current policy with %+v", current)
+		}
 	}
 }
 
@@ -86,7 +116,8 @@ func (r *repositoryStub) Get(_ context.Context) (*ManagedPolicy, error) {
 	return &copied, nil
 }
 
-func (r *repositoryStub) Upsert(_ context.Context, policy *ManagedPolicy) error {
+func (r *repositoryStub) Upsert(_ context.Context, policy *ManagedPolicy, _ *time.Time) error {
+	policy.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
 	copied := *policy
 	copied.CORSOrigins = cloneStrings(policy.CORSOrigins)
 	r.lastUpsert = &copied

@@ -4,8 +4,8 @@
       "command": "mcp-openapi-proxy",
       "args": [],
       "env": {
-        "MCP_SPEC": "https://raw.githubusercontent.com/rendis/feature-evaluator/main/server/docs/openapi.yaml",
-        "MCP_BASE_URL": "<your-api-url>/features",
+        "MCP_SPEC": "./server/docs/openapi.yaml",
+        "MCP_BASE_URL": "http://localhost:8080/features",
         "MCP_TOOL_PREFIX": "fe"
       }
     }

@@ -1,15 +1,16 @@
 package evaluation
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/rendis/feature-evaluator/internal/domain/audit"
+	"github.com/rendis/feature-evaluator/internal/domain/background"
 	"github.com/rendis/feature-evaluator/internal/domain/experiment"
 	"github.com/rendis/feature-evaluator/internal/domain/feature"
 	"github.com/rendis/feature-evaluator/internal/domain/observability"
@@ -19,15 +20,12 @@ import (
 	"github.com/rendis/feature-evaluator/internal/engine"
 )
 
-const maxBulkConcurrency = 10
-const maxAllConcurrency = 20
-
 // SegmentLookupFunc is called for each segment key resolved during evaluation.
-type SegmentLookupFunc func(segmentKey string)
+type SegmentLookupFunc func(ctx context.Context, segmentKey string)
 
 // AuthValidator validates incoming eval requests using feature-bound auth profiles.
 type AuthValidator interface {
-	Validate(ctx context.Context, key string, input map[string]any) (*AuthValidationResult, error)
+	ValidateByID(ctx context.Context, id string, input map[string]any) (*AuthValidationResult, error)
 }
 
 // ExternalAPIResolver resolves external API binding calls during expression evaluation.
@@ -41,8 +39,12 @@ type ExternalAPIResolver interface {
 type AuthValidationResult struct {
 	Authenticated bool
 	Attempted     bool
+	CacheEnabled  bool
 	Cached        bool
 	HTTPStatus    int
+	Subject       string
+	Email         string
+	Name          string
 }
 
 // Service handles feature evaluation logic.
@@ -111,23 +113,25 @@ func (s *Service) SetObserver(observer observability.Observer) {
 
 // EvalContext holds the context for a single evaluation.
 type EvalContext struct {
-	Context     map[string]any
-	Input       map[string]any
-	RequestID   string
-	Environment string
+	// ReadOnlyResults lets a bulk response share immutable JSON until serialization.
+	ReadOnlyResults  bool
+	Context          map[string]any
+	Input            map[string]any
+	RequestID        string
+	Environment      string
+	featureLookup    *batchFeature
+	packLookup       packLookup
+	experimentLookup experimentLookup
+	authLookup       *batchAuth
 }
 
 func (s *Service) startTrace(workspaceKey, featureKey string, evalCtx EvalContext) observability.TraceRecorder {
-	if s.observer == nil {
-		return observability.NoopObserver{}.Start(observability.EvaluationMeta{
-			WorkspaceKey: workspaceKey,
-			FeatureKey:   featureKey,
-			RequestID:    evalCtx.RequestID,
-			Environment:  evalCtx.Environment,
-			StartedAt:    time.Now().UTC(),
-		})
+	observer := s.observer
+	if observer == nil {
+		observer = observability.NoopObserver{}
 	}
-	return s.observer.Start(observability.EvaluationMeta{
+	return observer.Start(observability.EvaluationMeta{
+		TenantID:     extractNamespaceID(evalCtx.Context, "tenant"),
 		WorkspaceKey: workspaceKey,
 		FeatureKey:   featureKey,
 		RequestID:    evalCtx.RequestID,
@@ -137,11 +141,14 @@ func (s *Service) startTrace(workspaceKey, featureKey string, evalCtx EvalContex
 }
 
 // Evaluate evaluates a single feature for a given context.
-//
-//nolint:funlen,gocognit,cyclop // Evaluation is the main orchestration path and is easier to audit as one linear flow.
-func (s *Service) Evaluate(ctx context.Context, req Request, evalCtx EvalContext) (result Result) {
+func (s *Service) Evaluate(ctx context.Context, req Request, evalCtx EvalContext) Result {
+	return s.evaluateFeature(ctx, req.FeatureKey, nil, evalCtx)
+}
+
+// evaluateFeature starts tracing before any lookup. EvaluateAll supplies a preloaded feature.
+func (s *Service) evaluateFeature(ctx context.Context, key string, f *feature.Feature, evalCtx EvalContext) (result Result) {
 	now := time.Now().UTC()
-	trace := s.startTrace(workspace.KeyFromContext(ctx), req.FeatureKey, evalCtx)
+	trace := s.startTrace(workspace.KeyFromContext(ctx), key, evalCtx)
 	defer func() {
 		errorCode := ""
 		if result.Error != nil {
@@ -151,96 +158,91 @@ func (s *Service) Evaluate(ctx context.Context, req Request, evalCtx EvalContext
 	}()
 	ctx = observability.WithTraceRecorder(ctx, trace)
 
-	f, err := s.featureRepo.GetByKey(ctx, req.FeatureKey)
-	if err != nil {
-		return s.errorResult(req.FeatureKey, now, "FEATURE_NOT_FOUND", err.Error())
+	// Only the workspace-wide lists preload flags. They omit inactive flags
+	// entirely, even when a legacy default cannot be returned to a typed client.
+	listing := f != nil
+	if f == nil {
+		var err error
+		f, err = evalCtx.featureLookup.get(ctx, s.featureRepo, key)
+		if isNotFoundError(err) || (err == nil && f == nil) {
+			return s.errorResult(key, now, "FEATURE_NOT_FOUND", "feature not found")
+		}
+		if err != nil {
+			slog.ErrorContext(ctx, "loading feature for evaluation", "featureKey", key, "error", err)
+			return s.errorResult(key, now, "FEATURE_LOOKUP_FAILED", "could not load feature")
+		}
 	}
 
-	stepStart := time.Now()
-	authState, authErr := s.resolveAuthState(ctx, f, evalCtx)
-	trace.RecordComponent(observability.ComponentTrace{
-		Name:         "auth_validation",
-		CacheBackend: observability.CacheBackendRedis,
-		CacheEnabled: f.AuthProfileKey != "",
-		CacheStatus: func() observability.CacheStatus {
-			if f.AuthProfileKey == "" {
-				return observability.CacheStatusNotApplicable
-			}
-			if authErr != nil {
-				return observability.CacheStatusComputed
-			}
-			if authState.Cached {
-				trace.MarkUsedRedis()
-				return observability.CacheStatusHit
-			}
-			return observability.CacheStatusMiss
-		}(),
-		DurationMs: time.Since(stepStart).Milliseconds(),
-		Outcome:    "validated",
-	})
+	availability := inactiveReason(f, evalCtx.Environment, now)
+	if listing && availability != "" {
+		return Result{FeatureKey: key, Reason: availability, EvaluatedAt: now}
+	}
+	authState, authErr := s.resolveAuthState(ctx, f, evalCtx, trace)
 	if authErr != nil {
-		return s.errorResult(req.FeatureKey, now, "AUTH_VALIDATION_FAILED", authErr.Error())
+		slog.ErrorContext(ctx, "validating feature authentication", "featureKey", key, "error", authErr)
+		return s.errorResult(key, now, "AUTH_VALIDATION_FAILED", "could not validate authentication")
 	}
 
 	if unauthorizedResult, blocked := s.enforceAccessPolicy(f, authState, evalCtx, now); blocked {
 		return unauthorizedResult
 	}
 
-	// Feature disabled
-	if !f.Enabled {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.DefaultValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			Reason:      ReasonFeatureDisabled,
-			EvaluatedAt: now,
-			Metadata:    f.Metadata,
-		}
+	result = Result{
+		FeatureKey:  f.Key,
+		Value:       f.DefaultValue,
+		ValueType:   string(f.ValueType),
+		Environment: evalCtx.Environment,
+		EvaluatedAt: now,
+		Metadata:    f.Metadata,
+		Reason:      availability,
 	}
-
-	// Scheduling: not yet active
-	if f.ActiveFrom != nil && now.Before(*f.ActiveFrom) {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.DefaultValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			Reason:      ReasonNotYetActive,
-			EvaluatedAt: now,
-			Metadata:    f.Metadata,
-		}
+	if result.Reason == "" {
+		result = s.evaluateActive(ctx, f, evalCtx, authState, trace, result)
 	}
-
-	// Scheduling: expired
-	if f.ActiveUntil != nil && now.After(*f.ActiveUntil) {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.DefaultValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			Reason:      ReasonExpired,
-			EvaluatedAt: now,
-			Metadata:    f.Metadata,
-		}
+	// Older persisted configurations could contain a string such as "false"
+	// for a boolean. Never let an incompatible value reach a typed client.
+	if result.Error == nil && !f.ValueType.Accepts(result.Value) {
+		return s.errorResult(f.Key, now, "INVALID_FLAG_VALUE", "configured value does not match the feature type")
 	}
+	return result
+}
 
-	// Environment mismatch
-	if len(f.Environments) > 0 && !slices.Contains(f.Environments, evalCtx.Environment) {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.DefaultValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			Reason:      ReasonEnvironmentMismatch,
-			EvaluatedAt: now,
-			Metadata:    f.Metadata,
-		}
+func inactiveReason(f *feature.Feature, environment string, now time.Time) Reason {
+	switch {
+	case !f.Enabled:
+		return ReasonFeatureDisabled
+	case f.ActiveFrom != nil && now.Before(*f.ActiveFrom):
+		return ReasonNotYetActive
+	case f.ActiveUntil != nil && now.After(*f.ActiveUntil):
+		return ReasonExpired
+	case len(f.Environments) > 0 && !slices.Contains(f.Environments, environment):
+		return ReasonEnvironmentMismatch
+	default:
+		return ""
 	}
+}
 
-	// Trial: bypass rules if active
+func (s *Service) evaluateActive(ctx context.Context, f *feature.Feature, evalCtx EvalContext,
+	authState AuthValidationResult, trace observability.TraceRecorder, result Result,
+) Result {
+	stepStart := time.Now()
+	packs, now, err := s.featurePacks(ctx, f, evalCtx)
+	result.EvaluatedAt = now
+	if reason := inactiveReason(f, evalCtx.Environment, now); reason != "" {
+		result.Reason = reason
+		return result
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "resolving feature packs", "featureKey", f.Key, "error", err)
+		return s.errorResult(f.Key, now, "PACK_LOOKUP_FAILED", "could not load feature packs")
+	}
+	result.PackGrant = grantingPack(packs)
+	trace.RecordComponent(observability.ComponentTrace{
+		Name: "pack_activation", CacheBackend: observability.CacheBackendNone,
+		CacheStatus: observability.CacheStatusComputed, DurationMs: time.Since(stepStart).Milliseconds(), Outcome: "resolved",
+	})
 	stepStart = time.Now()
-	trialActive, trialEndsAt := s.resolveTrial(ctx, f, now)
+	trialEndsAt := resolveTrial(f, packs, now)
 	trace.RecordComponent(observability.ComponentTrace{
 		Name:         "trial_lookup",
 		CacheBackend: observability.CacheBackendNone,
@@ -250,7 +252,7 @@ func (s *Service) Evaluate(ctx context.Context, req Request, evalCtx EvalContext
 		Outcome:      "resolved",
 	})
 	stepStart = time.Now()
-	tierKeys := s.resolveTierKeys(ctx, f.Key)
+	result.TierKeys = resolveTierKeys(packs)
 	trace.RecordComponent(observability.ComponentTrace{
 		Name:         "tier_lookup",
 		CacheBackend: observability.CacheBackendNone,
@@ -259,441 +261,100 @@ func (s *Service) Evaluate(ctx context.Context, req Request, evalCtx EvalContext
 		DurationMs:   time.Since(stepStart).Milliseconds(),
 		Outcome:      "resolved",
 	})
-	if trialActive && f.TrialValue != nil {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.TrialValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			InTrial:     true,
-			TrialEndsAt: trialEndsAt,
-			TierKeys:    tierKeys,
-			Metadata:    f.Metadata,
-			Reason:      ReasonTrialActive,
-			EvaluatedAt: now,
-		}
+	if trialEndsAt != nil && f.TrialValue != nil {
+		result.Value = f.TrialValue
+		result.InTrial = true
+		result.TrialEndsAt = trialEndsAt
+		result.Reason = ReasonTrialActive
+		return result
 	}
 
 	// Check for active experiment — overrides rules when running
 	userID := extractNamespaceID(evalCtx.Context, "user")
-	if result, ok := s.tryExperiment(ctx, f, userID, evalCtx, now); ok {
+	if exp, ok := s.tryExperiment(ctx, f, userID, evalCtx, now); ok {
+		exp.PackGrant, exp.TierKeys = result.PackGrant, result.TierKeys
+		return exp
+	}
+
+	result.Reason = ReasonDefaultValue
+	if len(f.Rules) == 0 {
+		result.Segments = []SegmentResult{}
 		return result
 	}
-
-	// Pre-scan for inSegment() calls and batch resolve
+	// Resolve each referenced segment once.
 	segmentKeys := s.collectSegmentKeys(f.Rules)
 	tenantID := extractNamespaceID(evalCtx.Context, "tenant")
-	segmentResults := s.resolveSegments(ctx, segmentKeys, userID, tenantID)
+	segmentResults := ResolveSegments(ctx, s.segmentSvc, segmentKeys, userID, tenantID, s.onSegmentLookup)
 
-	// Resolve pack activations
-	campusID := extractNamespaceID(evalCtx.Context, "campus")
-	programID := extractNamespaceID(evalCtx.Context, "program")
-	stepStart = time.Now()
-	packKey := s.resolvePackActivation(ctx, req.FeatureKey, tenantID, campusID, programID)
-	trace.RecordComponent(observability.ComponentTrace{
-		Name:         "pack_activation",
-		CacheBackend: observability.CacheBackendNone,
-		CacheEnabled: false,
-		CacheStatus:  observability.CacheStatusComputed,
-		DurationMs:   time.Since(stepStart).Milliseconds(),
-		Outcome:      "resolved",
-	})
+	result.Segments = buildSegmentResults(segmentResults)
+	segmentChecker := func(key string) bool { return segmentResults[key] }
+	return s.applyRules(ctx, f, evalCtx, authState, trace, segmentChecker, packs, result)
+}
 
-	// Create segment checker function
-	segmentChecker := func(segKey string) bool {
-		if result, ok := segmentResults[segKey]; ok {
-			return result
-		}
-		return false
-	}
-
-	// Iterate rules by priority (ascending)
-	sortedRules := sortRulesByPriority(f.Rules)
-	for _, rule := range sortedRules {
-		ruleStart := time.Now()
-		ruleRecorder := trace.StartRule(rule.ID, rule.Priority)
-		ruleCtx := observability.WithRuleRecorder(ctx, ruleRecorder)
-		preparedInput := PrepareExpressionInput(f.InputContract, evalCtx.Input, authState, evalCtx.Context)
-		if _, err := ResolveSegmentSources(ruleCtx, s.segmentSvc, rule.SourceBindings, &preparedInput); err != nil {
-			s.logEvalError(ruleCtx, f.Key, rule.ID, err, evalCtx)
+func (s *Service) applyRules(ctx context.Context, f *feature.Feature, evalCtx EvalContext,
+	authState AuthValidationResult, trace observability.TraceRecorder, segmentChecker engine.SegmentChecker, packs []pack.Match, result Result,
+) Result {
+	scope := ruleScope{feature: f, input: evalCtx, auth: authState, segmentChecker: segmentChecker, packs: packs}
+	rules := sortRulesByPriority(f.Rules)
+	for i := range rules {
+		rule := &rules[i]
+		if !rule.Enabled {
 			continue
 		}
-		// Resolve authenticated: true if auth profile validated OR bearer token present on public feature
-		authenticated := authState.Authenticated
-		if !authenticated && f.AuthProfileKey == "" {
-			if tokenPresent, ok := preparedInput.Derived["bearerTokenPresent"].(bool); ok && tokenPresent {
-				authenticated = true
-			}
-		}
-		// Build env with a noop externalApi checker first, then resolve with the full env.
-		noopExtAPI := engine.ExternalAPIChecker(func(string) bool { return false })
-		env := engine.BuildEnv(
-			evalCtx.Context,
-			engine.ExpressionInputData{
-				Headers:     preparedInput.Headers,
-				RequestBody: preparedInput.RequestBody,
-				Derived:     preparedInput.Derived,
-				Sources:     preparedInput.Sources,
-			},
-			authenticated,
-			segmentChecker,
-			noopExtAPI,
-		)
-		// Resolve externalApi bindings with the full env so param input paths work.
-		if len(rule.ExternalAPIBindings) > 0 && s.externalAPIResolver != nil {
-			extResults := s.externalAPIResolver.Resolve(ruleCtx, rule.ExternalAPIBindings, env)
-			env["externalApi"] = engine.ExternalAPIChecker(func(apiKey string) bool {
-				return extResults[apiKey]
-			})
-		}
-		matched, err := s.evaluateRule(ruleCtx, &rule, env, evalCtx, f.Key, f.RolloutSalt)
-		ruleRecorder.Finalize(matched, time.Since(ruleStart))
+		ruleStart := time.Now()
+		recorder := trace.StartRule(rule.ID, rule.Priority)
+		ruleCtx := observability.WithRuleRecorder(ctx, recorder)
+		matched, err := s.evaluateRule(ruleCtx, rule, &scope)
+		recorder.Finalize(matched, time.Since(ruleStart))
 		if err != nil {
 			s.logEvalError(ruleCtx, f.Key, rule.ID, err, evalCtx)
 			continue
 		}
 		if matched {
-			return Result{
-				FeatureKey:  f.Key,
-				Value:       rule.Value,
-				ValueType:   string(f.ValueType),
-				Environment: evalCtx.Environment,
-				MatchedRule: &MatchedRule{ID: rule.ID, Name: rule.Name},
-				PackGrant:   packKey,
-				TierKeys:    tierKeys,
-				Segments:    buildSegmentResults(segmentResults),
-				Metadata:    mergeMetadata(f.Metadata, rule.Metadata),
-				Reason:      ReasonMatchedRule,
-				EvaluatedAt: now,
-			}
+			result.Value = rule.Value
+			result.MatchedRule = &MatchedRule{ID: rule.ID, Name: rule.Name}
+			result.Metadata = mergeMetadata(f.Metadata, rule.Metadata)
+			result.Reason = ReasonMatchedRule
+			break
 		}
 	}
-
-	// No match, return default
-	return Result{
-		FeatureKey:  f.Key,
-		Value:       f.DefaultValue,
-		ValueType:   string(f.ValueType),
-		Environment: evalCtx.Environment,
-		PackGrant:   packKey,
-		TierKeys:    tierKeys,
-		Segments:    buildSegmentResults(segmentResults),
-		Metadata:    f.Metadata,
-		Reason:      ReasonDefaultValue,
-		EvaluatedAt: now,
-	}
+	return result
 }
 
-// BulkEvaluate evaluates multiple features concurrently.
-func (s *Service) BulkEvaluate(ctx context.Context, req BulkRequest, evalCtx EvalContext) BulkResult {
-	results := make([]Result, len(req.Features))
-	sem := make(chan struct{}, maxBulkConcurrency)
-	var wg sync.WaitGroup
-
-	for i, featureReq := range req.Features {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(idx int, r Request) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			itemCtx := evalCtx
-			itemCtx.Context = r.Context
-			results[idx] = s.Evaluate(ctx, r, itemCtx)
-		}(i, featureReq)
+func (s *Service) ruleEnvironment(ctx context.Context, rule *feature.Rule, evalCtx EvalContext,
+	prepared PreparedExpressionInput, authenticated bool, segmentChecker engine.SegmentChecker,
+) (map[string]any, error) {
+	if len(rule.SourceBindings.Segments) > 0 {
+		prepared.Sources = nil
+		if _, err := ResolveSegmentSources(ctx, s.segmentSvc, rule.SourceBindings, &prepared); err != nil {
+			return nil, err
+		}
 	}
-
-	wg.Wait()
-	return BulkResult{Results: results}
+	env := engine.BuildEnv(evalCtx.Context, engine.ExpressionInputData(prepared),
+		authenticated, segmentChecker, nil)
+	if err := ResolveExternalAPIs(ctx, s.externalAPIResolver, rule.ExternalAPIBindings, env); err != nil {
+		return nil, err
+	}
+	return env, nil
 }
 
-// EvaluateAll evaluates all enabled features and returns only active ones.
-func (s *Service) EvaluateAll(ctx context.Context, req AllRequest, evalCtx EvalContext) AllResult {
-	now := time.Now().UTC()
-
-	features, err := s.featureRepo.ListEnabled(ctx)
-	if err != nil {
-		slog.Error("listing enabled features for eval/active", "error", err)
-		return AllResult{
-			Features:    []Result{},
-			Environment: evalCtx.Environment,
-			EvaluatedAt: now,
+// ResolveExternalAPIs attaches complete results to this rule's environment.
+// Missing results must never satisfy negated calls, including in the simulator.
+func ResolveExternalAPIs(ctx context.Context, resolver ExternalAPIResolver, bindings []feature.ExternalAPIBinding, env map[string]any) error {
+	if len(bindings) == 0 {
+		return nil
+	}
+	if resolver == nil {
+		return fmt.Errorf("external API resolver unavailable")
+	}
+	results := resolver.Resolve(ctx, bindings, env)
+	for _, binding := range bindings {
+		if _, ok := results[binding.ExternalAPIKey]; !ok {
+			return fmt.Errorf("missing external API result")
 		}
 	}
-
-	// Filter by tags: keep only features that have ALL requested tags
-	if len(req.Tags) > 0 {
-		filtered := features[:0]
-		for _, f := range features {
-			if hasAllTags(f.Tags, req.Tags) {
-				filtered = append(filtered, f)
-			}
-		}
-		features = filtered
-	}
-
-	results := make([]Result, len(features))
-	sem := make(chan struct{}, maxAllConcurrency)
-	var wg sync.WaitGroup
-
-	for i, f := range features {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(idx int, feat feature.Feature) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			results[idx] = s.evaluateFeature(ctx, &feat, evalCtx)
-		}(i, f)
-	}
-	wg.Wait()
-
-	// Collect only active results
-	active := make([]Result, 0, len(results))
-	for _, r := range results {
-		if isActiveResult(r) {
-			active = append(active, r)
-		}
-	}
-
-	return AllResult{
-		Features:       active,
-		TotalEvaluated: len(features),
-		TotalActive:    len(active),
-		Environment:    evalCtx.Environment,
-		EvaluatedAt:    now,
-	}
-}
-
-// evaluateFeature evaluates a single pre-loaded feature (skips repo lookup).
-//
-//nolint:funlen,gocognit,cyclop // Feature-level evaluation keeps all rule, rollout, and experiment decisions in one place.
-func (s *Service) evaluateFeature(ctx context.Context, f *feature.Feature, evalCtx EvalContext) (result Result) {
-	now := time.Now().UTC()
-	trace := s.startTrace(workspace.KeyFromContext(ctx), f.Key, evalCtx)
-	defer func() {
-		errorCode := ""
-		if result.Error != nil {
-			errorCode = result.Error.Code
-		}
-		trace.Finalize(string(result.Reason), errorCode, time.Since(now))
-	}()
-	ctx = observability.WithTraceRecorder(ctx, trace)
-
-	stepStart := time.Now()
-	authState, authErr := s.resolveAuthState(ctx, f, evalCtx)
-	trace.RecordComponent(observability.ComponentTrace{
-		Name:         "auth_validation",
-		CacheBackend: observability.CacheBackendRedis,
-		CacheEnabled: f.AuthProfileKey != "",
-		CacheStatus: func() observability.CacheStatus {
-			if f.AuthProfileKey == "" {
-				return observability.CacheStatusNotApplicable
-			}
-			if authErr != nil {
-				return observability.CacheStatusComputed
-			}
-			if authState.Cached {
-				trace.MarkUsedRedis()
-				return observability.CacheStatusHit
-			}
-			return observability.CacheStatusMiss
-		}(),
-		DurationMs: time.Since(stepStart).Milliseconds(),
-		Outcome:    "validated",
-	})
-	if authErr != nil {
-		return s.errorResult(f.Key, now, "AUTH_VALIDATION_FAILED", authErr.Error())
-	}
-
-	if unauthorizedResult, blocked := s.enforceAccessPolicy(f, authState, evalCtx, now); blocked {
-		return unauthorizedResult
-	}
-
-	// Scheduling: not yet active
-	if f.ActiveFrom != nil && now.Before(*f.ActiveFrom) {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.DefaultValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			Reason:      ReasonNotYetActive,
-			EvaluatedAt: now,
-			Metadata:    f.Metadata,
-		}
-	}
-
-	// Scheduling: expired
-	if f.ActiveUntil != nil && now.After(*f.ActiveUntil) {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.DefaultValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			Reason:      ReasonExpired,
-			EvaluatedAt: now,
-			Metadata:    f.Metadata,
-		}
-	}
-
-	// Environment mismatch
-	if len(f.Environments) > 0 && !slices.Contains(f.Environments, evalCtx.Environment) {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.DefaultValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			Reason:      ReasonEnvironmentMismatch,
-			EvaluatedAt: now,
-			Metadata:    f.Metadata,
-		}
-	}
-
-	// Trial: bypass rules if active
-	stepStart = time.Now()
-	trialActive, trialEndsAt := s.resolveTrial(ctx, f, now)
-	trace.RecordComponent(observability.ComponentTrace{
-		Name:         "trial_lookup",
-		CacheBackend: observability.CacheBackendNone,
-		CacheEnabled: false,
-		CacheStatus:  observability.CacheStatusComputed,
-		DurationMs:   time.Since(stepStart).Milliseconds(),
-		Outcome:      "resolved",
-	})
-	stepStart = time.Now()
-	tierKeys := s.resolveTierKeys(ctx, f.Key)
-	trace.RecordComponent(observability.ComponentTrace{
-		Name:         "tier_lookup",
-		CacheBackend: observability.CacheBackendNone,
-		CacheEnabled: false,
-		CacheStatus:  observability.CacheStatusComputed,
-		DurationMs:   time.Since(stepStart).Milliseconds(),
-		Outcome:      "resolved",
-	})
-	if trialActive && f.TrialValue != nil {
-		return Result{
-			FeatureKey:  f.Key,
-			Value:       f.TrialValue,
-			ValueType:   string(f.ValueType),
-			Environment: evalCtx.Environment,
-			InTrial:     true,
-			TrialEndsAt: trialEndsAt,
-			TierKeys:    tierKeys,
-			Metadata:    f.Metadata,
-			Reason:      ReasonTrialActive,
-			EvaluatedAt: now,
-		}
-	}
-
-	// Check for active experiment — overrides rules when running
-	userID := extractNamespaceID(evalCtx.Context, "user")
-	if result, ok := s.tryExperiment(ctx, f, userID, evalCtx, now); ok {
-		return result
-	}
-
-	// Pre-scan for inSegment() calls and batch resolve
-	segmentKeys := s.collectSegmentKeys(f.Rules)
-	tenantID := extractNamespaceID(evalCtx.Context, "tenant")
-	segmentResults := s.resolveSegments(ctx, segmentKeys, userID, tenantID)
-
-	// Resolve pack activations
-	campusID := extractNamespaceID(evalCtx.Context, "campus")
-	programID := extractNamespaceID(evalCtx.Context, "program")
-	stepStart = time.Now()
-	packKey := s.resolvePackActivation(ctx, f.Key, tenantID, campusID, programID)
-	trace.RecordComponent(observability.ComponentTrace{
-		Name:         "pack_activation",
-		CacheBackend: observability.CacheBackendNone,
-		CacheEnabled: false,
-		CacheStatus:  observability.CacheStatusComputed,
-		DurationMs:   time.Since(stepStart).Milliseconds(),
-		Outcome:      "resolved",
-	})
-
-	// Create segment checker function
-	segmentChecker := func(segKey string) bool {
-		if result, ok := segmentResults[segKey]; ok {
-			return result
-		}
-		return false
-	}
-
-	// Iterate rules by priority (ascending)
-	sortedRules := sortRulesByPriority(f.Rules)
-	for _, rule := range sortedRules {
-		ruleStart := time.Now()
-		ruleRecorder := trace.StartRule(rule.ID, rule.Priority)
-		ruleCtx := observability.WithRuleRecorder(ctx, ruleRecorder)
-		preparedInput := PrepareExpressionInput(f.InputContract, evalCtx.Input, authState, evalCtx.Context)
-		if _, err := ResolveSegmentSources(ruleCtx, s.segmentSvc, rule.SourceBindings, &preparedInput); err != nil {
-			s.logEvalError(ruleCtx, f.Key, rule.ID, err, evalCtx)
-			continue
-		}
-		// Resolve authenticated: true if auth profile validated OR bearer token present on public feature
-		authenticated := authState.Authenticated
-		if !authenticated && f.AuthProfileKey == "" {
-			if tokenPresent, ok := preparedInput.Derived["bearerTokenPresent"].(bool); ok && tokenPresent {
-				authenticated = true
-			}
-		}
-		noopExtAPI := engine.ExternalAPIChecker(func(string) bool { return false })
-		env := engine.BuildEnv(
-			evalCtx.Context,
-			engine.ExpressionInputData{
-				Headers:     preparedInput.Headers,
-				RequestBody: preparedInput.RequestBody,
-				Derived:     preparedInput.Derived,
-				Sources:     preparedInput.Sources,
-			},
-			authenticated,
-			segmentChecker,
-			noopExtAPI,
-		)
-		if len(rule.ExternalAPIBindings) > 0 && s.externalAPIResolver != nil {
-			extResults := s.externalAPIResolver.Resolve(ruleCtx, rule.ExternalAPIBindings, env)
-			env["externalApi"] = engine.ExternalAPIChecker(func(apiKey string) bool {
-				return extResults[apiKey]
-			})
-		}
-		matched, err := s.evaluateRule(ruleCtx, &rule, env, evalCtx, f.Key, f.RolloutSalt)
-		ruleRecorder.Finalize(matched, time.Since(ruleStart))
-		if err != nil {
-			s.logEvalError(ruleCtx, f.Key, rule.ID, err, evalCtx)
-			continue
-		}
-		if matched {
-			return Result{
-				FeatureKey:  f.Key,
-				Value:       rule.Value,
-				ValueType:   string(f.ValueType),
-				Environment: evalCtx.Environment,
-				MatchedRule: &MatchedRule{ID: rule.ID, Name: rule.Name},
-				PackGrant:   packKey,
-				TierKeys:    tierKeys,
-				Segments:    buildSegmentResults(segmentResults),
-				Metadata:    mergeMetadata(f.Metadata, rule.Metadata),
-				Reason:      ReasonMatchedRule,
-				EvaluatedAt: now,
-			}
-		}
-	}
-
-	// No match, return default
-	return Result{
-		FeatureKey:  f.Key,
-		Value:       f.DefaultValue,
-		ValueType:   string(f.ValueType),
-		Environment: evalCtx.Environment,
-		PackGrant:   packKey,
-		TierKeys:    tierKeys,
-		Segments:    buildSegmentResults(segmentResults),
-		Metadata:    f.Metadata,
-		Reason:      ReasonDefaultValue,
-		EvaluatedAt: now,
-	}
-}
-
-// isActiveResult returns true if the result represents an active feature.
-func isActiveResult(r Result) bool {
-	return r.Reason == ReasonMatchedRule || r.Reason == ReasonDefaultValue || r.Reason == ReasonExperiment || r.Reason == ReasonTrialActive
+	env["externalApi"] = engine.ExternalAPIChecker(func(key string) bool { return results[key] })
+	return nil
 }
 
 func (s *Service) enforceAccessPolicy(
@@ -721,12 +382,9 @@ func (s *Service) enforceAccessPolicy(
 func unauthorizedResult(f *feature.Feature, environment string, now time.Time, message string) Result {
 	return Result{
 		FeatureKey:  f.Key,
-		Value:       f.DefaultValue,
-		ValueType:   string(f.ValueType),
 		Environment: environment,
 		Reason:      ReasonUnauthorized,
 		EvaluatedAt: now,
-		Metadata:    f.Metadata,
 		Error: &EvalError{
 			Code:    "UNAUTHORIZED",
 			Message: message,
@@ -738,75 +396,110 @@ func (s *Service) resolveAuthState(
 	ctx context.Context,
 	f *feature.Feature,
 	evalCtx EvalContext,
+	trace observability.TraceRecorder,
 ) (AuthValidationResult, error) {
-	if f.AuthProfileKey == "" {
+	start := time.Now()
+	step := observability.ComponentTrace{
+		Name: "auth_validation", CacheBackend: observability.CacheBackendNone,
+		CacheStatus: observability.CacheStatusNotApplicable, Outcome: "validated",
+	}
+	if f.AuthProfileID == "" {
+		if f.AuthProfileKey != "" {
+			return AuthValidationResult{}, fmt.Errorf("feature is missing its auth profile identity")
+		}
+		trace.RecordComponent(step)
 		return AuthValidationResult{}, nil
 	}
 	if s.authValidator == nil {
 		return AuthValidationResult{}, fmt.Errorf("auth validation requested but validator is not configured")
 	}
-	result, err := s.authValidator.Validate(ctx, f.AuthProfileKey, evalCtx.Input)
+	result, err := evalCtx.authLookup.validate(ctx, s.authValidator, f.AuthProfileID, evalCtx.Input)
+	step.DurationMs = time.Since(start).Milliseconds()
+	if err == nil && result == nil {
+		err = fmt.Errorf("auth validator returned no result")
+	}
+	switch {
+	case err != nil:
+		step.Outcome = "error"
+	case result.CacheEnabled:
+		step.CacheBackend = observability.CacheBackendRedis
+		step.CacheEnabled = true
+		step.CacheStatus = observability.CacheStatusMiss
+		if result.Cached {
+			trace.MarkUsedRedis()
+			step.CacheStatus = observability.CacheStatusHit
+		}
+	default:
+		step.CacheStatus = observability.CacheStatusDisabled
+	}
+	trace.RecordComponent(step)
 	if err != nil {
 		return AuthValidationResult{}, err
-	}
-	if result == nil {
-		return AuthValidationResult{}, nil
 	}
 	return *result, nil
 }
 
 // hasAllTags returns true if featureTags contains every tag in requiredTags.
 func hasAllTags(featureTags, requiredTags []string) bool {
-	tagSet := make(map[string]struct{}, len(featureTags))
-	for _, t := range featureTags {
-		tagSet[t] = struct{}{}
-	}
+	// A feature can have at most ten tags. Avoid allocating a map per feature.
 	for _, t := range requiredTags {
-		if _, ok := tagSet[t]; !ok {
+		if !slices.Contains(featureTags, t) {
 			return false
 		}
 	}
 	return true
 }
 
-func (s *Service) evaluateRule(
-	ctx context.Context,
-	rule *feature.Rule,
-	env map[string]any,
-	evalCtx EvalContext,
-	featureKey,
-	rolloutSalt string,
-) (bool, error) {
-	// Skip disabled rules
-	if !rule.Enabled {
-		return false, nil
-	}
+// A request may share its base environment across rules. Record lookups and
+// external responses belong to one rule and never enter the shared environment.
+type ruleScope struct {
+	feature        *feature.Feature
+	input          EvalContext
+	auth           AuthValidationResult
+	segmentChecker engine.SegmentChecker
+	packs          []pack.Match
+	prepared       PreparedExpressionInput
+	baseEnv        map[string]any
+}
 
-	// Evaluate expression
-	ruleRecorder, _ := observability.RuleRecorderFromContext(ctx)
-	exprStart := time.Now()
-	result, compileCacheHit, err := s.engine.CompileAndRunWithStats(rule.Expression, env)
+func (s *Service) evaluateRule(ctx context.Context, rule *feature.Rule, scope *ruleScope) (bool, error) {
+	start := time.Now()
+	condition, hit, err := s.engine.Compile(rule.Expression)
+	if err != nil {
+		return false, fmt.Errorf("compiling rule %s: %w", rule.ID, err)
+	}
+	if err := condition.ValidateBindings(rule.ExternalAPIBindings); err != nil {
+		return false, err
+	}
+	compileDuration := time.Since(start)
+
+	if scope.prepared.Derived == nil {
+		scope.prepared = PrepareExpressionInput(scope.feature.InputContract, scope.input.Input, scope.auth, scope.input.Context)
+		SetPackFields(scope.prepared.Derived, scope.packs)
+	}
+	env := scope.baseEnv
+	hasBindings := len(rule.SourceBindings.Segments) > 0 || len(rule.ExternalAPIBindings) > 0
+	if env == nil || hasBindings {
+		env, err = s.ruleEnvironment(ctx, rule, scope.input, scope.prepared, scope.auth.Authenticated, scope.segmentChecker)
+		if err != nil {
+			return false, err
+		}
+		if !hasBindings {
+			scope.baseEnv = env
+		}
+	}
+	start = time.Now()
+	matched, err := condition.Run(env)
+	if recorder, ok := observability.RuleRecorderFromContext(ctx); ok && recorder != nil {
+		recorder.RecordExpression(compileDuration+time.Since(start), hit)
+	}
 	if err != nil {
 		return false, fmt.Errorf("evaluating rule %s expression: %w", rule.ID, err)
 	}
-	if ruleRecorder != nil {
-		ruleRecorder.RecordExpression(time.Since(exprStart), compileCacheHit)
-	}
-
-	matched, ok := result.(bool)
-	if !ok {
-		return false, fmt.Errorf("rule %s expression returned non-boolean: %T", rule.ID, result)
-	}
-
-	// Rollout percentage check: nil means 100% (apply to all).
-	// Empty userID skips the rollout check (include all anonymous users).
 	if matched && rule.RolloutPercentage != nil {
-		userID := extractNamespaceID(evalCtx.Context, "user")
-		if userID != "" && !isInRollout(featureKey, rolloutSalt, userID, *rule.RolloutPercentage) {
-			return false, nil
-		}
+		userID := extractNamespaceID(scope.input.Context, "user")
+		return isInRollout(scope.feature.Key, scope.feature.RolloutSalt, userID, *rule.RolloutPercentage), nil
 	}
-
 	return matched, nil
 }
 
@@ -814,11 +507,12 @@ func (s *Service) evaluateRule(
 // Returns true if hash % 100 < percentage. This is deterministic and monotonic:
 // increasing the percentage always includes all previously included users.
 func isInRollout(featureKey, salt, userID string, percentage int) bool {
-	if percentage >= 100 {
-		return true
-	}
 	if percentage <= 0 {
 		return false
+	}
+	// Positive rollouts include anonymous users, who have no stable bucket.
+	if percentage >= 100 || userID == "" {
+		return true
 	}
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(featureKey + ":" + salt + ":" + userID))
@@ -826,33 +520,36 @@ func isInRollout(featureKey, salt, userID string, percentage int) bool {
 }
 
 func (s *Service) collectSegmentKeys(rules []feature.Rule) []string {
-	keySet := make(map[string]bool)
-	for _, rule := range rules {
-		for _, key := range engine.ExtractInSegmentKeys(rule.Expression) {
-			keySet[key] = true
+	var keys []string
+	for i := range rules {
+		if rules[i].Enabled {
+			keys = append(keys, s.engine.SegmentKeys(rules[i].Expression)...)
 		}
-	}
-	keys := make([]string, 0, len(keySet))
-	for k := range keySet {
-		keys = append(keys, k)
 	}
 	return keys
 }
 
-func (s *Service) resolveSegments(ctx context.Context, segmentKeys []string, userID, tenantID string) map[string]bool {
-	results := make(map[string]bool, len(segmentKeys))
-	if userID == "" {
-		// No user in context, skip segment resolution
+// ResolveSegments loads membership for evaluation and the rule simulator.
+func ResolveSegments(ctx context.Context, svc *segment.Service, segmentKeys []string, userID, tenantID string, onLookup SegmentLookupFunc) map[string]bool {
+	if len(segmentKeys) == 0 {
+		return nil
+	}
+	results := make(map[string]bool)
+	if userID == "" || svc == nil {
+		// No user or segment source, skip segment resolution
 		for _, key := range segmentKeys {
 			results[key] = false
 		}
 		return results
 	}
 	for _, key := range segmentKeys {
-		if s.onSegmentLookup != nil {
-			s.onSegmentLookup(key)
+		if _, seen := results[key]; seen {
+			continue
 		}
-		isMember, err := s.segmentSvc.IsMember(ctx, key, userID, tenantID)
+		if onLookup != nil {
+			onLookup(ctx, key)
+		}
+		isMember, err := svc.IsMember(ctx, key, userID, tenantID)
 		if err != nil {
 			slog.Warn("checking segment membership", "segment", key, "error", err)
 			results[key] = false
@@ -873,44 +570,42 @@ func buildSegmentResults(memberships map[string]bool) []SegmentResult {
 
 // extractNamespaceID extracts a string ID from context[namespace].id.
 func extractNamespaceID(ctx map[string]any, namespace string) string {
-	if ctx == nil {
-		return ""
-	}
-	ns, ok := ctx[namespace]
-	if !ok {
-		return ""
-	}
-	m, ok := ns.(map[string]any)
-	if !ok {
-		return ""
-	}
-	v, ok := m["id"]
-	if !ok {
-		return ""
-	}
-	return fmt.Sprintf("%v", v)
+	return segment.FormatLookupKey(getNamespaceMap(ctx, namespace)["id"])
 }
 
 func mergeMetadata(featureMeta, ruleMeta map[string]any) map[string]any {
 	if featureMeta == nil && ruleMeta == nil {
 		return nil
 	}
-	merged := make(map[string]any)
+	merged := make(map[string]any, len(featureMeta)+len(ruleMeta))
 	for k, v := range featureMeta {
 		merged[k] = v
 	}
 	for k, v := range ruleMeta {
-		merged[k] = v
+		// The persisted editor tree contains rule operands, not client metadata.
+		if k != engine.ConditionsBuilderMetadataKey {
+			merged[k] = v
+		}
 	}
 	return merged
 }
 
 func sortRulesByPriority(rules []feature.Rule) []feature.Rule {
-	sorted := make([]feature.Rule, len(rules))
-	copy(sorted, rules)
-	slices.SortFunc(sorted, func(a, b feature.Rule) int {
-		return a.Priority - b.Priority
-	})
+	// Keep cached or imported snapshots in the same order as PostgreSQL.
+	compare := func(a, b feature.Rule) int {
+		if priority := cmp.Compare(a.Priority, b.Priority); priority != 0 {
+			return priority
+		}
+		if created := a.CreatedAt.Compare(b.CreatedAt); created != 0 {
+			return created
+		}
+		return cmp.Compare(a.ID, b.ID)
+	}
+	if slices.IsSortedFunc(rules, compare) {
+		return rules
+	}
+	sorted := slices.Clone(rules)
+	slices.SortStableFunc(sorted, compare)
 	return sorted
 }
 
@@ -927,36 +622,6 @@ func (s *Service) errorResult(featureKey string, evalTime time.Time, code, messa
 	}
 }
 
-// resolvePackActivation returns the pack key that grants the feature, if any.
-func (s *Service) resolvePackActivation(ctx context.Context, featureKey, tenantID, campusID, programID string) string {
-	if s.packSvc == nil {
-		return ""
-	}
-
-	activeKeys, err := s.packSvc.FindActiveFeatureKeys(ctx, tenantID, campusID, programID)
-	if err != nil {
-		slog.Warn("resolving pack activations", "featureKey", featureKey, "error", err)
-		return ""
-	}
-
-	if slices.Contains(activeKeys, featureKey) {
-		// Find which pack grants this feature to provide the pack key
-		packs, err := s.packSvc.FindByFeatureKey(ctx, featureKey)
-		if err != nil {
-			slog.Warn("finding pack by feature key", "featureKey", featureKey, "error", err)
-			return ""
-		}
-		for _, p := range packs {
-			if p.Enabled {
-				return p.Key
-			}
-		}
-		return ""
-	}
-
-	return ""
-}
-
 // tryExperiment checks if the feature has a running experiment and, if so,
 // assigns the user to a variant. Returns (result, true) when experiment applies.
 // The experiment overrides normal rules evaluation while running.
@@ -965,12 +630,12 @@ func (s *Service) tryExperiment(ctx context.Context, f *feature.Feature, userID 
 		return Result{}, false
 	}
 
-	exp, err := s.experimentSvc.FindRunningByFeatureKey(ctx, f.Key)
+	exp, err := s.runningExperiment(ctx, f.Key, evalCtx)
 	if err != nil {
 		slog.Warn("checking running experiment", "featureKey", f.Key, "error", err)
 		return Result{}, false
 	}
-	if exp == nil {
+	if exp == nil || exp.FeatureID != f.ID || len(exp.Variants) == 0 {
 		return Result{}, false
 	}
 
@@ -986,19 +651,15 @@ func (s *Service) tryExperiment(ctx context.Context, f *feature.Feature, userID 
 		}
 	}
 
-	// Record exposure asynchronously (fire-and-forget)
-	bgCtx := workspace.WithKey(context.Background(), workspace.KeyFromContext(ctx))
-	go func() {
-		exposure := &experiment.Exposure{
-			ExperimentID: exp.ID,
-			FeatureKey:   f.Key,
-			UserID:       userID,
-			VariantKey:   variantKey,
-		}
-		if expErr := s.experimentSvc.RecordExposure(bgCtx, exposure); expErr != nil {
-			slog.Error("recording experiment exposure", "experimentId", exp.ID, "error", expErr)
-		}
-	}()
+	if !f.ValueType.Accepts(value) {
+		slog.Warn("ignoring incompatible experiment variant", "featureKey", f.Key, "experimentId", exp.ID, "variant", variantKey)
+		return Result{}, false
+	}
+
+	// Persist before returning the assigned variant so an immediate conversion can find it.
+	s.recordExposure(ctx, &experiment.Exposure{
+		ExperimentID: exp.ID, FeatureKey: f.Key, UserID: userID, VariantKey: variantKey,
+	})
 
 	return Result{
 		FeatureKey:  f.Key,
@@ -1016,37 +677,21 @@ func (s *Service) tryExperiment(ctx context.Context, f *feature.Feature, userID 
 }
 
 // resolveTrial checks feature-level and pack-level trials. Feature trial takes priority.
-func (s *Service) resolveTrial(ctx context.Context, f *feature.Feature, now time.Time) (bool, *time.Time) {
-	// Feature-level trial takes priority
+func resolveTrial(f *feature.Feature, packs []pack.Match, now time.Time) *time.Time {
 	if f.TrialUntil != nil && now.Before(*f.TrialUntil) {
-		return true, f.TrialUntil
+		return f.TrialUntil
 	}
-	// Pack-level trial
-	if s.packSvc == nil {
-		return false, nil
-	}
-	packs, err := s.packSvc.FindByFeatureKey(ctx, f.Key)
-	if err != nil {
-		slog.Warn("resolving pack trial", "featureKey", f.Key, "error", err)
-		return false, nil
-	}
+	var end *time.Time
 	for _, p := range packs {
-		if p.Enabled && p.TrialUntil != nil && now.Before(*p.TrialUntil) {
-			return true, p.TrialUntil
+		if p.Granted && p.TrialUntil != nil && now.Before(*p.TrialUntil) && (end == nil || end.Before(*p.TrialUntil)) {
+			end = p.TrialUntil
 		}
 	}
-	return false, nil
+	return end
 }
 
 // resolveTierKeys collects unique tier keys from packs that contain the feature.
-func (s *Service) resolveTierKeys(ctx context.Context, featureKey string) []string {
-	if s.packSvc == nil {
-		return nil
-	}
-	packs, err := s.packSvc.FindByFeatureKey(ctx, featureKey)
-	if err != nil {
-		return nil
-	}
+func resolveTierKeys(packs []pack.Match) []string {
 	var tierKeys []string
 	seen := make(map[string]bool)
 	for _, p := range packs {
@@ -1059,24 +704,26 @@ func (s *Service) resolveTierKeys(ctx context.Context, featureKey string) []stri
 }
 
 func (s *Service) logEvalError(ctx context.Context, featureKey, ruleID string, err error, evalCtx EvalContext) {
+	if s.auditSvc == nil {
+		slog.WarnContext(ctx, "rule evaluation failed without an audit store", "featureKey", featureKey, "ruleID", ruleID)
+		return
+	}
 	tenantID := extractNamespaceID(evalCtx.Context, "tenant")
 	campusID := extractNamespaceID(evalCtx.Context, "campus")
 	programID := extractNamespaceID(evalCtx.Context, "program")
-	bgCtx := workspace.WithKey(context.Background(), workspace.KeyFromContext(ctx))
-
-	go func() {
-		evalErr := &audit.EvalError{
-			FeatureKey: featureKey,
-			RuleID:     ruleID,
-			ErrorType:  audit.ErrorTypeExpression,
-			Message:    err.Error(),
-			TenantID:   tenantID,
-			CampusID:   campusID,
-			ProgramID:  programID,
-			RequestID:  evalCtx.RequestID,
-		}
+	evalErr := &audit.EvalError{
+		FeatureKey: featureKey,
+		RuleID:     ruleID,
+		ErrorType:  audit.ErrorTypeExpression,
+		Message:    err.Error(),
+		TenantID:   tenantID,
+		CampusID:   campusID,
+		ProgramID:  programID,
+		RequestID:  evalCtx.RequestID,
+	}
+	background.Go(ctx, func(bgCtx context.Context) {
 		if logErr := s.auditSvc.LogError(bgCtx, evalErr); logErr != nil {
 			slog.Error("logging eval error", "error", logErr)
 		}
-	}()
+	})
 }

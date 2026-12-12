@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/rendis/feature-evaluator/internal/domain/workspace"
 	redisclient "github.com/rendis/feature-evaluator/internal/storage/redis"
 )
 
@@ -26,132 +27,138 @@ const (
 
 // Event represents a single evaluation metric event.
 type Event struct {
-	FeatureKey  string
-	Reason      string
-	TenantID    string
-	Environment string
-	HasError    bool
-	CacheHit    bool
-	CacheMiss   bool
-	SegmentKey  string
+	WorkspaceKey string
+	FeatureKey   string
+	Reason       string
+	TenantID     string
+	Environment  string
+	ErrorCode    string
+	CacheHit     bool
+	CacheMiss    bool
+	SegmentKey   string
+
+	oversizedTenant      bool
+	oversizedEnvironment bool
 }
 
 // latencyEvent records external call latency.
 type latencyEvent struct {
-	ms float64
+	workspaceKey string
+	ms           float64
 }
 
 // cbEvent records circuit breaker state changes.
 type cbEvent struct {
-	open bool
+	workspaceKey string
+	open         bool
 }
 
 // rlEvent records rate limit rejections.
-type rlEvent struct{}
+type rlEvent struct {
+	workspaceKey string
+}
 
 // Collector collects evaluation metrics and writes them to Redis in batches.
 type Collector struct {
-	rdb *redisclient.Client
+	rdb       *redis.Client
+	available func(context.Context) bool
 
 	events    chan Event
 	latencies chan latencyEvent
 	cbEvents  chan cbEvent
 	rlEvents  chan rlEvent
 
-	stop chan struct{}
-	done chan struct{}
+	startOnce sync.Once
+	stopOnce  sync.Once
+	stop      chan struct{}
+	done      chan struct{}
 
 	mu           sync.Mutex
 	lastWarnTime time.Time
-	ttlSet       map[string]bool // tracks keys that already have TTL set today
-	ttlDay       string          // date string for ttlSet
 }
 
 // NewCollector creates a new metrics Collector.
 func NewCollector(rdb *redisclient.Client) *Collector {
+	return newCollector(rdb.Underlying(), rdb.CanUse)
+}
+
+func newCollector(rdb *redis.Client, available func(context.Context) bool) *Collector {
 	return &Collector{
 		rdb:       rdb,
+		available: available,
 		events:    make(chan Event, chanCapacity),
 		latencies: make(chan latencyEvent, chanCapacity),
 		cbEvents:  make(chan cbEvent, chanCapacity),
 		rlEvents:  make(chan rlEvent, chanCapacity),
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
-		ttlSet:    make(map[string]bool),
 	}
 }
 
 // Start begins the background flush goroutine.
 func (c *Collector) Start() {
-	go c.loop()
+	c.startOnce.Do(func() { go c.loop() })
 }
 
 // Stop signals the background goroutine to drain and exit.
 func (c *Collector) Stop() {
-	close(c.stop)
+	c.Start()
+	c.stopOnce.Do(func() { close(c.stop) })
 	<-c.done
 }
 
 // Record enqueues an evaluation event. Non-blocking; drops if buffer full.
 func (c *Collector) Record(e Event) {
+	e.boundLabels()
 	select {
 	case c.events <- e:
 	default:
-		c.warnDrop()
+		c.warnDrop("buffer full")
 	}
 }
 
 // RecordCacheAccess records a cache hit or miss.
-func (c *Collector) RecordCacheAccess(hit bool) {
-	e := Event{CacheHit: hit, CacheMiss: !hit}
-	select {
-	case c.events <- e:
-	default:
-		c.warnDrop()
-	}
+func (c *Collector) RecordCacheAccess(ctx context.Context, hit bool) {
+	c.Record(Event{WorkspaceKey: workspace.KeyFromContext(ctx), CacheHit: hit, CacheMiss: !hit})
 }
 
 // RecordRateLimitReject records a rate limit rejection.
-func (c *Collector) RecordRateLimitReject() {
+func (c *Collector) RecordRateLimitReject(ctx context.Context) {
 	select {
-	case c.rlEvents <- rlEvent{}:
+	case c.rlEvents <- rlEvent{workspaceKey: workspace.KeyFromContext(ctx)}:
 	default:
-		c.warnDrop()
+		c.warnDrop("buffer full")
 	}
 }
 
 // RecordExternalLatency records an external call latency sample.
-func (c *Collector) RecordExternalLatency(d time.Duration) {
+func (c *Collector) RecordExternalLatency(workspaceKey string, d time.Duration) {
 	select {
-	case c.latencies <- latencyEvent{ms: float64(d.Milliseconds())}:
+	case c.latencies <- latencyEvent{workspaceKey: workspaceKey, ms: float64(d) / float64(time.Millisecond)}:
 	default:
-		c.warnDrop()
+		c.warnDrop("buffer full")
 	}
 }
 
 // RecordCircuitBreakerEvent records a circuit breaker open or close.
-func (c *Collector) RecordCircuitBreakerEvent(opened bool) {
+func (c *Collector) RecordCircuitBreakerEvent(workspaceKey string, opened bool) {
 	select {
-	case c.cbEvents <- cbEvent{open: opened}:
+	case c.cbEvents <- cbEvent{workspaceKey: workspaceKey, open: opened}:
 	default:
-		c.warnDrop()
+		c.warnDrop("buffer full")
 	}
 }
 
 // RecordSegmentLookup records a segment lookup.
-func (c *Collector) RecordSegmentLookup(segmentKey string) {
-	select {
-	case c.events <- Event{SegmentKey: segmentKey}:
-	default:
-		c.warnDrop()
-	}
+func (c *Collector) RecordSegmentLookup(ctx context.Context, segmentKey string) {
+	c.Record(Event{WorkspaceKey: workspace.KeyFromContext(ctx), SegmentKey: segmentKey})
 }
 
-func (c *Collector) warnDrop() {
+func (c *Collector) warnDrop(reason string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if time.Since(c.lastWarnTime) > warnThrottle {
-		slog.Warn("metrics collector: buffer full, dropping event")
+		slog.Warn("metrics collector: dropping events", "reason", reason)
 		c.lastWarnTime = time.Now()
 	}
 }
@@ -163,36 +170,36 @@ func (c *Collector) loop() {
 	defer ticker.Stop()
 
 	var (
-		evalBuf []Event
-		latBuf  []latencyEvent
-		cbBuf   []cbEvent
-		rlCount int
+		evalBuf  []Event
+		latBuf   []latencyEvent
+		cbBuf    []cbEvent
+		rlCounts = make(map[string]int64)
 	)
 
 	flush := func() {
-		if len(evalBuf) == 0 && len(latBuf) == 0 && len(cbBuf) == 0 && rlCount == 0 {
+		if len(evalBuf) == 0 && len(latBuf) == 0 && len(cbBuf) == 0 && len(rlCounts) == 0 {
 			return
 		}
-		c.flush(evalBuf, latBuf, cbBuf, rlCount)
+		c.flush(evalBuf, latBuf, cbBuf, rlCounts)
+		clear(evalBuf)
+		clear(latBuf)
+		clear(cbBuf)
 		evalBuf = evalBuf[:0]
 		latBuf = latBuf[:0]
 		cbBuf = cbBuf[:0]
-		rlCount = 0
+		clear(rlCounts)
 	}
 
 	for {
 		select {
 		case e := <-c.events:
 			evalBuf = append(evalBuf, e)
-			if len(evalBuf) >= batchSize {
-				flush()
-			}
 		case l := <-c.latencies:
 			latBuf = append(latBuf, l)
 		case cb := <-c.cbEvents:
 			cbBuf = append(cbBuf, cb)
-		case <-c.rlEvents:
-			rlCount++
+		case e := <-c.rlEvents:
+			rlCounts[e.workspaceKey]++
 		case <-ticker.C:
 			flush()
 		case <-c.stop:
@@ -206,8 +213,8 @@ func (c *Collector) loop() {
 					latBuf = append(latBuf, l)
 				case cb := <-c.cbEvents:
 					cbBuf = append(cbBuf, cb)
-				case <-c.rlEvents:
-					rlCount++
+				case e := <-c.rlEvents:
+					rlCounts[e.workspaceKey]++
 				default:
 					break drainLoop
 				}
@@ -215,82 +222,64 @@ func (c *Collector) loop() {
 			flush()
 			return
 		}
+		if len(evalBuf)+len(latBuf)+len(cbBuf)+len(rlCounts) >= batchSize {
+			flush()
+		}
 	}
 }
 
-//nolint:cyclop,gocognit // This is a single Redis batch writer that keeps metric aggregation in one place.
-func (c *Collector) flush(events []Event, latencies []latencyEvent, cbEvents []cbEvent, rlCount int) {
-	if !c.rdb.Available() {
-		c.warnDrop()
+func (c *Collector) flush(events []Event, latencies []latencyEvent, cbEvents []cbEvent, rlCounts map[string]int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if !c.available(ctx) {
+		c.warnDrop("redis unavailable")
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+	now := time.Now().UTC()
+	day := now.Format(time.DateOnly)
+	// Keep seven UTC day buckets. Each write uses the same expiration for its bucket.
+	expiresAt := now.Truncate(24 * time.Hour).Add(metricTTL)
+	pipe := c.rdb.TxPipeline()
 
-	day := time.Now().UTC().Format("2006-01-02")
-	c.resetTTLSetIfNewDay(day)
+	touched := make(map[string]struct{})
+	track := func(key string) string {
+		touched[key] = struct{}{}
+		return key
+	}
 
-	pipe := c.rdb.Underlying().Pipeline()
-
+	labels := make(dimensionBatch)
 	for _, e := range events {
-		// Pure cache-only events (from RecordCacheAccess)
-		if e.CacheHit && e.FeatureKey == "" {
-			c.incrWithTTL(pipe, day, "cache:hit", 1)
-			continue
-		}
-		if e.CacheMiss && e.FeatureKey == "" {
-			c.incrWithTTL(pipe, day, "cache:miss", 1)
-			continue
-		}
-
-		// Segment-only events (from RecordSegmentLookup)
-		if e.SegmentKey != "" && e.FeatureKey == "" {
-			c.zincrWithTTL(pipe, day, "seg:lookup", e.SegmentKey, 1)
-			continue
-		}
-
-		// Full evaluation event
-		if e.FeatureKey != "" {
-			// Tier 1
-			c.incrWithTTL(pipe, day, "eval:daily", 1)
-			c.zincrWithTTL(pipe, day, "eval:feature", e.FeatureKey, 1)
-			if e.Reason != "" {
-				c.hincrWithTTL(pipe, day, "eval:reason", e.Reason, 1)
-			}
-
-			// Tier 2
-			if e.TenantID != "" {
-				c.zincrWithTTL(pipe, day, "eval:tenant", e.TenantID, 1)
-			}
-			if e.Environment != "" {
-				c.hincrWithTTL(pipe, day, "eval:env", e.Environment, 1)
-			}
-		}
+		recordEvent(ctx, pipe, labels, e, func(suffix string) string {
+			return track(workspaceMetricKey(e.WorkspaceKey, day, suffix))
+		})
 	}
 
-	// Latency samples
-	if len(latencies) > 0 {
-		latKey := c.key(day, "ext:latency")
-		for _, l := range latencies {
-			pipe.RPush(ctx, latKey, l.ms)
-		}
-		pipe.LTrim(ctx, latKey, -int64(latencyCap), -1)
-		c.ensureTTL(pipe, day, "ext:latency")
+	labels.write(ctx, pipe, day, track)
+
+	latencyKeys := make(map[string]struct{})
+	for _, l := range latencies {
+		key := track(workspaceMetricKey(l.workspaceKey, day, "ext:latency"))
+		latencyKeys[key] = struct{}{}
+		pipe.RPush(ctx, key, l.ms)
+	}
+	for key := range latencyKeys {
+		pipe.LTrim(ctx, key, -int64(latencyCap), -1)
 	}
 
-	// Circuit breaker events
 	for _, cb := range cbEvents {
 		field := "close"
 		if cb.open {
 			field = "open"
 		}
-		c.hincrWithTTL(pipe, day, "ext:cb", field, 1)
+		pipe.HIncrBy(ctx, track(workspaceMetricKey(cb.workspaceKey, day, "ext:cb")), field, 1)
 	}
 
-	// Rate limit rejections
-	if rlCount > 0 {
-		c.incrWithTTL(pipe, day, "rl:reject", int64(rlCount))
+	for workspaceKey, count := range rlCounts {
+		pipe.IncrBy(ctx, track(workspaceMetricKey(workspaceKey, day, "rl:reject")), count)
+	}
+	for key := range touched {
+		pipe.ExpireAt(ctx, key, expiresAt)
 	}
 
 	if _, err := pipe.Exec(ctx); err != nil {
@@ -303,45 +292,30 @@ func (c *Collector) flush(events []Event, latencies []latencyEvent, cbEvents []c
 	}
 }
 
-func (c *Collector) key(day, suffix string) string {
-	return fmt.Sprintf("%s%s:{%s}", keyPrefix, suffix, day)
-}
-
-func (c *Collector) incrWithTTL(pipe redis.Pipeliner, day, suffix string, val int64) {
-	k := c.key(day, suffix)
-	pipe.IncrBy(context.Background(), k, val)
-	c.ensureTTL(pipe, day, suffix)
-}
-
-func (c *Collector) zincrWithTTL(pipe redis.Pipeliner, day, suffix, member string, val float64) {
-	k := c.key(day, suffix)
-	pipe.ZIncrBy(context.Background(), k, val, member)
-	c.ensureTTL(pipe, day, suffix)
-}
-
-func (c *Collector) hincrWithTTL(pipe redis.Pipeliner, day, suffix, field string, val int64) {
-	k := c.key(day, suffix)
-	pipe.HIncrBy(context.Background(), k, field, val)
-	c.ensureTTL(pipe, day, suffix)
-}
-
-func (c *Collector) ensureTTL(pipe redis.Pipeliner, day, suffix string) {
-	ttlKey := day + ":" + suffix
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ttlSet[ttlKey] {
-		return
+func workspaceMetricKey(workspaceKey, day, suffix string) string {
+	if workspaceKey == "" {
+		workspaceKey = workspace.DefaultKey
 	}
-	c.ttlSet[ttlKey] = true
-	pipe.Expire(context.Background(), c.key(day, suffix), metricTTL)
+	return fmt.Sprintf("%sws:%s:%s:{%s}", keyPrefix, workspaceKey, suffix, day)
 }
 
-func (c *Collector) resetTTLSetIfNewDay(day string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ttlDay != day {
-		c.ttlSet = make(map[string]bool)
-		c.ttlDay = day
+func recordEvent(ctx context.Context, pipe redis.Pipeliner, labels dimensionBatch, event Event, key func(string) string) {
+	switch {
+	case event.FeatureKey != "" || event.ErrorCode != "":
+		pipe.Incr(ctx, key("eval:daily"))
+		if event.FeatureKey != "" {
+			pipe.ZIncrBy(ctx, key("eval:feature"), 1, event.FeatureKey)
+		}
+		if event.Reason != "" {
+			pipe.HIncrBy(ctx, key("eval:reason"), event.Reason, 1)
+		}
+		labels.add(event)
+	case event.CacheHit:
+		pipe.Incr(ctx, key("cache:hit"))
+	case event.CacheMiss:
+		pipe.Incr(ctx, key("cache:miss"))
+	case event.SegmentKey != "":
+		pipe.ZIncrBy(ctx, key("seg:lookup"), 1, event.SegmentKey)
 	}
 }
 
@@ -349,41 +323,28 @@ func (c *Collector) resetTTLSetIfNewDay(day string) {
 
 // DailyCount returns the total eval count for a date.
 func (c *Collector) DailyCount(ctx context.Context, day string) int64 {
-	val, err := c.rdb.Underlying().Get(ctx, c.key(day, "eval:daily")).Int64()
+	val, err := c.rdb.Get(ctx, workspaceMetricKey(workspace.KeyFromContext(ctx), day, "eval:daily")).Int64()
 	if err != nil {
 		return 0
 	}
 	return val
 }
 
+// DailyEvaluationCount holds the totals for one date in a workspace.
+type DailyEvaluationCount struct {
+	Date   string `json:"date"`
+	Total  int64  `json:"total"`
+	Errors int64  `json:"errors"`
+}
+
 // ReasonBreakdown returns the reason counts for a date.
 func (c *Collector) ReasonBreakdown(ctx context.Context, day string) map[string]int64 {
-	return c.hgetAllInt(ctx, c.key(day, "eval:reason"))
-}
-
-// TopFeatures returns the top N features by eval count for a date.
-func (c *Collector) TopFeatures(ctx context.Context, day string, limit int) []MemberCount {
-	return c.zrevrangeWithScores(ctx, c.key(day, "eval:feature"), limit)
-}
-
-// TopTenants returns the top N tenants by eval count for a date.
-func (c *Collector) TopTenants(ctx context.Context, day string, limit int) []MemberCount {
-	return c.zrevrangeWithScores(ctx, c.key(day, "eval:tenant"), limit)
-}
-
-// EnvironmentBreakdown returns environment counts for a date.
-func (c *Collector) EnvironmentBreakdown(ctx context.Context, day string) map[string]int64 {
-	return c.hgetAllInt(ctx, c.key(day, "eval:env"))
-}
-
-// SegmentLookupTop returns the top N segments by lookup frequency for a date.
-func (c *Collector) SegmentLookupTop(ctx context.Context, day string, limit int) []MemberCount {
-	return c.zrevrangeWithScores(ctx, c.key(day, "seg:lookup"), limit)
+	return c.hgetAllInt(ctx, workspaceMetricKey(workspace.KeyFromContext(ctx), day, "eval:reason"))
 }
 
 // CacheHits returns cache hits for a date.
 func (c *Collector) CacheHits(ctx context.Context, day string) int64 {
-	val, err := c.rdb.Underlying().Get(ctx, c.key(day, "cache:hit")).Int64()
+	val, err := c.rdb.Get(ctx, workspaceMetricKey(workspace.KeyFromContext(ctx), day, "cache:hit")).Int64()
 	if err != nil {
 		return 0
 	}
@@ -392,7 +353,7 @@ func (c *Collector) CacheHits(ctx context.Context, day string) int64 {
 
 // CacheMisses returns cache misses for a date.
 func (c *Collector) CacheMisses(ctx context.Context, day string) int64 {
-	val, err := c.rdb.Underlying().Get(ctx, c.key(day, "cache:miss")).Int64()
+	val, err := c.rdb.Get(ctx, workspaceMetricKey(workspace.KeyFromContext(ctx), day, "cache:miss")).Int64()
 	if err != nil {
 		return 0
 	}
@@ -401,67 +362,49 @@ func (c *Collector) CacheMisses(ctx context.Context, day string) int64 {
 
 // RateLimitRejects returns rate limit rejections for a date.
 func (c *Collector) RateLimitRejects(ctx context.Context, day string) int64 {
-	val, err := c.rdb.Underlying().Get(ctx, c.key(day, "rl:reject")).Int64()
+	val, err := c.rdb.Get(ctx, workspaceMetricKey(workspace.KeyFromContext(ctx), day, "rl:reject")).Int64()
 	if err != nil {
 		return 0
 	}
 	return val
 }
 
-// ExternalLatencyPercentiles returns p50 and p95 latency (ms) for a date.
-func (c *Collector) ExternalLatencyPercentiles(ctx context.Context, day string) (p50, p95 float64) {
-	vals, err := c.rdb.Underlying().LRange(ctx, c.key(day, "ext:latency"), 0, -1).Result()
-	if err != nil || len(vals) == 0 {
-		return 0, 0
+// ExternalLatencyPercentiles returns p50, p95 (ms) and the valid sample count for a date.
+func (c *Collector) ExternalLatencyPercentiles(ctx context.Context, day string) (p50, p95 float64, count int) {
+	vals, err := c.rdb.LRange(ctx, workspaceMetricKey(workspace.KeyFromContext(ctx), day, "ext:latency"), -latencyCap, -1).Result()
+	if err != nil {
+		return 0, 0, 0
 	}
+	return latencySummary(vals)
+}
+
+func latencySummary(vals []string) (p50, p95 float64, count int) {
 	samples := make([]float64, 0, len(vals))
 	for _, v := range vals {
 		f, err := strconv.ParseFloat(v, 64)
-		if err == nil {
+		if err == nil && f >= 0 && !math.IsInf(f, 0) {
 			samples = append(samples, f)
 		}
 	}
-	if len(samples) == 0 {
-		return 0, 0
-	}
 	sort.Float64s(samples)
-	p50 = percentile(samples, 50)
-	p95 = percentile(samples, 95)
-	return p50, p95
+	return percentile(samples, 50), percentile(samples, 95), len(samples)
 }
 
 // CircuitBreakerCounts returns open/close event counts for a date.
 func (c *Collector) CircuitBreakerCounts(ctx context.Context, day string) (openCount, closeCount int64) {
-	m := c.hgetAllInt(ctx, c.key(day, "ext:cb"))
+	m := c.hgetAllInt(ctx, workspaceMetricKey(workspace.KeyFromContext(ctx), day, "ext:cb"))
 	return m["open"], m["close"]
 }
 
-// MemberCount holds a sorted set member and its score.
-type MemberCount struct {
-	Member string  `json:"member"`
-	Count  float64 `json:"count"`
-}
-
-func (c *Collector) zrevrangeWithScores(ctx context.Context, key string, limit int) []MemberCount {
-	results, err := c.rdb.Underlying().ZRevRangeWithScores(ctx, key, 0, int64(limit-1)).Result()
-	if err != nil {
-		return nil
-	}
-	out := make([]MemberCount, 0, len(results))
-	for _, z := range results {
-		out = append(out, MemberCount{
-			Member: z.Member.(string),
-			Count:  z.Score,
-		})
-	}
-	return out
-}
-
 func (c *Collector) hgetAllInt(ctx context.Context, key string) map[string]int64 {
-	m, err := c.rdb.Underlying().HGetAll(ctx, key).Result()
+	m, err := c.rdb.HGetAll(ctx, key).Result()
 	if err != nil {
 		return nil
 	}
+	return parseCounters(m)
+}
+
+func parseCounters(m map[string]string) map[string]int64 {
 	out := make(map[string]int64, len(m))
 	for k, v := range m {
 		n, _ := strconv.ParseInt(v, 10, 64)

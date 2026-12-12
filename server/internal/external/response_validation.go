@@ -3,25 +3,24 @@ package external
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"reflect"
-	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/ast"
+	"github.com/expr-lang/expr/file"
 	"github.com/expr-lang/expr/parser"
+	"github.com/expr-lang/expr/parser/lexer"
+	"github.com/expr-lang/expr/vm"
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/rendis/feature-evaluator/internal/domain/externalapi"
 	"github.com/rendis/feature-evaluator/internal/engine"
 )
-
-var responseExpressionFunctionAliases = map[*regexp.Regexp]string{
-	regexp.MustCompile(`\bcontains\s*\(`):   "fe_contains(",
-	regexp.MustCompile(`\bstartsWith\s*\(`): "fe_startsWith(",
-	regexp.MustCompile(`\bendsWith\s*\(`):   "fe_endsWith(",
-}
 
 // APIFinalEvaluation summarizes the final boolean produced by the test flow.
 type APIFinalEvaluation struct {
@@ -54,43 +53,47 @@ type APIEvaluationDetails struct {
 	Expression APIExpressionValidationDetails `json:"expression"`
 }
 
+// Programs keep their source. Evaluate unusually large expressions without retaining them.
+const maxCachedResponseSource = 16 << 10
+
+var responsePrograms = func() *lru.Cache[string, *vm.Program] {
+	cache, err := lru.New[string, *vm.Program](256)
+	if err != nil {
+		panic(err)
+	}
+	return cache
+}()
+
 // ValidateResponseExpression checks whether a response-body expression is syntactically valid.
 func ValidateResponseExpression(expression string) error {
-	if err := engine.ValidateExpression(expression); err != nil {
-		return fmt.Errorf("response condition security check failed: %w", err)
+	_, err := responseProgram(expression)
+	return err
+}
+
+func responseProgram(expression string) (*vm.Program, error) {
+	if program, ok := responsePrograms.Get(expression); ok {
+		return program, nil
 	}
 
-	compiledExpression := normalizeResponseExpression(expression)
-	responseHeaders := map[string]any{}
-	env := map[string]any{
-		"response": map[string]any{
-			"status": http.StatusOK,
-			"header": responseHeaders,
-			"body":   map[string]any{},
-		},
-		"responseText": "",
-		"vars":         map[string]any{},
-		"http": map[string]any{
-			"status":  http.StatusOK,
-			"headers": responseHeaders,
-		},
+	normalized := normalizeResponseExpression(expression)
+	if err := engine.ValidateExpression(normalized); err != nil {
+		var syntaxError *file.Error
+		if errors.As(err, &syntaxError) {
+			return nil, fmt.Errorf("invalid response condition: %w", err)
+		}
+		return nil, fmt.Errorf("response condition security check failed: %w", err)
 	}
-	for key, value := range engine.BuiltinFunctions(nil, nil) {
-		env[key] = value
+
+	// Compile against the same dynamic shape, never a request's body, headers or vars.
+	env := responseExpressionEnv([]byte("{}"), http.StatusOK, nil, nil)
+	program, err := expr.Compile(normalized, expr.Env(env), expr.AllowUndefinedVariables())
+	if err != nil {
+		return nil, fmt.Errorf("invalid response condition: %w", err)
 	}
-	if containsFn, ok := env["contains"]; ok {
-		env["fe_contains"] = containsFn
+	if len(expression) <= maxCachedResponseSource && len(normalized) <= maxCachedResponseSource {
+		responsePrograms.Add(expression, program)
 	}
-	if startsWithFn, ok := env["startsWith"]; ok {
-		env["fe_startsWith"] = startsWithFn
-	}
-	if endsWithFn, ok := env["endsWith"]; ok {
-		env["fe_endsWith"] = endsWithFn
-	}
-	if _, err := expr.Compile(compiledExpression, expr.Env(env), expr.AllowUndefinedVariables()); err != nil {
-		return fmt.Errorf("invalid response condition: %w", err)
-	}
-	return nil
+	return program, nil
 }
 
 // EvaluateExternalAPIResponse validates the HTTP status and/or body using the external API definition.
@@ -133,7 +136,7 @@ func evaluateExternalAPIResponseDetailed(
 	httpStatus int,
 	headers http.Header,
 	vars map[string]any,
-	captureExpressionError bool,
+	debug bool,
 ) (APIEvaluationDetails, error) {
 	details := APIEvaluationDetails{
 		Final: APIFinalEvaluation{Mode: validation.Mode},
@@ -169,10 +172,11 @@ func evaluateExternalAPIResponseDetailed(
 			httpStatus,
 			headers,
 			vars,
+			debug,
 		)
 		details.Expression.ResolvedExpression = resolvedExpression
 		if err != nil {
-			if !captureExpressionError {
+			if !debug {
 				return details, err
 			}
 
@@ -221,14 +225,19 @@ func evaluateBodyValidation(
 	httpStatus int,
 	headers http.Header,
 	vars map[string]any,
+	debug bool,
 ) (bool, string, error) {
-	if err := ValidateResponseExpression(expression); err != nil {
+	program, err := responseProgram(expression)
+	if err != nil {
 		return false, "", err
 	}
 
 	env := responseExpressionEnv(responseBody, httpStatus, headers, vars)
-	resolvedExpression := resolveExpressionWithValues(expression, env)
-	result, err := expr.Eval(normalizeResponseExpression(expression), env)
+	var resolvedExpression string
+	if debug {
+		resolvedExpression = resolveExpressionWithValues(expression, env)
+	}
+	result, err := expr.Run(program, env)
 	if err != nil {
 		return false, resolvedExpression, fmt.Errorf("evaluating response condition: %w", err)
 	}
@@ -644,11 +653,36 @@ func cloneExpressionVars(paramValues map[string]any) map[string]any {
 }
 
 func normalizeResponseExpression(expression string) string {
-	normalized := expression
-	for pattern, replacement := range responseExpressionFunctionAliases {
-		normalized = pattern.ReplaceAllString(normalized, replacement)
+	if !strings.Contains(expression, "contains") && !strings.Contains(expression, "startsWith") && !strings.Contains(expression, "endsWith") {
+		return expression
 	}
-	return normalized
+
+	// Expr reserves these names as infix operators. Prefix only function calls,
+	// leaving comments and string literals intact for validation and evaluation.
+	scanner := lexer.New()
+	scanner.Reset(file.NewSource(expression))
+	source := []rune(expression)
+	var normalized strings.Builder
+	var previous lexer.Token
+	start, canCall := 0, true
+	for {
+		token, err := scanner.Next()
+		if err != nil {
+			return expression
+		}
+		if token.Is(lexer.EOF) {
+			break
+		}
+		if canCall && previous.Is(lexer.Operator, "contains", "startsWith", "endsWith") && token.Is(lexer.Bracket, "(") {
+			normalized.WriteString(string(source[start:previous.From]))
+			normalized.WriteString("fe_")
+			start = previous.From
+		}
+		canCall = previous.Kind == "" || previous.Is(lexer.Operator) || previous.Is(lexer.Bracket, "(", "[", "{")
+		previous = token
+	}
+	normalized.WriteString(string(source[start:]))
+	return normalized.String()
 }
 
 func cloneExpectedCodes(codes []int) []int {

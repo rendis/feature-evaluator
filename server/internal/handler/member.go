@@ -25,6 +25,7 @@ func NewMemberHandler(svc *member.Service) *MemberHandler {
 // @Description  Returns all team members in the current workspace
 // @Tags         members
 // @Produce      json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.DataResponse[[]dto.MemberResponse]
 // @Failure      500  {object}  dto.ErrorResponse
 // @Security     BearerAuth
@@ -50,6 +51,7 @@ func (h *MemberHandler) List(c *gin.Context) {
 // @Description  Returns the authenticated user's member information
 // @Tags         members
 // @Produce      json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.MemberResponse
 // @Failure      404  {object}  dto.ErrorResponse
 // @Security     BearerAuth
@@ -67,19 +69,21 @@ func (h *MemberHandler) GetMe(c *gin.Context) {
 
 // Create godoc
 // @Summary      Create member
-// @Description  Registers a new team member
+// @Description  Registers an admin, editor or viewer
 // @Tags         members
 // @Accept       json
 // @Produce      json
 // @Param        body  body      dto.CreateMemberRequest  true  "Member creation payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      201   {object}  dto.MemberResponse
 // @Failure      400   {object}  dto.ErrorResponse
+// @Failure      403   {object}  dto.ErrorResponse
 // @Failure      409   {object}  dto.ErrorResponse
 // @Security     BearerAuth
 // @Router       /admin/members [post]
 func (h *MemberHandler) Create(c *gin.Context) {
 	var req dto.CreateMemberRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -102,21 +106,24 @@ func (h *MemberHandler) Create(c *gin.Context) {
 
 // UpdateRole godoc
 // @Summary      Update member role
-// @Description  Changes a member's role
+// @Description  Changes a non-owner's role to admin, editor or viewer
 // @Tags         members
 // @Accept       json
 // @Produce      json
 // @Param        id    path      string                true  "Member ID"
 // @Param        body  body      dto.UpdateRoleRequest  true  "Role update payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200   {object}  dto.MessageResponse
 // @Failure      400   {object}  dto.ErrorResponse
+// @Failure      403   {object}  dto.ErrorResponse
 // @Failure      404   {object}  dto.ErrorResponse
+// @Failure      409   {object}  dto.ErrorResponse
 // @Security     BearerAuth
 // @Router       /admin/members/{id}/role [put]
 func (h *MemberHandler) UpdateRole(c *gin.Context) {
 	id := c.Param("id")
 	var req dto.UpdateRoleRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -133,12 +140,15 @@ func (h *MemberHandler) UpdateRole(c *gin.Context) {
 
 // Delete godoc
 // @Summary      Delete member
-// @Description  Removes a team member
+// @Description  Removes a non-owner team member
 // @Tags         members
 // @Produce      json
 // @Param        id   path      string  true  "Member ID"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200  {object}  dto.MessageResponse
+// @Failure      403  {object}  dto.ErrorResponse
 // @Failure      404  {object}  dto.ErrorResponse
+// @Failure      409  {object}  dto.ErrorResponse
 // @Security     BearerAuth
 // @Router       /admin/members/{id} [delete]
 func (h *MemberHandler) Delete(c *gin.Context) {
@@ -154,26 +164,28 @@ func (h *MemberHandler) Delete(c *gin.Context) {
 
 // TransferOwnership godoc
 // @Summary      Transfer ownership
-// @Description  Transfers the owner role from one member to another
+// @Description  Transfers the authenticated owner's role to another member
 // @Tags         members
 // @Accept       json
 // @Produce      json
 // @Param        id    path      string                          true  "Current owner member ID"
 // @Param        body  body      dto.TransferOwnershipRequest     true  "Transfer payload"
+// @Param        X-Workspace header string false "Workspace key (defaults to default)"
 // @Success      200   {object}  dto.MessageResponse
 // @Failure      400   {object}  dto.ErrorResponse
+// @Failure      403   {object}  dto.ErrorResponse
 // @Failure      404   {object}  dto.ErrorResponse
 // @Security     BearerAuth
 // @Router       /admin/members/{id}/transfer-ownership [post]
 func (h *MemberHandler) TransferOwnership(c *gin.Context) {
 	fromID := c.Param("id")
 	var req dto.TransferOwnershipRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
 
-	if err := h.svc.TransferOwnership(c.Request.Context(), fromID, req.ToMemberID); err != nil {
+	if err := h.svc.TransferOwnership(c.Request.Context(), fromID, req.ToMemberID, middleware.GetUserEmail(c)); err != nil {
 		slog.Error("transferring ownership", "error", err, "requestId", middleware.GetRequestID(c))
 		dto.RespondError(c, err)
 		return

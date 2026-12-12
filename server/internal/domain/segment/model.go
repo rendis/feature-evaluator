@@ -57,11 +57,12 @@ type Record struct {
 
 // ReplaceInput captures the full payload for a replace import.
 type ReplaceInput struct {
-	SourceType    SourceType
-	RecordKeyPath string
-	Schema        map[string]any
-	Records       []map[string]any
-	UpdatedBy     string
+	ExpectedUpdatedAt *time.Time
+	SourceType        SourceType
+	RecordKeyPath     string
+	Schema            map[string]any
+	Records           []map[string]any
+	UpdatedBy         string
 }
 
 const defaultSegmentCacheTTLSeconds = 300

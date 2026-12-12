@@ -1,6 +1,9 @@
 package feature
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type ListView string
 
@@ -45,6 +48,6 @@ type Repository interface {
 	// Rule operations
 	AddRule(ctx context.Context, featureKey string, rule *Rule) error
 	UpdateRule(ctx context.Context, featureKey string, rule *Rule) error
-	DeleteRule(ctx context.Context, featureKey string, ruleID string) error
-	ReorderRules(ctx context.Context, featureKey string, ruleIDs []string) error
+	DeleteRule(ctx context.Context, featureKey string, ruleID string, expectedUpdatedAt *time.Time) error
+	ReorderRules(ctx context.Context, featureKey string, ruleIDs []string, expectedUpdatedAt *time.Time) error
 }

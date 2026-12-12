@@ -11,6 +11,7 @@ import (
 
 // mockWorkspaceRepo is an inline mock of Repository.
 type mockWorkspaceRepo struct {
+	Repository
 	createFn      func(ctx context.Context, w *Workspace) error
 	getByKeyFn    func(ctx context.Context, key string) (*Workspace, error)
 	updateFn      func(ctx context.Context, w *Workspace) error
@@ -39,7 +40,7 @@ func (m *mockWorkspaceRepo) GetByKey(ctx context.Context, key string) (*Workspac
 	return nil, errors.New("not found")
 }
 
-func (m *mockWorkspaceRepo) Update(ctx context.Context, w *Workspace) error {
+func (m *mockWorkspaceRepo) Update(ctx context.Context, w *Workspace, _ *time.Time) error {
 	m.updateCalls++
 	if m.updateFn != nil {
 		return m.updateFn(ctx, w)
@@ -202,7 +203,7 @@ func TestUpdate_Success(t *testing.T) {
 
 	before := time.Now().UTC()
 	w := &Workspace{Key: "my-ws", Name: "New Name"}
-	err := svc.Update(context.Background(), w)
+	err := svc.Update(context.Background(), w, nil)
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -222,7 +223,7 @@ func TestUpdate_EmptyName(t *testing.T) {
 	svc := NewService(repo)
 
 	w := &Workspace{Key: "my-ws", Name: ""}
-	err := svc.Update(context.Background(), w)
+	err := svc.Update(context.Background(), w, nil)
 
 	if err == nil {
 		t.Fatal("expected error for empty name")

@@ -1,9 +1,11 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,5 +70,52 @@ func TestRateLimiterSkipsRedisDuringCooldown(t *testing.T) {
 	}
 	if allowCalls != 2 {
 		t.Fatalf("allow calls after cooldown = %d, want 2", allowCalls)
+	}
+}
+
+func TestRateLimiterPseudonymizesIdentifiersAndRoundsRetryAfterUp(t *testing.T) {
+	const identifier = "owner@example.test"
+	var observed []string
+	limiter := &RateLimiter{
+		now: time.Now,
+		allow: func(_ *gin.Context, key string, _ int) (*redis_rate.Result, error) {
+			observed = append(observed, key)
+			return &redis_rate.Result{RetryAfter: 1100 * time.Millisecond}, nil
+		},
+	}
+	router := gin.New()
+	router.GET("/limited", limiter.Limit("admin:", 10, func(_ *gin.Context) string { return identifier }))
+	for range 2 {
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/limited", nil))
+		if resp.Code != http.StatusTooManyRequests || resp.Header().Get("Retry-After") != "2" {
+			t.Fatalf("unexpected rate limit response: %d, %q", resp.Code, resp.Header().Get("Retry-After"))
+		}
+	}
+	if len(observed) != 2 || observed[0] != observed[1] || !strings.HasPrefix(observed[0], "admin:") || strings.Contains(observed[0], identifier) {
+		t.Fatal("rate limit keys should be stable, scoped and free of plaintext identifiers")
+	}
+}
+
+func TestCancelledCallerDoesNotBypassRateLimitForOtherRequests(t *testing.T) {
+	rl := &RateLimiter{
+		now:      time.Now,
+		cooldown: defaultRateLimiterCooldown,
+		allow: func(c *gin.Context, _ string, _ int) (*redis_rate.Result, error) {
+			if err := c.Request.Context().Err(); err != nil {
+				return nil, err
+			}
+			return &redis_rate.Result{RetryAfter: time.Second}, nil
+		},
+	}
+	r := gin.New()
+	r.GET("/limited", rl.Limit("review:", 1, func(*gin.Context) string { return "caller" }))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/limited", nil))
+	resp := httptest.NewRecorder()
+	r.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/limited", nil))
+	if resp.Code != http.StatusTooManyRequests {
+		t.Fatalf("status=%d after cancellation", resp.Code)
 	}
 }

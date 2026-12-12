@@ -19,6 +19,7 @@ type CreateExperimentRequest struct {
 
 // UpdateExperimentRequest is the request body for updating a draft experiment.
 type UpdateExperimentRequest struct {
+	ExpectedUpdatedAt     *string          `json:"expectedUpdatedAt,omitempty"`
 	Name                  string           `json:"name" binding:"required"`
 	Description           string           `json:"description"`
 	LookupCacheEnabled    bool             `json:"lookupCacheEnabled"`
@@ -30,7 +31,7 @@ type UpdateExperimentRequest struct {
 // VariantRequest is a variant in a create/update request.
 type VariantRequest struct {
 	Key    string `json:"key" binding:"required"`
-	Value  any    `json:"value"`
+	Value  any    `json:"value" validate:"required"`
 	Weight int    `json:"weight"`
 }
 
@@ -71,7 +72,7 @@ type ExperimentResponse struct {
 	CompletedAt           *time.Time        `json:"completedAt,omitempty"`
 	CreatedBy             string            `json:"createdBy"`
 	CreatedAt             time.Time         `json:"createdAt"`
-	UpdatedAt             time.Time         `json:"updatedAt"`
+	UpdatedAt             string            `json:"updatedAt"`
 }
 
 // VariantResponse is a variant in a response.
@@ -124,6 +125,6 @@ func ToExperimentResponse(exp *experiment.Experiment) ExperimentResponse {
 		CompletedAt:           exp.CompletedAt,
 		CreatedBy:             exp.CreatedBy,
 		CreatedAt:             exp.CreatedAt,
-		UpdatedAt:             exp.UpdatedAt,
+		UpdatedAt:             formatVersion(exp.UpdatedAt),
 	}
 }

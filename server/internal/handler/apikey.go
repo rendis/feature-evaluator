@@ -9,6 +9,7 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/member"
 	"github.com/rendis/feature-evaluator/internal/dto"
 	"github.com/rendis/feature-evaluator/internal/server/middleware"
+	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
 
 // APIKeyHandler handles API key management endpoints.
@@ -27,30 +28,27 @@ func NewAPIKeyHandler(svc *apikey.Service) *APIKeyHandler {
 // @Tags api-keys
 // @Accept json
 // @Produce json
-// @Param request body object{name=string,type=string,permissions=[]string,description=string,expiresAt=string} true "API key details"
+// @Param request body dto.CreateAPIKeyRequest true "API key details. Optional expiresAt uses RFC3339."
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 201 {object} dto.APIKeyCreatedResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/api-keys [post]
 func (h *APIKeyHandler) Create(c *gin.Context) {
-	var req struct {
-		Name        string   `json:"name" binding:"required"`
-		Type        string   `json:"type" binding:"required"`
-		Permissions []string `json:"permissions"`
-		Description string   `json:"description"`
-		ExpiresAt   *string  `json:"expiresAt"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var req dto.CreateAPIKeyRequest
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
 
-	var expiresAt *time.Time
-	if req.ExpiresAt != nil {
-		t, err := time.Parse(time.RFC3339, *req.ExpiresAt)
-		if err == nil {
-			expiresAt = &t
-		}
+	expiresAt, err := dto.ParseTimePtr(req.ExpiresAt)
+	if err != nil || (req.ExpiresAt != nil && expiresAt == nil) {
+		dto.RespondError(c, apierror.NewBadRequest("expiresAt must be an RFC3339 timestamp", "error.invalidExpiresAt"))
+		return
+	}
+	if expiresAt != nil && !expiresAt.After(time.Now()) {
+		dto.RespondError(c, apierror.NewBadRequest("expiresAt must be in the future", "error.invalidExpiresAt"))
+		return
 	}
 
 	// Collect creator's permissions from their role.
@@ -88,11 +86,13 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 
 // Rotate godoc
 // @Summary Rotate an API key
-// @Description Replaces the secret of an existing API key; the old key is immediately invalid. Returns the new plaintext (shown only once)
+// @Description Replaces the secret of an active API key without extending its lifetime. Returns the new plaintext once.
 // @Tags api-keys
 // @Produce json
 // @Param id path string true "API key ID"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.APIKeyCreatedResponse
+// @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/api-keys/{id}/rotate [put]
@@ -124,6 +124,7 @@ func (h *APIKeyHandler) Rotate(c *gin.Context) {
 // @Description Returns all API keys (without secret hashes)
 // @Tags api-keys
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DataResponse[[]apikey.APIKey]
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
@@ -144,6 +145,7 @@ func (h *APIKeyHandler) List(c *gin.Context) {
 // @Tags api-keys
 // @Produce json
 // @Param id path string true "API key ID"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MessageResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth

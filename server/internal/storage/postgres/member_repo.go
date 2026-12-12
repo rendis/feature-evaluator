@@ -48,6 +48,35 @@ func (r *MemberRepo) Create(ctx context.Context, m *member.Member) error {
 	return nil
 }
 
+// ClaimOwnership serializes bootstrap claims and rechecks eligibility before inserting.
+func (r *MemberRepo) ClaimOwnership(ctx context.Context, m *member.Member) error {
+	if err := r.checkBootstrapEligibility(ctx, m.Email); err != nil {
+		return err
+	}
+	return r.client.WithinTx(ctx, func(txCtx context.Context) error {
+		if _, err := r.client.db(txCtx).Exec(txCtx, `LOCK TABLE members IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return fmt.Errorf("locking member bootstrap: %w", err)
+		}
+		if err := r.checkBootstrapEligibility(txCtx, m.Email); err != nil {
+			return err
+		}
+		return r.Create(txCtx, m)
+	})
+}
+
+func (r *MemberRepo) checkBootstrapEligibility(ctx context.Context, email string) error {
+	var allowed bool
+	if err := r.client.db(ctx).QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM workspaces w WHERE w.key = $2 AND $1 <> '' AND (`+workspaceCanBootstrap+`))
+	`, email, wsKey(ctx)).Scan(&allowed); err != nil {
+		return fmt.Errorf("checking member bootstrap: %w", err)
+	}
+	if !allowed {
+		return apierror.NewForbidden("access denied to workspace", "error.accessDenied")
+	}
+	return nil
+}
+
 // GetByID finds a member by ID.
 func (r *MemberRepo) GetByID(ctx context.Context, id string) (*member.Member, error) {
 	parsed, err := parseUUID(id)
@@ -109,28 +138,6 @@ func (r *MemberRepo) GetByEmail(ctx context.Context, email string) (*member.Memb
 	return &m, nil
 }
 
-// Update updates a member.
-func (r *MemberRepo) Update(ctx context.Context, m *member.Member) error {
-	parsed, err := parseUUID(m.ID)
-	if err != nil {
-		return apierror.NewBadRequest("invalid member ID", "error.invalidId")
-	}
-
-	tag, err := r.client.db(ctx).Exec(ctx, `
-		UPDATE members
-		SET display_name = $3, role = $4, updated_at = $5
-		WHERE workspace_key = $1 AND id = $2
-	`, wsKey(ctx), parsed, m.DisplayName, m.Role, m.UpdatedAt)
-	if err != nil {
-		return fmt.Errorf("update member: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return apierror.NewNotFound("member not found", "error.memberNotFound")
-	}
-
-	return nil
-}
-
 // UpdateRole updates a member role.
 func (r *MemberRepo) UpdateRole(ctx context.Context, id string, role member.Role) error {
 	parsed, err := parseUUID(id)
@@ -141,7 +148,7 @@ func (r *MemberRepo) UpdateRole(ctx context.Context, id string, role member.Role
 	tag, err := r.client.db(ctx).Exec(ctx, `
 		UPDATE members
 		SET role = $3, updated_at = NOW()
-		WHERE workspace_key = $1 AND id = $2
+		WHERE workspace_key = $1 AND id = $2 AND role <> 'owner' AND $3 <> 'owner'
 	`, wsKey(ctx), parsed, role)
 	if err != nil {
 		return fmt.Errorf("update member role: %w", err)
@@ -162,7 +169,7 @@ func (r *MemberRepo) Delete(ctx context.Context, id string) error {
 
 	tag, err := r.client.db(ctx).Exec(ctx, `
 		DELETE FROM members
-		WHERE workspace_key = $1 AND id = $2
+		WHERE workspace_key = $1 AND id = $2 AND role <> 'owner'
 	`, wsKey(ctx), parsed)
 	if err != nil {
 		return fmt.Errorf("delete member: %w", err)
@@ -254,18 +261,23 @@ func (r *MemberRepo) TransferOwnership(ctx context.Context, fromID, toID string)
 	}
 
 	return r.client.WithinTx(ctx, func(txCtx context.Context) error {
-		if _, err := r.client.db(txCtx).Exec(txCtx, `
-			UPDATE members
-			SET role = $3, updated_at = NOW()
-			WHERE workspace_key = $1 AND id = $2
-		`, wsKey(txCtx), fromUUID, member.RoleAdmin); err != nil {
-			return fmt.Errorf("demote owner: %w", err)
-		}
-
 		tag, err := r.client.db(txCtx).Exec(txCtx, `
 			UPDATE members
 			SET role = $3, updated_at = NOW()
-			WHERE workspace_key = $1 AND id = $2
+			WHERE workspace_key = $1 AND id = $2 AND role = 'owner'
+		`, wsKey(txCtx), fromUUID, member.RoleAdmin)
+		if err != nil {
+			return fmt.Errorf("demote owner: %w", err)
+		}
+
+		if tag.RowsAffected() == 0 {
+			return apierror.NewForbidden("only owners can transfer ownership", "error.notOwner")
+		}
+
+		tag, err = r.client.db(txCtx).Exec(txCtx, `
+			UPDATE members
+			SET role = $3, updated_at = NOW()
+			WHERE workspace_key = $1 AND id = $2 AND role <> 'owner'
 		`, wsKey(txCtx), toUUID, member.RoleOwner)
 		if err != nil {
 			return fmt.Errorf("promote owner: %w", err)

@@ -2,7 +2,6 @@ package member
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -21,10 +20,20 @@ func NewService(repo Repository) *Service {
 	return &Service{repo: repo}
 }
 
+func validateManagedRole(role Role) error {
+	if !role.Valid() {
+		return apierror.NewBadRequest("invalid member role", "error.invalidRole")
+	}
+	if role == RoleOwner {
+		return apierror.NewForbidden("use ownership transfer to change owners", "error.forbidden")
+	}
+	return nil
+}
+
 // Create registers a new team member.
 func (s *Service) Create(ctx context.Context, m *Member) error {
-	if !m.Role.Valid() {
-		return fmt.Errorf("invalid role: %s", m.Role)
+	if err := validateManagedRole(m.Role); err != nil {
+		return err
 	}
 	m.Email = strings.ToLower(strings.TrimSpace(m.Email))
 	now := time.Now().UTC()
@@ -58,29 +67,11 @@ func (s *Service) List(ctx context.Context) ([]Member, error) {
 
 // UpdateRole changes a member's role with ownership protections.
 func (s *Service) UpdateRole(ctx context.Context, id string, newRole Role, actorEmail string) error {
-	if !newRole.Valid() {
-		return fmt.Errorf("invalid role: %s", newRole)
+	if err := validateManagedRole(newRole); err != nil {
+		return err
 	}
-
-	target, err := s.repo.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("getting target member %s: %w", id, err)
-	}
-
-	// Self-demotion prevention
-	if target.Email == actorEmail && target.Role == RoleOwner && newRole != RoleOwner {
-		return apierror.NewSelfDemotion()
-	}
-
-	// Last owner protection
-	if target.Role == RoleOwner && newRole != RoleOwner {
-		count, err := s.repo.CountByRole(ctx, RoleOwner)
-		if err != nil {
-			return fmt.Errorf("counting owners: %w", err)
-		}
-		if count <= 1 {
-			return apierror.NewLastOwner()
-		}
+	if err := s.checkManagedMember(ctx, id, actorEmail); err != nil {
+		return err
 	}
 
 	return s.repo.UpdateRole(ctx, id, newRole)
@@ -88,36 +79,34 @@ func (s *Service) UpdateRole(ctx context.Context, id string, newRole Role, actor
 
 // Delete removes a member with ownership protections.
 func (s *Service) Delete(ctx context.Context, id string) error {
-	target, err := s.repo.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("getting member %s for deletion: %w", id, err)
+	if err := s.checkManagedMember(ctx, id, ""); err != nil {
+		return err
 	}
-
-	if target.Role == RoleOwner {
-		count, err := s.repo.CountByRole(ctx, RoleOwner)
-		if err != nil {
-			return fmt.Errorf("counting owners: %w", err)
-		}
-		if count <= 1 {
-			return apierror.NewLastOwner()
-		}
-	}
-
 	return s.repo.Delete(ctx, id)
 }
 
-// ClaimOwnership creates the first member as owner when the members collection is empty.
-// If the collection is not empty, it returns a 403 Forbidden error.
-// If a race condition causes a duplicate key error on insert, it also returns 403.
-func (s *Service) ClaimOwnership(ctx context.Context, email, displayName string) (*Member, error) {
-	count, err := s.repo.CountAll(ctx)
+// Keep the specific conflict responses. The repository also guards the write
+// against a transfer that promotes the target after this check.
+func (s *Service) checkManagedMember(ctx context.Context, id, actorEmail string) error {
+	target, err := s.GetByID(ctx, id)
+	if err != nil || target.Role != RoleOwner {
+		return err
+	}
+	if actorEmail != "" && target.Email == strings.ToLower(strings.TrimSpace(actorEmail)) {
+		return apierror.NewSelfDemotion()
+	}
+	count, err := s.repo.CountByRole(ctx, RoleOwner)
 	if err != nil {
-		return nil, fmt.Errorf("counting members: %w", err)
+		return fmt.Errorf("counting owners: %w", err)
 	}
-	if count > 0 {
-		return nil, apierror.NewForbidden("access denied: workspace already has members", "error.accessDenied")
+	if count <= 1 {
+		return apierror.NewLastOwner()
 	}
+	return apierror.NewForbidden("owners cannot be changed through member management", "error.forbidden")
+}
 
+// ClaimOwnership creates the first member when the requester is eligible for workspace bootstrap.
+func (s *Service) ClaimOwnership(ctx context.Context, email, displayName string) (*Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if displayName == "" {
 		displayName = email
@@ -133,12 +122,7 @@ func (s *Service) ClaimOwnership(ctx context.Context, email, displayName string)
 		UpdatedAt:   now,
 	}
 
-	if err := s.repo.Create(ctx, m); err != nil {
-		// Race condition: another request created a member between count and insert.
-		var apiErr *apierror.APIError
-		if errors.As(err, &apiErr) && apiErr.Code == apierror.CodeConflict {
-			return nil, apierror.NewForbidden("access denied: workspace already has members", "error.accessDenied")
-		}
+	if err := s.repo.ClaimOwnership(ctx, m); err != nil {
 		return nil, fmt.Errorf("creating owner member: %w", err)
 	}
 
@@ -147,17 +131,21 @@ func (s *Service) ClaimOwnership(ctx context.Context, email, displayName string)
 }
 
 // TransferOwnership transfers owner role from one member to another.
-func (s *Service) TransferOwnership(ctx context.Context, fromID, toID string) error {
+func (s *Service) TransferOwnership(ctx context.Context, fromID, toID, actorEmail string) error {
 	from, err := s.repo.GetByID(ctx, fromID)
 	if err != nil {
 		return fmt.Errorf("getting source member %s: %w", fromID, err)
 	}
-	if from.Role != RoleOwner {
+	if from.Role != RoleOwner || from.Email == "" || from.Email != strings.ToLower(strings.TrimSpace(actorEmail)) {
 		return apierror.NewForbidden("only owners can transfer ownership", "error.notOwner")
 	}
 
-	if _, err := s.repo.GetByID(ctx, toID); err != nil {
+	to, err := s.repo.GetByID(ctx, toID)
+	if err != nil {
 		return fmt.Errorf("getting target member %s: %w", toID, err)
+	}
+	if to.Role == RoleOwner {
+		return apierror.NewBadRequest("target is already an owner", "error.invalidRole")
 	}
 
 	return s.repo.TransferOwnership(ctx, fromID, toID)

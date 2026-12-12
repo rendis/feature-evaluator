@@ -57,7 +57,7 @@ func (r *ConversionRepo) Create(ctx context.Context, conv *experiment.Conversion
 	return nil
 }
 
-// CountByVariant aggregates conversions by variant for a metric.
+// CountByVariant counts converted users once per variant and metric, including retries.
 func (r *ConversionRepo) CountByVariant(ctx context.Context, experimentID, metricKey string) (map[string]int64, error) {
 	parsed, err := uuid.Parse(experimentID)
 	if err != nil {
@@ -65,7 +65,7 @@ func (r *ConversionRepo) CountByVariant(ctx context.Context, experimentID, metri
 	}
 
 	rows, err := r.client.db(ctx).Query(ctx, `
-		SELECT variant_key, COUNT(*)
+		SELECT variant_key, COUNT(DISTINCT user_id)
 		FROM experiment_conversions
 		WHERE workspace_key = $1 AND experiment_id = $2 AND metric_key = $3
 		GROUP BY variant_key

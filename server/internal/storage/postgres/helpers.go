@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/google/uuid"
@@ -61,21 +62,23 @@ func sanitizeSearch(value string) string {
 	const maxLen = 200
 	value = strings.TrimSpace(value)
 	if len(value) > maxLen {
-		return value[:maxLen]
+		return strings.ToValidUTF8(value[:maxLen], "")
 	}
 
 	return value
 }
 
-func parseUUIDStrings(values []string) ([]uuid.UUID, error) {
-	ids := make([]uuid.UUID, 0, len(values))
-	for _, value := range values {
-		parsed, err := uuid.Parse(value)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, parsed)
-	}
+var likeEscapes = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-	return ids, nil
+// containsPattern uses PostgreSQL's default LIKE escape character for literal substrings.
+func containsPattern(search string) string {
+	return "%" + likeEscapes.Replace(sanitizeSearch(search)) + "%"
+}
+
+// Keep a large page number from wrapping the offset into an earlier page.
+func pageOffset(page, size int) int {
+	if page <= 1 || size <= 0 {
+		return 0
+	}
+	return min(page-1, math.MaxInt/size) * size
 }

@@ -20,7 +20,7 @@ type Repository interface {
 	ListByType(ctx context.Context, keyType KeyType) ([]APIKey, error)
 	Revoke(ctx context.Context, id string) error
 	UpdateLastUsed(ctx context.Context, id string, t time.Time) error
-	UpdateHash(ctx context.Context, id string, newHash string, newPrefix string) error
+	UpdateHash(ctx context.Context, id string, newHash string, newPrefix string, now time.Time) (*APIKey, error)
 }
 
 // Service handles API key business logic.
@@ -123,7 +123,7 @@ func (s *Service) Validate(ctx context.Context, plaintext string) (*APIKey, erro
 	if key.Revoked {
 		return nil, apierror.NewUnauthorized("api key revoked", "error.apiKeyRevoked")
 	}
-	if key.ExpiresAt != nil && key.ExpiresAt.Before(time.Now().UTC()) {
+	if key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now()) {
 		return nil, apierror.NewUnauthorized("api key expired", "error.apiKeyExpired")
 	}
 	return key, nil
@@ -147,26 +147,6 @@ func (s *Service) ValidateAdmin(ctx context.Context, plaintext string, requiredP
 // Rotate replaces the hash of an existing key with a new one.
 // Returns the new plaintext (shown once).
 func (s *Service) Rotate(ctx context.Context, id string) (string, *APIKey, error) {
-	// First list to find the key and verify it exists.
-	keys, err := s.repo.List(ctx)
-	if err != nil {
-		return "", nil, fmt.Errorf("listing keys for rotate: %w", err)
-	}
-
-	var existing *APIKey
-	for i := range keys {
-		if keys[i].ID == id {
-			existing = &keys[i]
-			break
-		}
-	}
-	if existing == nil {
-		return "", nil, apierror.NewNotFound("api key not found", "error.apiKeyNotFound")
-	}
-	if existing.Revoked {
-		return "", nil, apierror.NewBadRequest("cannot rotate a revoked key", "error.apiKeyRevoked")
-	}
-
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", nil, fmt.Errorf("generating random key: %w", err)
@@ -177,18 +157,18 @@ func (s *Service) Rotate(ctx context.Context, id string) (string, *APIKey, error
 	newHash := HashKey(plaintext)
 	newPrefix := plaintext[:len(prefix)+6]
 
-	if err := s.repo.UpdateHash(ctx, id, newHash, newPrefix); err != nil {
+	key, err := s.repo.UpdateHash(ctx, id, newHash, newPrefix, time.Now().UTC())
+	if err != nil {
 		return "", nil, fmt.Errorf("rotating api key: %w", err)
 	}
-
-	existing.Hash = newHash
-	existing.Prefix = newPrefix
-
-	return plaintext, existing, nil
+	return plaintext, key, nil
 }
 
 // UpdateLastUsed updates the lastUsedAt timestamp for a key.
 func (s *Service) UpdateLastUsed(ctx context.Context, id string) {
+	// The response can finish before the asynchronous write. Preserve its workspace.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
 	_ = s.repo.UpdateLastUsed(ctx, id, time.Now().UTC())
 }
 

@@ -66,8 +66,3 @@ func (ec *ExperimentCache) SetRunning(ctx context.Context, workspaceKey, feature
 func (ec *ExperimentCache) Invalidate(ctx context.Context, workspaceKey, featureKey string) {
 	_ = ec.client.Del(ctx, experimentKey(workspaceKey, featureKey))
 }
-
-// InvalidateAll removes all cached experiment entries.
-func (ec *ExperimentCache) InvalidateAll(ctx context.Context) {
-	_ = ec.client.DelPattern(ctx, experimentPrefix+"*")
-}

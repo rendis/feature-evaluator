@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
@@ -49,11 +50,11 @@ func (m *mockFeatureRepo) UpdateRule(_ context.Context, _ string, _ *Rule) error
 	return nil
 }
 
-func (m *mockFeatureRepo) DeleteRule(_ context.Context, _, _ string) error {
+func (m *mockFeatureRepo) DeleteRule(_ context.Context, _, _ string, _ *time.Time) error {
 	return nil
 }
 
-func (m *mockFeatureRepo) ReorderRules(_ context.Context, _ string, _ []string) error {
+func (m *mockFeatureRepo) ReorderRules(_ context.Context, _ string, _ []string, _ *time.Time) error {
 	return nil
 }
 
@@ -119,6 +120,45 @@ func TestCreate_InvalidKey(t *testing.T) {
 			}
 			if apiErr.MessageKey != "error.invalidFeatureKey" {
 				t.Fatalf("MessageKey = %q, want %q", apiErr.MessageKey, "error.invalidFeatureKey")
+			}
+		})
+	}
+}
+
+func TestFeatureWritesCheckAllValues(t *testing.T) {
+	t.Parallel()
+	svc := NewService(&mockFeatureRepo{})
+	for _, tc := range []struct {
+		name         string
+		valueType    ValueType
+		defaultValue any
+		trialValue   any
+		ruleValue    any
+		valid        bool
+	}{
+		{"boolean zero", ValueTypeBoolean, false, false, true, true},
+		{"number zero", ValueTypeNumber, 0.0, 0, 1.5, true},
+		{"empty string", ValueTypeString, "", "", "ok", true},
+		{"json", ValueTypeJSON, map[string]any{}, nil, []any{"ok"}, true},
+		{"mismatched default", ValueTypeBoolean, "false", nil, false, false},
+		{"missing default", ValueTypeNumber, nil, nil, 10, false},
+		{"mismatched trial", ValueTypeString, "free", true, "pro", false},
+		{"mismatched rule", ValueTypeNumber, 1, nil, "10", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, write := range []func(context.Context, *Feature) error{svc.Create, svc.Update} {
+				f := &Feature{
+					Key: "checkout", AccessPolicy: AccessPolicyPublic, ValueType: tc.valueType,
+					DefaultValue: tc.defaultValue, TrialValue: tc.trialValue, Rules: []Rule{{Value: tc.ruleValue}},
+				}
+				err := write(t.Context(), f)
+				if tc.valid && err != nil {
+					t.Fatal(err)
+				}
+				var apiErr *apierror.APIError
+				if !tc.valid && (!errors.As(err, &apiErr) || apiErr.MessageKey != "error.invalidValueType") {
+					t.Fatalf("expected invalid value type, got %v", err)
+				}
 			}
 		})
 	}

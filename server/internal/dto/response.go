@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"github.com/rendis/feature-evaluator/internal/domain/dashboard"
 	extdebug "github.com/rendis/feature-evaluator/internal/external"
 	"github.com/rendis/feature-evaluator/pkg/apierror"
 )
@@ -93,6 +94,8 @@ type FeatureSummaryResponse struct {
 	EvalCacheEnabled    bool          `json:"evalCacheEnabled,omitempty"`
 	EvalCacheTTLSeconds int           `json:"evalCacheTTLSeconds,omitempty"`
 	ValueType           string        `json:"valueType"`
+	ActiveFrom          *string       `json:"activeFrom,omitempty"`
+	ActiveUntil         *string       `json:"activeUntil,omitempty"`
 	Environments        []string      `json:"environments,omitempty"`
 	AccessPolicy        string        `json:"accessPolicy,omitempty"`
 	AuthProfileKey      string        `json:"authProfileKey,omitempty"`
@@ -219,6 +222,7 @@ type PackResponse struct {
 	InheritsFrom         []string       `json:"inheritsFrom"`
 	TrialUntil           *string        `json:"trialUntil,omitempty"`
 	ResolvedFeatureCount int            `json:"resolvedFeatureCount"`
+	InheritedFeatureKeys []string       `json:"inheritedFeatureKeys,omitempty"`
 }
 
 // ActivationResponse is the response DTO for a pack activation.
@@ -475,16 +479,31 @@ type DashboardActivityItem struct {
 
 // DashboardErrorSummaryResponse is the response for error summary.
 type DashboardErrorSummaryResponse struct {
-	Total  int64          `json:"total"`
-	ByType map[string]int `json:"byType"`
+	Total  int64                  `json:"total"`
+	ByType []dashboard.ErrorCount `json:"byType"`
 }
 
 // DashboardOperationsResponse is the response for operations health check.
 type DashboardOperationsResponse struct {
-	CheckedAt     string         `json:"checkedAt"`
-	OverallStatus string         `json:"overallStatus"`
-	Services      map[string]any `json:"services"`
-	Metrics       map[string]any `json:"metrics"`
+	CheckedAt     string                     `json:"checkedAt"`
+	OverallStatus string                     `json:"overallStatus"`
+	Services      map[string]any             `json:"services"`
+	Metrics       DashboardOperationsMetrics `json:"metrics"`
+}
+
+// DashboardOperationsMetrics reports today's UTC metrics for the selected workspace.
+type DashboardOperationsMetrics struct {
+	EvaluationsToday      int64   `json:"evaluationsToday"`
+	ErrorsToday           int64   `json:"errorsToday"`
+	CacheAccesses         int64   `json:"cacheAccesses"`
+	CacheHitRatio         float64 `json:"cacheHitRatio"`
+	RateLimitRejectsToday int64   `json:"rateLimitRejectsToday"`
+	// ExternalLatencySamples counts valid values in the retained latency window.
+	ExternalLatencySamples    int     `json:"externalLatencySamples"`
+	ExternalP50Ms             float64 `json:"externalP50Ms"`
+	ExternalP95Ms             float64 `json:"externalP95Ms"`
+	CircuitBreakerOpenEvents  int64   `json:"circuitBreakerOpenEvents"`
+	CircuitBreakerCloseEvents int64   `json:"circuitBreakerCloseEvents"`
 }
 
 // MetricsOverviewResponse is the response for metrics overview.

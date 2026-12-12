@@ -29,9 +29,11 @@ func NewExternalAPIHandler(svc *externalapi.Service, executor *external.Caller) 
 // @Description Returns all external API definitions in the current workspace
 // @Tags external-apis
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DataResponse[[]dto.ExternalAPIResponse]
 // @Failure 500 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/external-apis [get]
 func (h *ExternalAPIHandler) List(c *gin.Context) {
 	apis, err := h.svc.List(c.Request.Context())
@@ -54,9 +56,11 @@ func (h *ExternalAPIHandler) List(c *gin.Context) {
 // @Tags external-apis
 // @Produce json
 // @Param key path string true "External API key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ExternalAPIResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/external-apis/{key} [get]
 func (h *ExternalAPIHandler) Get(c *gin.Context) {
 	api, err := h.svc.GetByKey(c.Request.Context(), c.Param("key"))
@@ -72,8 +76,10 @@ func (h *ExternalAPIHandler) Get(c *gin.Context) {
 // @Description Returns the shared semantic catalog used by the external API response expression editor
 // @Tags external-apis
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ExternalAPIExpressionProfileResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/external-apis/expression-profile [get]
 func (h *ExternalAPIHandler) ExpressionProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, buildExternalAPIExpressionProfile())
@@ -86,13 +92,15 @@ func (h *ExternalAPIHandler) ExpressionProfile(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param request body dto.ValidateExternalAPIExpressionRequest true "Expression to validate"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ValidateExpressionResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/external-apis/expression/validate [post]
 func (h *ExternalAPIHandler) ValidateExpression(c *gin.Context) {
 	var req dto.ValidateExternalAPIExpressionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -121,13 +129,14 @@ func (h *ExternalAPIHandler) ValidateExpression(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param request body dto.CreateExternalAPIRequest true "External API definition"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 201 {object} dto.ExternalAPIResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/external-apis [post]
 func (h *ExternalAPIHandler) Create(c *gin.Context) {
 	var req dto.CreateExternalAPIRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -159,21 +168,23 @@ func (h *ExternalAPIHandler) Create(c *gin.Context) {
 
 // Update godoc
 // @Summary Update an external API
-// @Description Updates an existing external API definition by key
+// @Description Updates an existing external API definition by key. Pass expectedId and expectedVersion from the loaded definition to reject stale changes.
 // @Tags external-apis
 // @Accept json
 // @Produce json
 // @Param key path string true "External API key"
 // @Param request body dto.UpdateExternalAPIRequest true "Updated external API definition"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ExternalAPIResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
+// @Failure 409 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/external-apis/{key} [put]
 func (h *ExternalAPIHandler) Update(c *gin.Context) {
 	currentKey := c.Param("key")
 	var req dto.UpdateExternalAPIRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -193,18 +204,19 @@ func (h *ExternalAPIHandler) Update(c *gin.Context) {
 		ResponseValidation:  req.ResponseValidation,
 		UpdatedBy:           middleware.GetUserEmail(c),
 	}
+	if req.ExpectedID != nil {
+		api.ID = *req.ExpectedID
+	}
+	if req.ExpectedVersion != nil {
+		api.Version = *req.ExpectedVersion
+	}
 	if err := h.svc.Update(c.Request.Context(), currentKey, api, req.SecretPayload, req.ReplaceSecret); err != nil {
 		slog.Error("updating external api", "error", err, "requestId", middleware.GetRequestID(c))
 		dto.RespondError(c, err)
 		return
 	}
 
-	updated, err := h.svc.GetByKey(c.Request.Context(), api.Key)
-	if err != nil {
-		dto.RespondError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, dto.ToExternalAPIResponse(updated))
+	c.JSON(http.StatusOK, dto.ToExternalAPIResponse(api))
 }
 
 // Delete godoc
@@ -213,6 +225,7 @@ func (h *ExternalAPIHandler) Update(c *gin.Context) {
 // @Tags external-apis
 // @Produce json
 // @Param key path string true "External API key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MessageResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
@@ -233,13 +246,14 @@ func (h *ExternalAPIHandler) Delete(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param request body dto.TestExternalAPIRequest true "Draft external API and test parameter values"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ExternalAPITestResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
 // @Router /admin/external-apis/test [post]
 func (h *ExternalAPIHandler) Test(c *gin.Context) {
 	var req dto.TestExternalAPIRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}

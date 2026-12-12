@@ -3,8 +3,11 @@ package handler
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -12,6 +15,8 @@ import (
 	"github.com/rendis/feature-evaluator/internal/domain/evaluation"
 	"github.com/rendis/feature-evaluator/internal/domain/externalapi"
 	"github.com/rendis/feature-evaluator/internal/domain/feature"
+	"github.com/rendis/feature-evaluator/internal/domain/member"
+	"github.com/rendis/feature-evaluator/internal/domain/pack"
 	"github.com/rendis/feature-evaluator/internal/domain/segment"
 	"github.com/rendis/feature-evaluator/internal/dto"
 	"github.com/rendis/feature-evaluator/internal/engine"
@@ -23,6 +28,7 @@ import (
 type RuleHandler struct {
 	featureSvc     *feature.Service
 	segmentSvc     *segment.Service
+	packSvc        *pack.Service
 	externalAPISvc *externalapi.Service
 	extAPIResolver evaluation.ExternalAPIResolver
 	engine         *engine.Engine
@@ -33,6 +39,7 @@ type RuleHandler struct {
 func NewRuleHandler(
 	featureSvc *feature.Service,
 	segmentSvc *segment.Service,
+	packSvc *pack.Service,
 	externalAPISvc *externalapi.Service,
 	extAPIResolver evaluation.ExternalAPIResolver,
 	eng *engine.Engine,
@@ -41,6 +48,7 @@ func NewRuleHandler(
 	return &RuleHandler{
 		featureSvc:     featureSvc,
 		segmentSvc:     segmentSvc,
+		packSvc:        packSvc,
 		externalAPISvc: externalAPISvc,
 		extAPIResolver: extAPIResolver,
 		engine:         eng,
@@ -54,9 +62,11 @@ func NewRuleHandler(
 // @Tags rules
 // @Produce json
 // @Param key path string true "Feature key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.DataResponse[[]dto.RuleResponse]
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/rules [get]
 func (h *RuleHandler) List(c *gin.Context) {
 	key := c.Param("key")
@@ -82,27 +92,24 @@ func (h *RuleHandler) List(c *gin.Context) {
 // @Produce json
 // @Param key path string true "Feature key"
 // @Param request body dto.CreateRuleRequest true "Rule creation payload"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 201 {object} dto.RuleResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/rules [post]
 func (h *RuleHandler) Create(c *gin.Context) {
 	key := c.Param("key")
 	var req dto.CreateRuleRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
 
-	if err := h.engine.Validate(req.Expression); err != nil {
-		slog.Info("invalid expression", "expressionLen", len(req.Expression), "error", err, "requestId", middleware.GetRequestID(c))
+	externalAPIBindings := toDomainExternalAPIBindings(req.ExternalAPIBindings)
+	if err := h.validateRuleWrite(req.Expression, req.RolloutPercentage, externalAPIBindings); err != nil {
 		dto.RespondError(c, err)
-		return
-	}
-
-	if req.RolloutPercentage != nil && (*req.RolloutPercentage < 0 || *req.RolloutPercentage > 100) {
-		dto.RespondError(c, apierror.NewBadRequest("rolloutPercentage must be between 0 and 100", "error.invalidRolloutPercentage"))
 		return
 	}
 	sourceBindings, err := h.toDomainSourceBindings(c, req.SourceBindings)
@@ -110,12 +117,7 @@ func (h *RuleHandler) Create(c *gin.Context) {
 		dto.RespondError(c, err)
 		return
 	}
-	metadata, err := canonicalizeRuleMetadata(req.Metadata, req.Expression, sourceBindings)
-	if err != nil {
-		dto.RespondError(c, err)
-		return
-	}
-	externalAPIBindings, err := h.toDomainExternalAPIBindings(c, req.ExternalAPIBindings)
+	metadata, err := canonicalizeRuleMetadata(req.Metadata, req.Expression, sourceBindings, req.ExpressionMode == "advanced")
 	if err != nil {
 		dto.RespondError(c, err)
 		return
@@ -159,35 +161,39 @@ func (h *RuleHandler) Create(c *gin.Context) {
 
 // Update godoc
 // @Summary Update a rule
-// @Description Updates an existing rule within a feature
+// @Description Updates an existing rule. Pass its last updatedAt as expectedUpdatedAt to reject stale edits.
 // @Tags rules
 // @Accept json
 // @Produce json
 // @Param key path string true "Feature key"
 // @Param ruleId path string true "Rule ID"
 // @Param request body dto.UpdateRuleRequest true "Rule update payload"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.RuleResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
+// @Failure 409 {object} dto.ErrorResponse "Rule changed since expectedUpdatedAt"
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/rules/{ruleId} [put]
 func (h *RuleHandler) Update(c *gin.Context) {
 	key := c.Param("key")
 	ruleID := c.Param("ruleId")
 
 	var req dto.UpdateRuleRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
+		dto.RespondError(c, err)
+		return
+	}
+	expected, err := dto.ParseExpectedUpdatedAt(req.ExpectedUpdatedAt)
+	if err != nil {
 		dto.RespondError(c, err)
 		return
 	}
 
-	if err := h.engine.Validate(req.Expression); err != nil {
+	externalAPIBindings := toDomainExternalAPIBindings(req.ExternalAPIBindings)
+	if err := h.validateRuleWrite(req.Expression, req.RolloutPercentage, externalAPIBindings); err != nil {
 		dto.RespondError(c, err)
-		return
-	}
-
-	if req.RolloutPercentage != nil && (*req.RolloutPercentage < 0 || *req.RolloutPercentage > 100) {
-		dto.RespondError(c, apierror.NewBadRequest("rolloutPercentage must be between 0 and 100", "error.invalidRolloutPercentage"))
 		return
 	}
 	sourceBindings, err := h.toDomainSourceBindings(c, req.SourceBindings)
@@ -195,12 +201,7 @@ func (h *RuleHandler) Update(c *gin.Context) {
 		dto.RespondError(c, err)
 		return
 	}
-	metadata, err := canonicalizeRuleMetadata(req.Metadata, req.Expression, sourceBindings)
-	if err != nil {
-		dto.RespondError(c, err)
-		return
-	}
-	externalAPIBindings, err := h.toDomainExternalAPIBindings(c, req.ExternalAPIBindings)
+	metadata, err := canonicalizeRuleMetadata(req.Metadata, req.Expression, sourceBindings, req.ExpressionMode == "advanced")
 	if err != nil {
 		dto.RespondError(c, err)
 		return
@@ -208,6 +209,7 @@ func (h *RuleHandler) Update(c *gin.Context) {
 
 	rule := &feature.Rule{
 		ID:                  ruleID,
+		UpdatedAt:           expected,
 		Name:                req.Name,
 		Priority:            req.Priority,
 		Enabled:             req.Enabled,
@@ -236,27 +238,37 @@ func (h *RuleHandler) Update(c *gin.Context) {
 	c.JSON(http.StatusOK, dto.ToRuleResponse(rule))
 }
 
-func (h *RuleHandler) toDomainExternalAPIBindings(c *gin.Context, bindings []dto.ExternalAPIBindingRequest) ([]feature.ExternalAPIBinding, error) {
+func (h *RuleHandler) validateRuleWrite(expression string, rollout *int, bindings []feature.ExternalAPIBinding) error {
+	// Compiler diagnostics may include the expression and its literal values.
+	condition, _, err := h.engine.Compile(expression)
+	if err != nil {
+		return apierror.NewBadRequest("invalid expression", "error.invalidExpression")
+	}
+	if err := checkRuleBindings(condition, bindings); err != nil {
+		return err
+	}
+	if rollout != nil && (*rollout < 0 || *rollout > 100) {
+		return apierror.NewBadRequest("rolloutPercentage must be between 0 and 100", "error.invalidRolloutPercentage")
+	}
+	return nil
+}
+
+func checkRuleBindings(condition *engine.Condition, bindings []feature.ExternalAPIBinding) error {
+	if err := condition.ValidateBindings(bindings); err != nil {
+		return apierror.NewBadRequest("configure one binding for each externalApi key used in the expression", "error.externalApiBindingMismatch")
+	}
+	return nil
+}
+
+func toDomainExternalAPIBindings(bindings []dto.ExternalAPIBindingRequest) []feature.ExternalAPIBinding {
 	if len(bindings) == 0 {
-		return nil, nil
+		return nil
 	}
 	result := make([]feature.ExternalAPIBinding, 0, len(bindings))
 	for _, b := range bindings {
-		if h.externalAPISvc != nil {
-			api, err := h.externalAPISvc.GetByKey(c.Request.Context(), b.ExternalAPIKey)
-			if err != nil {
-				return nil, apierror.NewBadRequest(
-					fmt.Sprintf("external API %q not found", b.ExternalAPIKey),
-					"error.externalApiNotFound",
-				)
-			}
-			if err := validateParamMappings(api, b.ParamMappings); err != nil {
-				return nil, err
-			}
-		}
-		failMode := feature.FailModeOpen
-		if b.FailMode == string(feature.FailModeClosed) {
-			failMode = feature.FailModeClosed
+		failMode := feature.FailMode(b.FailMode)
+		if failMode == "" {
+			failMode = feature.FailModeOpen
 		}
 		mappings := make([]feature.ParamMapping, 0, len(b.ParamMappings))
 		for _, m := range b.ParamMappings {
@@ -275,20 +287,24 @@ func (h *RuleHandler) toDomainExternalAPIBindings(c *gin.Context, bindings []dto
 			CacheTTL:       b.CacheTTL,
 		})
 	}
-	return result, nil
+	return result
 }
 
-func validateParamMappings(api *externalapi.ExternalAPI, mappings []dto.ParamMappingRequest) error {
-	mappedParams := make(map[string]bool, len(mappings))
-	for _, m := range mappings {
-		mappedParams[m.ParamName] = true
+// Preview does not write a rule, so it cannot rely on the transactional binding check.
+func (h *RuleHandler) validatePreviewBindings(c *gin.Context, condition *engine.Condition, bindings []feature.ExternalAPIBinding) error {
+	if len(bindings) > 0 && (h.extAPIResolver == nil || h.externalAPISvc == nil) {
+		return apierror.NewBadRequest("external API resolver unavailable", "error.externalApiUnavailable")
 	}
-	for _, param := range api.Params {
-		if param.Required && !mappedParams[param.Name] {
-			return apierror.NewBadRequest(
-				fmt.Sprintf("required parameter %q of external API %q is not mapped", param.Name, api.Key),
-				"error.missingRequiredParam",
-			)
+	if err := checkRuleBindings(condition, bindings); err != nil {
+		return err
+	}
+	for _, b := range bindings {
+		api, err := h.externalAPISvc.GetByKey(c.Request.Context(), b.ExternalAPIKey)
+		if err != nil {
+			return err
+		}
+		if err := b.ValidateMapping(api); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -296,20 +312,30 @@ func validateParamMappings(api *externalapi.ExternalAPI, mappings []dto.ParamMap
 
 // Delete godoc
 // @Summary Delete a rule
-// @Description Removes a rule from a feature
+// @Description Removes a rule from a feature. Pass the rule's last updatedAt to protect concurrent edits.
+// @Param expectedUpdatedAt query string false "Rule revision in RFC 3339 format"
 // @Tags rules
 // @Produce json
 // @Param key path string true "Feature key"
 // @Param ruleId path string true "Rule ID"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MessageResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
+// @Failure 400 {object} dto.ErrorResponse "Invalid rule revision"
+// @Failure 409 {object} dto.ErrorResponse "Rule changed since expectedUpdatedAt"
 // @Router /admin/features/{key}/rules/{ruleId} [delete]
 func (h *RuleHandler) Delete(c *gin.Context) {
 	key := c.Param("key")
 	ruleID := c.Param("ruleId")
 
-	if err := h.featureSvc.DeleteRule(c.Request.Context(), key, ruleID); err != nil {
+	expected, err := expectedQueryVersion(c)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
+	}
+	if err := h.featureSvc.DeleteRule(c.Request.Context(), key, ruleID, expected); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -331,21 +357,29 @@ func (h *RuleHandler) Delete(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param key path string true "Feature key"
-// @Param request body dto.ReorderRulesRequest true "Ordered list of rule IDs"
+// @Param request body dto.ReorderRulesRequest true "Ordered rule IDs and optional feature updatedAt"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.MessageResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
+// @Failure 409 {object} dto.ErrorResponse "Feature or rule set changed since it was loaded"
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/rules/reorder [put]
 func (h *RuleHandler) Reorder(c *gin.Context) {
 	key := c.Param("key")
 	var req dto.ReorderRulesRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
 
-	if err := h.featureSvc.ReorderRules(c.Request.Context(), key, req.RuleIDs); err != nil {
+	expected, err := dto.ParseExpectedVersion(req.ExpectedUpdatedAt)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
+	}
+	if err := h.featureSvc.ReorderRules(c.Request.Context(), key, req.RuleIDs, expected); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -367,13 +401,15 @@ func (h *RuleHandler) Reorder(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param request body dto.ValidateExpressionRequest true "Expression to validate"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ValidateExpressionResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/expression/validate [post]
 func (h *RuleHandler) ValidateExpression(c *gin.Context) {
 	var req dto.ValidateExpressionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
@@ -398,34 +434,39 @@ func (h *RuleHandler) ValidateExpression(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param request body dto.TestExpressionRequest true "Expression and context to test"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.TestExpressionResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/expression/test [post]
 func (h *RuleHandler) TestExpression(c *gin.Context) {
 	var req dto.TestExpressionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
 
-	// Extract "authenticated" from context (it's a control field, not a namespace)
-	authenticated := getBoolValue(req.Context, "authenticated")
-
-	// Remove "authenticated" so it doesn't get injected as a namespace
-	evalContext := make(map[string]any, len(req.Context))
-	for k, v := range req.Context {
-		if k != "authenticated" {
-			evalContext[k] = v
-		}
+	if err := evaluation.ValidateContextIDs(req.Context); err != nil {
+		dto.RespondError(c, err)
+		return
 	}
-
-	// Build a test environment with the namespaced context
-	noopSegmentChecker := func(string) bool { return false }
-	noopExternalAPIChecker := func(string) bool { return false }
-	env := engine.BuildEnv(evalContext, engine.ExpressionInputData{}, authenticated, noopSegmentChecker, noopExternalAPIChecker)
-
-	result, err := h.engine.CompileAndRun(req.Expression, env)
+	condition, _, err := h.engine.Compile(req.Expression)
+	var matched bool
+	if err == nil {
+		err = condition.ValidateBindings(nil)
+	}
+	if err == nil {
+		keys := condition.SegmentKeys()
+		if len(keys) > 0 {
+			if denied := middleware.CheckPermission(c, member.PermSegmentsRead); denied != nil {
+				dto.RespondError(c, denied)
+				return
+			}
+		}
+		env := h.simulationEnv(c, req.Context, engine.ExpressionInputData{}, getBoolValue(req.Context, "authenticated"), keys)
+		matched, err = condition.Run(env)
+	}
 	if err != nil {
 		errStr := err.Error()
 		c.JSON(http.StatusOK, dto.TestExpressionResponse{
@@ -436,11 +477,19 @@ func (h *RuleHandler) TestExpression(c *gin.Context) {
 		return
 	}
 
-	matched, _ := result.(bool)
 	c.JSON(http.StatusOK, dto.TestExpressionResponse{
-		Result:  result,
+		Result:  matched,
 		Matched: matched,
 	})
+}
+
+func (h *RuleHandler) simulationEnv(c *gin.Context, input map[string]any, prepared engine.ExpressionInputData, authenticated bool, keys []string) map[string]any {
+	scenario := evaluation.Request{Context: input}
+	memberships := evaluation.ResolveSegments(
+		c.Request.Context(), h.segmentSvc, keys,
+		scenario.GetContextString("user", "id"), scenario.GetContextString("tenant", "id"), nil,
+	)
+	return engine.BuildEnv(input, prepared, authenticated, func(key string) bool { return memberships[key] }, nil)
 }
 
 // FeatureExpressionSchema godoc
@@ -449,9 +498,11 @@ func (h *RuleHandler) TestExpression(c *gin.Context) {
 // @Tags expressions
 // @Produce json
 // @Param key path string true "Feature key"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.FeatureExpressionSchemaResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/expression-schema [get]
 func (h *RuleHandler) FeatureExpressionSchema(c *gin.Context) {
 	featureKey := c.Param("key")
@@ -461,10 +512,15 @@ func (h *RuleHandler) FeatureExpressionSchema(c *gin.Context) {
 		return
 	}
 
+	matches, err := h.packMatches(c, f, nil)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, dto.FeatureExpressionSchemaResponse{
 		Headers:      buildHeaderExpressionFields(f.InputContract.Headers),
 		RequestBody:  buildRequestBodyExpressionFields(f.InputContract.RequestBodySchema, f.InputContract.RequestBodyExample),
-		Derived:      buildDerivedExpressionFields(),
+		Derived:      buildDerivedExpressionFields(matches),
 		AdvancedMode: true,
 	})
 }
@@ -477,12 +533,14 @@ func (h *RuleHandler) FeatureExpressionSchema(c *gin.Context) {
 // @Produce json
 // @Param key path string true "Feature key"
 // @Param request body dto.FeatureExpressionTestRequest true "Expression, scenario, and bindings to test"
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.FeatureExpressionTestResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 404 {object} dto.ErrorResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/features/{key}/expression/test [post]
-func (h *RuleHandler) FeatureTestExpression(c *gin.Context) { //nolint:funlen // multi-step expression test
+func (h *RuleHandler) FeatureTestExpression(c *gin.Context) {
 	featureKey := c.Param("key")
 	f, err := h.featureSvc.GetByKey(c.Request.Context(), featureKey)
 	if err != nil {
@@ -491,11 +549,12 @@ func (h *RuleHandler) FeatureTestExpression(c *gin.Context) { //nolint:funlen //
 	}
 
 	var req dto.FeatureExpressionTestRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindJSON(c, &req); err != nil {
 		dto.RespondError(c, err)
 		return
 	}
-	if err := h.engine.Validate(req.Expression); err != nil {
+	condition, _, err := h.engine.Compile(req.Expression)
+	if err != nil {
 		errStr := err.Error()
 		c.JSON(http.StatusOK, dto.FeatureExpressionTestResponse{
 			Result:  nil,
@@ -510,18 +569,27 @@ func (h *RuleHandler) FeatureTestExpression(c *gin.Context) { //nolint:funlen //
 		dto.RespondError(c, err)
 		return
 	}
+	domainBindings := toDomainExternalAPIBindings(req.ExternalAPIBindings)
+	if err := h.validatePreviewBindings(c, condition, domainBindings); err != nil {
+		dto.RespondError(c, err)
+		return
+	}
 
 	rawInput := buildFeatureTestInput(req.Scenario)
-	authInput, _ := rawInput["auth"].(map[string]any)
-	authState := evaluation.AuthValidationResult{
-		Authenticated: strings.TrimSpace(fmt.Sprintf("%v", authInput["bearerToken"])) != "",
+	// A scenario simulates the profile result, independently of any supplied credentials.
+	authState := evaluation.AuthValidationResult{Authenticated: f.AuthProfileKey != "" && req.Scenario.Authenticated}
+	evalContext, err := featureTestContext(req.Scenario)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
 	}
-	evalContext := map[string]any{}
-	if legacyContext, ok := req.Scenario.RequestBody["context"].(map[string]any); ok {
-		evalContext = legacyContext
+	matches, err := h.packMatches(c, f, evalContext)
+	if err != nil {
+		dto.RespondError(c, err)
+		return
 	}
-
 	prepared := evaluation.PrepareExpressionInput(f.InputContract, rawInput, authState, evalContext)
+	evaluation.SetPackFields(prepared.Derived, matches)
 	resolvedSources, err := evaluation.ResolveSegmentSources(c.Request.Context(), h.segmentSvc, sourceBindings, &prepared)
 	if err != nil {
 		errStr := err.Error()
@@ -534,53 +602,23 @@ func (h *RuleHandler) FeatureTestExpression(c *gin.Context) { //nolint:funlen //
 		return
 	}
 
-	noopSegmentChecker := func(string) bool { return false }
-	noopExtAPIChecker := func(string) bool { return false }
-	env := engine.BuildEnv(
-		evalContext,
-		engine.ExpressionInputData{
-			Headers:     prepared.Headers,
-			RequestBody: prepared.RequestBody,
-			Derived:     prepared.Derived,
-			Sources:     prepared.Sources,
-		},
-		authState.Authenticated,
-		noopSegmentChecker,
-		noopExtAPIChecker,
-	)
-
-	// Resolve external API bindings if present
-	if len(req.ExternalAPIBindings) > 0 && h.extAPIResolver != nil {
-		domainBindings, bindErr := h.toDomainExternalAPIBindings(c, req.ExternalAPIBindings)
-		if bindErr == nil {
-			extResults := h.extAPIResolver.Resolve(c.Request.Context(), domainBindings, env)
-			env["externalApi"] = engine.ExternalAPIChecker(func(apiKey string) bool {
-				return extResults[apiKey]
-			})
-		}
-	}
-
-	result, err := h.engine.CompileAndRun(req.Expression, env)
-	if err != nil {
-		errStr := err.Error()
-		c.JSON(http.StatusOK, dto.FeatureExpressionTestResponse{
-			Result:          nil,
-			Matched:         false,
-			Derived:         prepared.Derived,
-			ResolvedSources: toResolvedSourceResponses(resolvedSources),
-			Error:           &errStr,
-		})
+	env := h.simulationEnv(c, evalContext, engine.ExpressionInputData(prepared), authState.Authenticated, condition.SegmentKeys())
+	if err := evaluation.ResolveExternalAPIs(c.Request.Context(), h.extAPIResolver, domainBindings, env); err != nil {
+		dto.RespondError(c, apierror.NewBadRequest("external API result unavailable", "error.externalApiUnavailable"))
 		return
 	}
-
-	matched, _ := result.(bool)
-	c.JSON(http.StatusOK, dto.FeatureExpressionTestResponse{
-		Result:          result,
-		Matched:         matched,
-		Derived:         prepared.Derived,
-		ResolvedSources: toResolvedSourceResponses(resolvedSources),
-		Explanation:     featureExpressionExplanation(matched, resolvedSources),
-	})
+	response := dto.FeatureExpressionTestResponse{
+		Derived: prepared.Derived, ResolvedSources: toResolvedSourceResponses(resolvedSources),
+	}
+	matched, err := condition.Run(env)
+	if err != nil {
+		msg := err.Error()
+		response.Error = &msg
+	} else {
+		response.Result, response.Matched = matched, matched
+		response.Explanation = featureExpressionExplanation(matched, resolvedSources)
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // ExpressionSchema godoc
@@ -588,8 +626,10 @@ func (h *RuleHandler) FeatureTestExpression(c *gin.Context) { //nolint:funlen //
 // @Description Returns the available fields, functions, and operators for building expressions
 // @Tags expressions
 // @Produce json
+// @Param X-Workspace header string false "Workspace key (defaults to default)"
 // @Success 200 {object} dto.ExpressionSchemaResponse
 // @Security BearerAuth
+// @Security ApiKeyAuth
 // @Router /admin/expression/schema [get]
 func (h *RuleHandler) ExpressionSchema(c *gin.Context) {
 	schema := gin.H{
@@ -635,7 +675,8 @@ func (h *RuleHandler) toDomainSourceBindings(c *gin.Context, req dto.SourceBindi
 			LookupPath: binding.LookupPath,
 		})
 	}
-	return feature.SourceBindings{Segments: segments}, nil
+	bindings := feature.SourceBindings{Segments: segments}
+	return bindings, bindings.Validate()
 }
 
 func buildHeaderExpressionFields(headers []feature.InputHeader) []dto.FeatureExpressionFieldResponse {
@@ -675,6 +716,10 @@ func appendSchemaFields(
 		return
 	}
 	for key, rawChild := range properties {
+		// Dot paths cannot distinguish a literal "a.b" from nested a/b.
+		if !engine.IsFieldName(key) {
+			continue
+		}
 		child, ok := rawChild.(map[string]any)
 		if !ok {
 			continue
@@ -699,8 +744,20 @@ func appendSchemaFields(
 	}
 }
 
-func buildDerivedExpressionFields() []dto.FeatureExpressionFieldResponse {
-	return []dto.FeatureExpressionFieldResponse{
+func (h *RuleHandler) packMatches(c *gin.Context, f *feature.Feature, input map[string]any) ([]pack.Match, error) {
+	if h.packSvc == nil {
+		return nil, nil
+	}
+	matches, err := h.packSvc.Resolve(c.Request.Context(), []string{f.Key}, evaluation.PackTarget(input))
+	if err != nil {
+		return nil, err
+	}
+	return matches.ForFeature(f.Key, f.ID, f.UpdatedAt, time.Now().UTC())
+}
+
+func buildDerivedExpressionFields(matches []pack.Match) []dto.FeatureExpressionFieldResponse {
+	fields := []dto.FeatureExpressionFieldResponse{
+		{Path: "derived.packGranted", Label: "Pack activo", Type: "boolean", Group: "derived"},
 		{Path: "derived.authenticated", Label: "Autenticado", Type: "boolean", Group: "derived"},
 		{Path: "derived.bearerTokenPresent", Label: "Bearer presente", Type: "boolean", Group: "derived"},
 		{Path: "derived.apiKeyPresent", Label: "API key presente", Type: "boolean", Group: "derived"},
@@ -709,6 +766,42 @@ func buildDerivedExpressionFields() []dto.FeatureExpressionFieldResponse {
 		{Path: "derived.email", Label: "Email", Type: "string", Group: "derived"},
 		{Path: "derived.name", Label: "Nombre", Type: "string", Group: "derived"},
 	}
+	fields = slices.Grow(fields, len(matches))
+	for _, m := range matches {
+		fields = append(fields, dto.FeatureExpressionFieldResponse{Path: "derived.packs." + m.Key, Label: "Pack · " + m.Key, Type: "boolean", Group: "derived"})
+	}
+	return fields
+}
+
+func featureTestContext(scenario dto.FeatureTestScenario) (map[string]any, error) {
+	attrs, _ := scenario.RequestBody["context"].(map[string]any)
+	evalContext := map[string]any{}
+	if _, ofrep := attrs["targetingKey"]; ofrep {
+		if !validTargetingKey(attrs) {
+			return nil, apierror.NewBadRequest("context.targetingKey is required", "error.targetingKeyRequired")
+		}
+		evalContext = mapOFREPContext(attrs)
+	} else {
+		// As in the live API, header fallbacks must not change requestBody.
+		maps.Copy(evalContext, attrs)
+		for _, name := range [...]string{"tenant", "campus", "program"} {
+			if fields, ok := attrs[name].(map[string]any); ok {
+				evalContext[name] = maps.Clone(fields)
+			}
+		}
+	}
+
+	for key, value := range scenario.Headers {
+		switch strings.ToLower(key) {
+		case "x-tenant-id":
+			mergeHeaderNamespace(evalContext, "tenant", value)
+		case "x-campus-id":
+			mergeHeaderNamespace(evalContext, "campus", value)
+		case "x-program-id":
+			mergeHeaderNamespace(evalContext, "program", value)
+		}
+	}
+	return evalContext, evaluation.ValidateContextIDs(evalContext)
 }
 
 func buildFeatureTestInput(scenario dto.FeatureTestScenario) map[string]any {
@@ -716,29 +809,12 @@ func buildFeatureTestInput(scenario dto.FeatureTestScenario) map[string]any {
 	for key, value := range scenario.Headers {
 		headers[strings.ToLower(key)] = value
 	}
-	bearerToken := ""
-	if rawAuth, ok := scenario.Headers["Authorization"]; ok {
-		if strings.HasPrefix(strings.TrimSpace(rawAuth), "Bearer ") {
-			bearerToken = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rawAuth), "Bearer "))
-		}
-	}
-	if rawAuth, ok := scenario.Headers["authorization"]; ok && bearerToken == "" {
-		if strings.HasPrefix(strings.TrimSpace(rawAuth), "Bearer ") {
-			bearerToken = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rawAuth), "Bearer "))
-		}
-	}
-	apiKey := scenario.Headers["X-Api-Key"]
-	if apiKey == "" {
-		apiKey = scenario.Headers["x-api-key"]
-	}
-
+	authorization, _ := headers["authorization"].(string)
+	apiKey, _ := headers["x-api-key"].(string)
 	return map[string]any{
 		"headers": headers,
 		"body":    scenario.RequestBody,
-		"auth": map[string]any{
-			"bearerToken": bearerToken,
-			"apiKey":      apiKey,
-		},
+		"auth":    authFields(authorization, apiKey),
 	}
 }
 
