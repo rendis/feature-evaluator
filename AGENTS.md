@@ -9,7 +9,7 @@ Feature Evaluator — a feature flag system with rule-based evaluation, segment 
 ## Commands
 
 ```bash
-make dev              # run everything (server + console + redis)
+make dev              # API + console. Start PostgreSQL and Redis separately
 make server           # Go backend on :8080
 make console          # React frontend on :5173
 make redis            # Redis via docker-compose
@@ -20,25 +20,27 @@ make test             # test-go (with -race) + test-console
 make typecheck        # pnpm -C console run typecheck
 
 # individual
-make lint-go          # golangci-lint (config: server/.golangci.yml)
+make lint-go          # golangci-lint (config: server/.golangci.yaml)
 make lint-console     # eslint
-make test-go          # go test -race -count=1 ./...
+make test-go          # go test -C server -race -count=1 -cover ./...
 make test-console     # vitest
-make fmt              # gofmt + goimports + prettier
+make fmt              # golangci-lint fmt + Prettier
 
 # Swagger
-make swagger          # regenerate OpenAPI spec from handler annotations
+make swagger          # regenerate Swagger 2 and validate the derived OpenAPI 3 spec
 ```
 
 Single Go test: `go test -C server -run TestName ./internal/domain/feature/...`
 Single TS typecheck: `pnpm -C console run typecheck`
 
+See [local setup](docs/configuration.md#local-development) for tool versions and [backend testing](server/README.md#testing) for the isolated PostgreSQL and Redis settings. Check for skipped integration tests when verifying database or cache behavior.
+
 ## Conventions
 
 - **Never `cd`**: use `go run -C server`, `pnpm -C console`, `git -C /path`
-- **Base API path**: `/features` (all routes under this prefix)
-- **i18n**: Spanish default, English secondary. Namespace per route (`console/public/locales/{lang}/{namespace}.json`)
-- **Config**: Viper reads env vars (underscore-separated). `AutomaticEnv()` does NOT load `.env` files — export them manually or use `make server`
+- **Base API path**: `/features`. OFREP also accepts `/ofrep/v1` at the root.
+- **i18n**: Spanish default, English secondary. Keep locale keys and placeholders aligned in `console/public/assets/locales/{lang}/{namespace}.json`.
+- **Config**: `make server` and `make dev` pass the root `.env` to the API when present. Viper's `AutomaticEnv()` reads process variables. The console reads public Vite values from the repository root at build time.
 
 ## Validation Policy (mandatory)
 
@@ -101,15 +103,18 @@ Use this checklist as the default behavior before commit/push:
 
 ### Backend (`server/`)
 
-Go 1.25, Gin, PostgreSQL (`pgx/v5`), Redis, expr-lang, log/slog.
+Use the Go version in [go.mod](server/go.mod). The API uses Gin, PostgreSQL (`pgx/v5`), Redis, expr-lang and log/slog.
 
 ```
 server/
 ├── cmd/server/          # entrypoint
 ├── internal/
 │   ├── config/          # Viper config structs
-│   ├── domain/          # business logic (ZERO external deps)
-│   │   ├── evaluation/  # eval pipeline: feature→scheduling→environment→rules→external
+│   ├── domain/          # business logic and repository interfaces
+│   │   ├── evaluation/  # shared native and OFREP evaluation
+│   │   ├── experiment/  # variants, exposures and conversions
+│   │   ├── schedule/    # scheduled feature changes
+│   │   ├── workspace/   # workspace scope, archive and restore
 │   │   ├── feature/     # feature + rules CRUD
 │   │   ├── pack/        # feature bundles + activations (tenant/campus/program targets)
 │   │   ├── segment/     # user segments + membership
@@ -125,23 +130,13 @@ server/
 └── pkg/apierror/        # structured API errors (code + messageKey for i18n)
 ```
 
-**Eval pipeline** (`domain/evaluation/service.go`):
-
-1. Fetch feature → check enabled → check scheduling (activeFrom/activeUntil) → check environment
-2. Resolve pack activations (tenant/campus/program) → grant access if pack active
-3. Pre-scan `inSegment()` calls → batch resolve segment memberships
-4. Build expression env (context namespaces + `authenticated` + builtin functions)
-5. Evaluate rules by priority → first match wins → return rule value
-6. Optional external HTTP validation per rule (circuit breaker protected)
-7. Fallback: return defaultValue
-
-**Expression engine** (`engine/`): Uses `expr-lang/expr`. Expressions are written by admins in the console. Available in env: `user.*`, `tenant.*`, `campus.*`, `program.*`, `authenticated`, `inSegment(key)`, `now()`, `dateBefore()`, `dateAfter()`. Security: deny-list, max string length, max inSegment calls.
+**Evaluation.** Follow the [shared evaluation flow](docs/architecture.md#evaluation-flow) and [rule engine](docs/rule-engine.md). After access and availability checks, pack activations populate `derived.packGranted` and `derived.packs`. A grant alone leaves the value unchanged. Trials with a value take precedence over experiment assignments, followed by rules in priority order and the typed default. See [plan examples](docs/plan-entitlements.md).
 
 **Key gotchas**:
 
 - `pkg/apierror`: always use `NewBadRequest(message, "error.messageKey")` pattern — messageKey is used for frontend i18n
 - Redis fail-open: custom circuit breaker (3 errors → 30s cooldown → PING retry). Rate limiting also fail-open
-- Gin `binding:"required"` on slices rejects empty `[]`, not just nil
+- For a slice, `binding:"required"` checks for a non-nil value. Use `min=1` when the API also requires at least one element. Some update operations use `[]` to clear a list.
 
 ### Frontend (`console/`)
 
@@ -154,7 +149,8 @@ console/src/
 ├── components/
 │   ├── ui/        # shadcn/ui primitives
 │   ├── shared/    # reusable (PageHeader, ConfirmDialog, PermissionButton, EmptyState)
-│   ├── features/  # feature list, form, rule editor
+│   ├── features/  # feature list, form and observability
+│   ├── rules/     # rule editor, rollout and simulation
 │   ├── segments/  # segment list, import wizard
 │   ├── packs/     # pack modals + features/activations tabs
 │   └── dashboard/ # stats, charts, metrics
@@ -166,34 +162,25 @@ console/src/
 
 **Patterns**:
 
-- Packs and segments use modal dialogs (not separate routes)
+- Packs and segments use dialogs for creation and edits. Their detail routes are `/settings/packs/:key` and `/segments/:key`.
 - Features and rules use full-page forms with `useUnsavedChanges` hook for back navigation
 - `PermissionButton` checks RBAC before rendering actions
 - Query invalidation happens in mutation hooks, not in components
 
 ## API Routes
 
-| Group  | Auth                | Routes                                                                                    |
-| ------ | ------------------- | ----------------------------------------------------------------------------------------- |
-| Health | none                | `GET /features/healthz`, `/features/readyz`                                               |
-| Eval   | Bearer OR X-Api-Key | `POST /features/eval`, `/eval/bulk`, `/eval/active`                                       |
-| Admin  | Bearer JWT          | `GET/POST/PUT/DELETE /features/admin/{features,packs,segments,tags,members,api-keys,...}` |
+See the [API reference](docs/api-reference.md#authentication) for routes and permissions. Native evaluation and OFREP use each feature's access policy and authentication profile. Conversions require `experiments.write`. Workspace management uses a bearer token. Other admin routes accept a member's token or an admin key with the required permission. An omitted `X-Workspace` selects `default`.
 
 ## MCP (OpenAPI Proxy)
 
-Uses `mcp-openapi-proxy` — a Go binary that reads the Swagger spec and auto-generates MCP tools. Each API endpoint becomes a callable MCP tool (pattern: `fe_{method}_{path}`).
+[.mcp.json](.mcp.json) points `mcp-openapi-proxy` at [OpenAPI 3](server/docs/openapi.yaml). Discover operations with `fe_list_endpoints`, inspect a returned `toolName` with `fe_describe_endpoint` and pass it to `fe_call_endpoint` to send HTTP. After changing handler annotations, run `make swagger` and restart the proxy.
 
-**Config**: `.mcp.json` at repo root
-**Spec**: `server/docs/swagger.yaml` (generated by `make swagger`)
-**Swagger UI**: Enable with `SERVER_SWAGGER_UI=true` → `GET /features/swagger/index.html`
-**Skill**: `skills/feature-evaluator/SKILL.md`
-**Setup docs**: `docs/mcp_setup.md`
-**OIDC**: `mcp-openapi-proxy login` (when connecting to OIDC-enabled backend)
+See [setup and authentication](docs/mcp_setup.md) and the [usage examples](skills/feature-evaluator/SKILL.md). For local Swagger UI, enable `SERVER_SWAGGER_UI=true` and open `/features/swagger/index.html`.
 
 ## Code Quality
 
 - Go: golangci-lint with cyclop, funlen, gocognit, gosec, revive
 - React: ESLint 9 flat config + Prettier
-- Clean architecture: domain/ has zero external deps, handlers only map DTOs
+- Clean architecture: keep new domain logic free of external dependencies and handlers focused on DTO mapping. Existing exceptions include metrics storage, UUIDs and JSON schema validation.
 - Errors: wrap with context in Go (`fmt.Errorf("doing X: %w", err)`), `pkg/apierror` for API responses
 - Logging: `log/slog` (JSON in prod, text in dev)

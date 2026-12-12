@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart LR
-  DASH["/ (Dashboard)"] -- "'View All Errors'" --> AUDIT["/audit"]
+  DASH["/ (Dashboard)"] -- "View audit log" --> AUDIT["/audit"]
   AUDIT -- "Apply filters" --> AUDIT
   AUDIT -- "Paginate" --> AUDIT
 ```
@@ -16,6 +16,8 @@ flowchart LR
 ---
 
 ## Screen: `/audit` -- Audit Log
+
+Open the log from the sidebar or the [dashboard](dashboard-flow.md) to inspect evaluation errors in the active workspace. Access requires `audit.read`. Changing any filter returns to page one.
 
 | Element           | Type    | Action                                                                         |
 | ----------------- | ------- | ------------------------------------------------------------------------------ |
@@ -26,14 +28,6 @@ flowchart LR
 | To date picker    | Filter  | End date                                                                       |
 | Audit table rows  | Display | Columns: date, feature key, error type (badge), message, tenant ID, request ID |
 | Pagination        | State   | Previous / Next                                                                |
-| Empty state       | Display |                                                                                |
+| Empty state       | Display | Check your filters if no errors match.                                         |
 
-> **Mobile**: renders `AuditMobileCard` list.
-
----
-
-## Data Source
-
-- Backend: `eval_errors` table
-- TTL: 30 days auto-expiry
-- Sanitized: no stack traces, no expression text, no user context
+On mobile, cards show the error type, date, feature key and message, plus tenant and rule IDs when available. Use the desktop table for the request ID. For configuration changes, open [Change History](history-flow.md).

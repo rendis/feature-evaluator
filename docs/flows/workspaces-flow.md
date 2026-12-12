@@ -1,216 +1,39 @@
-# Multi-Workspace Flow
+# Workspaces Flow
 
 [< Back to Overview](../UI-FLOW.md)
 
----
+## Choose a workspace
 
-## Flow Diagram
+After [sign-in](auth-flow.md), the console reuses the last selected workspace if it is still active and accessible. Otherwise it prefers an active workspace where you already have a role.
 
-```mermaid
-flowchart TD
-  SIDEBAR["Sidebar -- Workspace Selector"]
-  WSPAGE["/settings/workspaces -- Workspace List"]
-  WSCREATE{{"Create Workspace Dialog"}}
-  WSARCHIVE{{"Archive Workspace Dialog"}}
-  WSRESTORE{{"Restore Workspace Action"}}
+- **First setup.** When no workspace exists and setup is allowed, create the first workspace. The creator becomes its owner.
+- **No active workspace.** If you have access to archived workspaces, onboarding lists them. Owners can restore their workspaces. A workspace available for initial ownership can also be restored and claimed.
+- **No access.** If neither option is available, the console shows the access denied page.
 
-  SIDEBAR -- "Select workspace" --> SIDEBAR
-  SIDEBAR -- "Collapsed: click cycles workspaces" --> SIDEBAR
+## Switch from the header
 
-  WSPAGE -- "'+ Create'" --> WSCREATE
-  WSCREATE -- "Save" --> WSPAGE
-  WSCREATE -- "Cancel / close" --> WSPAGE
+Open the workspace selector and choose another active workspace. The selector is disabled while a save is pending. If an editor has unsaved changes, choose **Stay** to keep editing or **Leave** to discard the draft.
 
-  WSPAGE -- "Archive icon" --> WSARCHIVE
-  WSARCHIVE -- "Confirm" --> WSPAGE
-  WSARCHIVE -- "Cancel" --> WSPAGE
-  WSPAGE -- "Restore button" --> WSRESTORE
-  WSRESTORE --> WSPAGE
-```
+Switching opens the [dashboard](dashboard-flow.md) with the new workspace's role and data. The console remembers the key locally, clears cached data for the previous workspace and sends the selected key in the `X-Workspace` request header.
 
----
+## Manage workspaces at `/settings/workspaces`
 
-## Architecture
+The page separates active and archived workspaces. The **Current** badge marks the selected workspace. Your permissions can differ between workspaces.
 
-Workspaces provide logical isolation of all data. The active workspace is tracked globally and sent with every API request.
+### Create
 
-### State Management
+An owner of the current workspace can open the creation dialog. Enter a name (up to 256 characters) and optionally a description (up to 1024 characters). Review the generated snake_case key. It must start with a letter and contain 2–128 lowercase letters, digits or underscores. Editing the key stops automatic updates from the name.
 
-**Zustand store**: `console/src/stores/workspace-store.ts` (`useWorkspaceStore`)
+Save to create the workspace with yourself as owner. Use the header selector to switch to it and [add members](members-flow.md).
 
-| State | Type | Details |
-|---|---|---|
-| `workspaceKey` | `string` | Current active workspace key. Defaults to `'default'` |
-| `setWorkspace(key)` | Function | Sets key, persists to `localStorage` (`fe-workspace`), clears all TanStack Query cache (`queryClient.clear()`) |
+### Edit
 
-**Non-reactive accessor**: `getWorkspaceKey()` -- used by the API client outside React.
+Choose **Edit** on an active workspace you own. You can change its name and description. The workspace key stays the same. If someone else saves first, copy your draft and reopen the editor to review the latest version.
 
-### API Client Integration
+### Archive and restore
 
-**File**: `console/src/api/client.ts`
+You can archive a workspace that contains data. First review its [scheduled changes](schedules-flow.md). Pending changes can still run while the workspace is archived, so cancel any you want to prevent.
 
-Every API request includes the `X-Workspace` header set to the current workspace key via `getWorkspaceKey()`. This ensures all data operations are scoped to the active workspace.
+Choose **Archive** on a workspace you own and check its name before confirming. Archiving retains its data and memberships, removes it from the selector and blocks evaluations with HTTP 403. If you archive the current workspace, the console selects another active one when available.
 
-### Cache Isolation
-
-When a workspace switch occurs:
-1. `localStorage` is updated with the new workspace key
-2. `queryClient.clear()` wipes all cached queries
-3. All components re-fetch data for the new workspace context
-
----
-
-## Screens
-
-### Sidebar -- Workspace Selector
-
-**Component**: `console/src/components/layout/workspace-selector.tsx`
-
-Positioned in the sidebar between the app title and the navigation links.
-
-| State | Behavior |
-|---|---|
-| Only 1 workspace | Selector is hidden (returns `null`) |
-| Sidebar expanded | Full `Select` dropdown showing all workspace names |
-| Sidebar collapsed | Icon button (`ChevronsUpDown`) that cycles through workspaces on click |
-
-| Element | Type | Action |
-|---|---|---|
-| Select dropdown | `Select` | Shows all workspaces by name. Change triggers `setWorkspace()` |
-| Collapsed button | Button | Cycles to next workspace in list order |
-
----
-
-### `/settings/workspaces` -- Workspace Settings Page
-
-**Route**: `console/src/routes/_authenticated/settings/workspaces.tsx`
-
-| Element | Type | Action |
-|---|---|---|
-| Page header | `PageHeader` | Title + description + "+ Create" action button |
-| "+ Create" button | `PermissionButton` | Permission: `settings.manage`. Opens create dialog |
-| Workspace list | Sectioned card list | Active and archived workspaces rendered separately |
-| Empty state | `EmptyState` | Building2 icon + message when no workspaces |
-
-#### Workspace Card
-
-| Element | Type | Details |
-|---|---|---|
-| Name | Text | `font-medium` |
-| Key | `Badge variant="outline"` | Monospace text |
-| "Current" badge | `Badge variant="success"` | Shown only for the active workspace |
-| Description | Text | Muted, below name row |
-| Archive button | `PermissionButton` | Archive icon. Permission: `workspace.delete` |
-| Restore button | `PermissionButton` | Shown on archived workspaces. Permission: `workspace.delete` |
-
----
-
-### Create Workspace Dialog
-
-**Component**: `console/src/components/workspaces/workspace-form-dialog.tsx`
-
-Modal dialog (`sm:max-w-lg`) used by the current screen for workspace creation. The component is also compatible with update payloads, but the settings page currently exposes create/archive/restore actions only.
-
-| Element | Type | Validation | Details |
-|---|---|---|---|
-| Name input | Field | Required, min 1, max 256 | Auto-generates slug for key on create |
-| Key input | Field | Required, min 2, max 128, regex `^[a-z0-9][a-z0-9\-_.]{1,127}$` | Monospace. Disabled on edit. Auto-slug stops when user manually edits key |
-| Key pattern hint | Text | -- | Muted helper text explaining key format |
-| Description input | Field | Optional | Max 1024 |
-| "Cancel" button | Button | -- | Closes dialog |
-| "Save" button | Submit | -- | POST (create) or PUT (edit) |
-
-**Auto-slug behavior**: When creating, typing in the name field auto-generates a slug in the key field. If the user manually edits the key, auto-slug is disabled for the rest of the session.
-
-**Slug function**: Lowercase, replace non-alphanumeric with hyphens, trim leading/trailing hyphens, limit to 128 chars.
-
----
-
-### Dialogs
-
-#### Archive Workspace Dialog
-
-Standard `ConfirmDialog` (destructive variant):
-- Title: "Archive workspace"
-- Description: Includes workspace name
-- Confirm triggers `POST /features/admin/workspaces/:key/archive`
-
-#### Restore Workspace Action
-
-- Triggered by the restore button in the archived section
-- Calls `POST /features/admin/workspaces/:key/restore`
-- On success, the restored workspace becomes the active workspace in the client store
-
----
-
-## Sidebar Navigation
-
-| Label | Route | Icon | Position |
-|---|---|---|---|
-| Workspaces | `/settings/workspaces` | Building2 (lucide) | Settings section, after Packs |
-
----
-
-## API
-
-**Base path**: `/features/admin/workspaces`
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/features/admin/workspaces` | GET | List all workspaces (`includeArchived=true` supported) |
-| `/features/admin/workspaces/:key` | GET | Get workspace by key |
-| `/features/admin/workspaces` | POST | Create workspace |
-| `/features/admin/workspaces/:key` | PUT | Update workspace |
-| `/features/admin/workspaces/:key/archive` | POST | Archive workspace |
-| `/features/admin/workspaces/:key/restore` | POST | Restore workspace |
-| `/features/admin/workspaces/:key` | DELETE | Backward-compatible archive alias |
-
-**Types**:
-- `Workspace`: `id`, `key`, `name`, `description`, `metadata?`, `createdAt`, `updatedAt`, `createdBy`
-- `CreateWorkspaceRequest`: `key`, `name`, `description?`
-- `UpdateWorkspaceRequest`: `name`, `description?`
-
----
-
-## i18n
-
-**Namespace**: `workspaces`
-**Files**: `console/public/assets/locales/{es,en}/workspaces.json`
-
-Key groups:
-- `title`, `description` -- page header
-- `create` -- create button label
-- `current` -- "Current" badge text
-- `empty.title`, `empty.description` -- empty state
-- `selector.switch`, `selector.placeholder` -- sidebar selector
-- `fields.name`, `fields.key`, `fields.description` -- form field labels
-- `form.createTitle`, `form.editTitle`, `form.createDescription`, `form.editDescription` -- dialog header
-- `form.success`, `form.error` -- toast messages
-- `form.nameRequired`, `form.keyInvalid`, `form.keyPattern` -- validation messages
-- `archive.title`, `archive.description`, `archive.success`, `archive.error` -- archive dialog
-- `restore.action`, `restore.success`, `restore.error` -- restore button + toast
-
----
-
-## Permission Gates
-
-| Permission | Gated Elements |
-|---|---|
-| `settings.manage` | Create workspace button |
-| `workspace.delete` | Archive and restore workspace actions |
-
----
-
-## Component Files
-
-| File | Purpose |
-|---|---|
-| `console/src/components/layout/workspace-selector.tsx` | Sidebar workspace switcher (select or cycle button) |
-| `console/src/components/layout/app-sidebar.tsx` | Integrates `WorkspaceSelector` into sidebar |
-| `console/src/routes/_authenticated/settings/workspaces.tsx` | Workspace settings page |
-| `console/src/components/workspaces/workspace-form-dialog.tsx` | Workspace form dialog used by the current create flow |
-| `console/src/stores/workspace-store.ts` | Zustand store for workspace state + localStorage persistence |
-| `console/src/api/client.ts` | API client with `X-Workspace` header injection |
-| `console/src/api/workspaces.ts` | Workspace API client module |
-| `console/src/queries/workspace-queries.ts` | TanStack Query factories |
-| `console/src/mutations/workspace-mutations.ts` | TanStack Query mutations |
+Use **Restore** in the archived section to make an eligible workspace active again. On success, the console switches to the restored workspace.
